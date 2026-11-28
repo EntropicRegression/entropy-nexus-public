@@ -63,7 +63,11 @@ const RISKY = /不(?:要|能|可|准|得|許|许|應|应|該|该|用|必|行|會
  * 「A 不 A」是問句(自不自然、好不好、是不是、要不要),意思不是否定:判斷極性前先拿掉,
  * 否則「要不要」會被當成「不要」擋下,「自不自然」會要求譯文一定要有否定。
  */
-const dropAnotA = (zh: string): string => zh.replace(/(\p{Script=Han})不\1/gu, '$1');
+const dropAnotA = (zh: string): string => zh
+  .replace(/(\p{Script=Han})不\1/gu, '$1')
+  // 「不」在這些慣用語裡不是否定(不客氣=you're welcome、不錯=good、不過=but……),譯文本來就不會有否定詞;
+  // 不僅、不但、不只(not only)、不管、不論(no matter)、不禁(can't help)的譯文會帶否定詞,不放進來
+  .replace(/不(?:客氣|客气|錯|错|好意思|過|过|少|久|斷|断|如|然|妨|停|料|愧)/g, '');
 export const riskyForTranslation = (zh: string): boolean => RISKY.test(dropAnotA(zh));
 
 /**

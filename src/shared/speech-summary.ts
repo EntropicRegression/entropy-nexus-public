@@ -125,7 +125,12 @@ function summarizeOne(text: string): { text: string; units: number; lowSignal: b
   const paras = paragraphs(text)
     .map(p => ({ p, ss: sentences(p).filter(s => !isCourtesy(s)) }))
     .filter(x => x.ss.length);
-  if (!paras.length) return { text: '', units: 0, lowSignal: true };
+  if (!paras.length) {
+    // 整則都是客套話(例如聊天時的「不客氣,這段時間跟你一起把它調起來很開心。」):本身不長就照念,不要變成沒內容
+    const all = paragraphs(text).flatMap(p => sentences(p)).join('');
+    const n = speechUnits(all);
+    return n >= MIN_UNITS && n <= MAX_UNITS ? { text: all, units: n, lowSignal: false } : { text: '', units: 0, lowSignal: true };
+  }
   const whole = paras.map(x => x.ss.join('')).join('');
   const units = speechUnits(whole);
   const lowSignal = units < MIN_UNITS || LOW_SIGNAL.test(whole.trim());

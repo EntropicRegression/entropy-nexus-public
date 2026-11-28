@@ -74,6 +74,12 @@ test('翻譯結果的防呆:中文、特殊記號、數字對不上、重複、�
   assert.ok(!riskyForTranslation(q));
   assert.ok(translationLooksOk(q, 'If you can hear my voice now, you can keep an eye on speed, break and pause.'));
   assert.ok(!riskyForTranslation('要不要先合併'), '要不要不是不要');
+  // 慣用語裡的「不」不是否定:不客氣、不錯、不好意思譯成 You're welcome、good、sorry 都可以念
+  assert.ok(translationLooksOk('不客氣，這段時間跟你一起把它調起來很開心。', "You're welcome. It's been a pleasure putting it up with you this time."));
+  assert.ok(translationLooksOk('不好意思，剛才那句念錯了', "I'm sorry, that was a mistake."));
+  assert.ok(translationLooksOk('效果不錯，聲音很自然', "It's working. It's natural."));
+  // 不只、不僅(not only)不算慣用語:譯文帶否定詞時照樣對得上
+  assert.ok(translationLooksOk('不只聲音,連字幕也改好了', 'Not only the voice, but the subtitles have been changed.'));
   assert.ok(riskyForTranslation('不要合併'), '真正的不要仍然擋');
   assert.ok(!translationLooksOk('新增 ３ 個測試', 'Added tests.'), '全形數字也要比對');
   assert.ok(translationLooksOk('新增 ３ 個測試', 'Added 3 tests.'));
