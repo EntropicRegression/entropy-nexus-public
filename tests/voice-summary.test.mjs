@@ -87,4 +87,12 @@ test('中英夾雜的長回覆', () => {
   assert.ok(out && /Fixed|tests passed/.test(out) && speechUnits(out) <= MAX_UNITS, out);
 });
 
+test('整則都是客套話:不長就照念全文,太短才不念', () => {
+  assert.equal(summarizeForSpeech(['不客氣，這段時間跟你一起把它調起來很開心。']), '不客氣，這段時間跟你一起把它調起來很開心。');
+  assert.equal(summarizeForSpeech(['謝謝！']), null, '不到 5 個朗讀單位');
+  // 有其他內容時,客套話照樣略過
+  const out = summarizeForSpeech(['已修好登入頁的排版。\n\n謝謝,有問題隨時告訴我。']);
+  assert.ok(out && out.includes('已修好登入頁的排版') && !out.includes('謝謝'), out);
+});
+
 console.log(`[ok] 全部通過(${passed} 項)`);
