@@ -143,6 +143,8 @@
     await shot('board-new');
     key(nd.querySelector('textarea'), 'Enter', { ctrlKey: true });
     const created = await until('新項目', async () => (await window.nexus.boardState()).items.find(i => i.title === '實作眨眼與嘴型權重曲線'), 5000);
+    // 主行程建好項目之後,畫面要等回應回來才關抽屜:慢的機器上要等一下
+    await until('抽屜關閉', async () => !document.querySelector('.bd-drawer'), 5000).catch(() => null);
     ok(created.projectId === pA.id && created.status === 'todo' && !document.querySelector('.bd-drawer'), 'Ctrl+Enter 上白板並關閉抽屜');
     await until('新卡片出現在待辦', async () => aSec.querySelector(`[data-col="todo"] [data-item="${created.id}"]`), 5000);
     ok(true, '新卡片出現在待辦欄');
