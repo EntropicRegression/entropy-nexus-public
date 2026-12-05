@@ -14,10 +14,10 @@ const aStart = shim.indexOf('Object.assign(api, {');
 const extra = [...shim.slice(aStart, shim.indexOf('window.nexus = api')).matchAll(/^\s{4}([a-zA-Z]+)[,:(]/gm)].map(m => m[1]);
 const have = new Set([...mapped, ...extra]);
 
-// 只在桌面畫面提供:協作流程(App.tsx 依 window.nexus.flowStart 是否存在決定顯示)
-const DESKTOP_ONLY = /^flow[A-Z]/;
+// 只在桌面畫面提供:協作流程(App.tsx 依 window.nexus.flowStart 是否存在決定顯示)、總任務白板(依 window.nexus.boardState 是否存在)
+const DESKTOP_ONLY = /^(flow|board)[A-Z]/;
 assert.ok(preNames.length > 50, `preload 的方法讀不到(${preNames.length})`);
 const missing = preNames.filter(n => !have.has(n) && !DESKTOP_ONLY.test(n));
 assert.deepEqual(missing, [], `瀏覽器版缺少這些方法:${missing.join(', ')}`);
 assert.ok(!mapped.some(n => DESKTOP_ONLY.test(n)), '協作流程的方法不應出現在瀏覽器版');
-console.log(`remote-shim-api:桌面版 ${preNames.length} 個方法,瀏覽器版都有(協作流程除外)。全部通過`);
+console.log(`remote-shim-api:桌面版 ${preNames.length} 個方法,瀏覽器版都有(協作流程與白板除外)。全部通過`);

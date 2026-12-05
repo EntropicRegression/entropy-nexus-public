@@ -37,6 +37,14 @@ import type { Store } from './store';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
+/** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
+export interface BoardHooks {
+  taskStarted(task: TaskInfo): void;
+  taskEnded(task: TaskInfo, summary: string | null): void;
+  queueCancelled(queuedId: string): void;
+  agentRemoved(agentId: string): void;
+}
+
 /** 執行中超過這段時間沒有任何事件就標成失聯;NEXUS_STALL_MS 可在測試時縮短。 */
 const STALL_MS = Number(process.env.NEXUS_STALL_MS) || 10 * 60 * 1000;
 const BUSY = new Set(['planning', 'working', 'awaiting']);
@@ -104,6 +112,8 @@ export class Core {
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
   private chiefStatsSent = { text: '', at: 0 };
   private cases: { onTaskEnded(task: TaskInfo): unknown } | null = null;
+  /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
+  private board: BoardHooks | null = null;
   /** 回憶錄(刪除節點前可以先請它寫一章);啟動時由 index.ts 接上草稿服務。 */
   private memoir: MemoirHook | null = null;
   /** 正在刪除流程中的節點(等回憶錄、工作總結)。 */
@@ -931,6 +941,7 @@ export class Core {
     if (!this.agents.get(id)?.sessionId) removeMedia(id);
     this.store.markRemoved(id);
     this.agents.delete(id);
+    try { this.board?.agentRemoved(id); } catch (e) { console.error('白板更新失敗', e); }
     if (this.chiefId === id) { this.chiefId = null; this.store.setSetting('chief', ''); this.recordChief(); this.broadcast({ chiefId: null }); }
     this.broadcast({ removedId: id });
     this.schedulePump();
@@ -1187,10 +1198,12 @@ ${text}
   cancelQueued(id: string, queuedId: string): void {
     const agent = this.agents.get(id);
     if (!agent) return;
+    const dropped = agent.queued.find(q => q.id === queuedId);
     agent.queued = agent.queued.filter(q => q.id !== queuedId);
     // 佇列清空就沒有暫停的意義了
     if (!agent.queued.length) agent.queuePaused = null;
     this.saveQueue(agent);
+    if (dropped?.from?.board) { try { this.board?.queueCancelled(queuedId); } catch (e) { console.error('白板更新失敗', e); } }
   }
 
   editQueued(id: string, queuedId: string, text: string): void {
@@ -1586,6 +1599,8 @@ ${text}
 
   /** 判例服務(長期記憶階段 3):任務完成時由它判斷要不要請節點寫判例。啟動時由 index.ts 接上。 */
   attachCases(svc: { onTaskEnded(task: TaskInfo): unknown }): void { this.cases = svc; }
+  /** 總任務白板(docs/總任務白板規劃.md):啟動時由 index.ts 接上。 */
+  attachBoard(hooks: BoardHooks): void { this.board = hooks; }
   /** 回憶錄服務:刪除節點前選擇寫回憶錄時用。啟動時由 index.ts 接上。 */
   attachMemoir(hook: MemoirHook): void { this.memoir = hook; }
 
@@ -1917,6 +1932,7 @@ ${section}
     this.tasks.set(task.id, task);
     this.current.set(agent.id, task.id);
     this.pushTask(task);
+    if (task.from?.board) { try { this.board?.taskStarted(task); } catch (e) { console.error('白板更新失敗', e); } }
     return task;
   }
 
@@ -1985,6 +2001,7 @@ ${section}
     if (!keepCurrent) this.current.delete(agentId);
     this.interrupted.delete(agentId);
     this.pushTask(task);
+    if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     void this.captureEnd(task);
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }

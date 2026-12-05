@@ -1,0 +1,184 @@
+// 驗收:總任務白板(src/shared/board.ts 的狀態變化、src/main/board.ts 的服務;用假的資料庫與核心)。
+// 用法:在 app 資料夾執行 node tests/board.test.mjs(Node 22.18 以上可直接載入 .ts)
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
+const B = await import('../src/shared/board.ts');
+const { BoardService } = await import('../src/main/board.ts');
+
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+// ---- 假的核心 ----
+function rig() {
+  const db = new Map(), settings = new Map(), queued = [], cancelled = [], updates = [];
+  let t = 1000;
+  const agents = [
+    { id: 'a1', name: 'Imare', cwd: 'C:/p/anima', parentId: null, backend: 'claude', state: 'idle', character: '' },
+    { id: 'a2', name: 'Hagemi', cwd: 'C:/lobby', parentId: null, backend: 'antigravity', state: 'sleeping', character: '' },
+  ];
+  const svc = new BoardService({
+    load: () => [...db.values()],
+    save: i => db.set(i.id, structuredClone(i)),
+    getSetting: k => settings.get(k) ?? null,
+    setSetting: (k, v) => settings.set(k, v),
+    agents: () => agents,
+    knownProjects: async () => [{ id: 'c:/p/anima', name: 'anima' }, { id: 'c:/lobby', name: 'agent lobby' }],
+    projectOf: async cwd => ({ id: cwd.toLowerCase() }),
+    enqueue: (agentId, text, from) => { const id = `q${queued.length + 1}`; queued.push({ id, agentId, text, from }); return id; },
+    cancelQueued: (agentId, queuedId) => { cancelled.push(queuedId); svc.queueCancelled(queuedId); },
+    broadcast: u => updates.push(u),
+    now: () => (t += 10),
+  });
+  return { svc, db, settings, queued, cancelled, updates, agents };
+}
+const task = (over = {}) => ({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'running', note: '', from: { id: 'board', name: '白板', board: { itemId: '' } }, ...over });
+
+test('新增:標題必填、要是白板上的專案;編號遞增、預設待辦與中優先度', async () => {
+  const { svc } = rig();
+  await assert.rejects(svc.create({ projectId: 'c:/p/anima', title: '   ' }), /標題/);
+  await assert.rejects(svc.create({ projectId: 'nope', title: 'x' }), /專案/);
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '補立繪遮罩', body: '邊緣羽化' });
+  const b = await svc.create({ projectId: 'c:/p/anima', title: '第二件', priority: 'high' });
+  assert.equal(a.seq, 1); assert.equal(b.seq, 2);
+  assert.equal(a.status, 'todo'); assert.equal(a.priority, 'mid'); assert.equal(b.priority, 'high');
+  assert.equal(a.projectName, 'anima');
+  assert.equal(a.log[0].kind, 'created');
+});
+
+test('專案成員:自動算工作目錄所屬的專案,可以手動加入與移出;預設使用者管理、上限 4', async () => {
+  const { svc } = rig();
+  let ps = await svc.projects();
+  const anima = ps.find(p => p.id === 'c:/p/anima');
+  assert.deepEqual(anima.members.map(m => m.name), ['Imare']);
+  assert.equal(anima.mode, 'user'); assert.equal(anima.limit, 4); assert.equal(anima.paused, false);
+  ps = await svc.setProject('c:/p/anima', { addMembers: ['a2'], removeMembers: ['a1'], mode: 'shared' });
+  const after = ps.find(p => p.id === 'c:/p/anima');
+  assert.deepEqual(after.members.map(m => `${m.name}:${m.source}`), ['Hagemi:manual']);
+  assert.equal(after.mode, 'shared');
+});
+
+test('分派:排進節點的佇列(from.board、帶專案)、狀態已指派;指令裡有項目內容與回報方式', async () => {
+  const { svc, queued } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '補立繪遮罩', body: '邊緣羽化要自然' });
+  const x = svc.assign(a.id, 'a1');
+  assert.equal(x.status, 'assigned'); assert.equal(x.assigneeName, 'Imare');
+  assert.equal(queued.length, 1);
+  assert.deepEqual(queued[0].from.board, { itemId: a.id });
+  assert.equal(queued[0].from.project.id, 'c:/p/anima');
+  assert.ok(queued[0].text.includes('#1') && queued[0].text.includes('補立繪遮罩') && queued[0].text.includes('邊緣羽化要自然') && queued[0].text.includes('回覆最後'));
+  assert.deepEqual(x.queued, { agentId: 'a1', queuedId: 'q1' });
+  assert.throws(() => svc.assign(a.id, 'nobody'), /節點/);
+});
+
+test('前置項目沒完成時不能分派', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '先做這個' });
+  const b = await svc.create({ projectId: 'c:/p/anima', title: '再做這個', dependsOn: [a.id] });
+  assert.throws(() => svc.assign(b.id, 'a1'), /前置項目.*#1/);
+  svc.setStatus(a.id, 'done');
+  assert.equal(svc.assign(b.id, 'a1').status, 'assigned');
+});
+
+test('任務開工 → 進行中;正常結束 → 待驗收(附摘要);驗收 → 完成', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '補立繪遮罩' });
+  svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  svc.taskStarted(t);
+  let x = svc.get(a.id);
+  assert.equal(x.status, 'doing'); assert.deepEqual(x.taskIds, ['t1']); assert.equal(x.queued, undefined);
+  svc.taskEnded({ ...t, status: 'done' }, '已修正羽化並附截圖');
+  x = svc.get(a.id);
+  assert.equal(x.status, 'review'); assert.equal(x.lastReport, '已修正羽化並附截圖');
+  assert.throws(() => svc.setStatus(a.id, 'review'), /自動/);
+  assert.equal(svc.accept(a.id).status, 'done');
+  assert.throws(() => svc.accept(a.id), /待驗收/);
+});
+
+test('任務出錯或被中斷 → 卡住;卡住的項目可以改派', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '模型載入' });
+  svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  svc.taskStarted(t);
+  svc.taskEnded({ ...t, status: 'failed', note: '缺權重檔' }, null);
+  let x = svc.get(a.id);
+  assert.equal(x.status, 'stuck'); assert.ok(x.lastReport.includes('缺權重檔'));
+  assert.equal(svc.assign(a.id, 'a2').assigneeName, 'Hagemi');
+  const t2 = task({ id: 't2', agentId: 'a2', agentName: 'Hagemi', from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  svc.taskStarted(t2);
+  svc.taskEnded({ ...t2, status: 'interrupted' }, null);
+  x = svc.get(a.id);
+  assert.equal(x.status, 'stuck'); assert.ok(x.lastReport.includes('中斷'));
+  // 舊任務的結束通知不會蓋掉新的狀態
+  svc.taskEnded({ ...t, status: 'done' }, '舊的');
+  assert.equal(svc.get(a.id).status, 'stuck');
+});
+
+test('退回:意見必填,重新排進承辦節點的佇列並附上意見', async () => {
+  const { svc, queued } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '修 PSD 圖層' });
+  svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  svc.taskStarted(t); svc.taskEnded({ ...t, status: 'done' }, '好了');
+  assert.throws(() => svc.reject(a.id, '  '), /意見/);
+  const x = svc.reject(a.id, '圖層順序還是反的');
+  assert.equal(x.status, 'assigned');
+  assert.ok(queued[1].text.includes('退回的意見') && queued[1].text.includes('圖層順序還是反的'));
+  assert.ok(x.lastReport.includes('圖層順序還是反的'));
+  assert.equal(x.log.at(-1).kind, 'rejected');
+});
+
+test('改派、擱置、刪除會取消還在佇列裡的那一筆;進行中的不能擱置或刪除', async () => {
+  const { svc, cancelled } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  svc.assign(a.id, 'a1');
+  svc.assign(a.id, 'a2');
+  assert.deepEqual(cancelled, ['q1']);
+  assert.equal(svc.get(a.id).assigneeName, 'Hagemi', '改派後狀態正確(取消通知不會把它退回待辦)');
+  const s = svc.setStatus(a.id, 'shelved');
+  assert.equal(s.status, 'shelved'); assert.deepEqual(cancelled, ['q1', 'q2']);
+  assert.equal(svc.setStatus(a.id, 'todo').assigneeId, null);
+  const b = await svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  svc.assign(b.id, 'a1');
+  svc.taskStarted(task({ id: 't9', from: { id: 'board', name: '白板', board: { itemId: b.id } } }));
+  assert.throws(() => svc.setStatus(b.id, 'shelved'), /進行中/);
+  assert.throws(() => svc.remove(b.id), /進行中/);
+  svc.remove(a.id);
+  assert.equal(svc.get(a.id), undefined);
+  assert.ok(!svc.list().some(i => i.id === a.id));
+});
+
+test('使用者在佇列手動取消、承辦節點被刪除 → 項目退回待辦', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  svc.assign(a.id, 'a1');
+  svc.queueCancelled('q1');
+  assert.equal(svc.get(a.id).status, 'todo');
+  svc.assign(a.id, 'a1');
+  svc.agentRemoved('a1');
+  const x = svc.get(a.id);
+  assert.equal(x.status, 'todo'); assert.equal(x.assigneeId, null);
+});
+
+test('重開主控台:項目從資料庫讀回', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '留著' });
+  const svc2 = new BoardService({ ...Object.fromEntries(Object.entries(r.svc.d)), load: () => [...r.db.values()] });
+  assert.equal(svc2.get(a.id).title, '留著');
+});
+
+test('純函式:等你處理、同時進行、排序、輸入整理', () => {
+  const base = { deleted: false, priority: 'mid', updatedAt: 0 };
+  assert.ok(B.needsUser({ ...base, status: 'review' }) && B.needsUser({ ...base, status: 'stuck' }) && !B.needsUser({ ...base, status: 'todo' }));
+  assert.ok(B.isActive({ ...base, status: 'assigned' }) && B.isActive({ ...base, status: 'doing' }) && !B.isActive({ ...base, status: 'review' }));
+  const sorted = B.sortItems([{ ...base, id: 'low', priority: 'low', status: 'todo' }, { ...base, id: 'stuck', status: 'stuck' }, { ...base, id: 'high', priority: 'high', status: 'todo' }]);
+  assert.deepEqual(sorted.map(i => i.id), ['stuck', 'high', 'low']);
+  assert.deepEqual(B.normalizeProject({ mode: 'x', limit: 99 }), B.DEFAULT_PROJECT);
+  assert.equal(B.normalizeCreate({ title: ' a\n b ' }).title, 'a b');
+});
+
+for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
+console.log(`\n${passed} 項通過`);

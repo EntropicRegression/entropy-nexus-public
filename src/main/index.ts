@@ -29,6 +29,8 @@ import { FlowService } from './flow/service';
 import { builtinTemplates } from './flow/builtin';
 import { projectOf } from './project';
 import { externalUrl } from '../shared/external-url';
+import { BoardService } from './board';
+import type { BoardProjectSettings, BoardStatus } from '../shared/board';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
 // 資料固定放在 %APPDATA%\entropy-nexus,開發模式與安裝版共用同一份;測試時可用 NEXUS_DATA_DIR 指到別處
@@ -51,6 +53,7 @@ let store: Store | null = null;
 let vault: MemoryVault | null = null;
 let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
+let boardSvc: BoardService | null = null;
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -160,6 +163,7 @@ type Methods = Record<string, (...args: any[]) => unknown>;
 /** source:這份方法表給誰用(桌面畫面或遠端),送出的指令記下來源,語音播報只念桌面發起的回合。 */
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
+  const board = () => { if (!boardSvc) throw new Error('白板還沒準備好'); return boardSvc; };
   return {
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
     snapshot: () => ({ ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }),
@@ -249,6 +253,16 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     flowManualReport: (runId: string, args: Record<string, unknown>) => flow().manualReport(String(runId), args && typeof args === 'object' ? args : {}),
     flowApprove: (runId: string, cardId: string, opts?: { deny?: boolean; include?: string[]; message?: string }) => flow().approve(String(runId), String(cardId), opts && typeof opts === 'object' ? opts : {}),
     flowLateFiles: (runId: string) => flow().lateFiles(String(runId)),
+    // 總任務白板:沒有列在 access.ts 的方法表,所以只有完整權限呼叫得到
+    boardState: () => board().state(),
+    boardCreate: (input: unknown) => board().create(input),
+    boardUpdate: (id: string, patch: unknown) => board().update(String(id ?? ''), patch),
+    boardSetStatus: (id: string, status: BoardStatus) => board().setStatus(String(id ?? ''), status),
+    boardAssign: (id: string, agentId: string) => board().assign(String(id ?? ''), String(agentId ?? '')),
+    boardAccept: (id: string) => board().accept(String(id ?? '')),
+    boardReject: (id: string, note: string) => board().reject(String(id ?? ''), String(note ?? '')),
+    boardRemove: (id: string) => board().remove(String(id ?? '')),
+    boardSetProject: (projectId: string, patch: Partial<BoardProjectSettings>) => board().setProject(String(projectId ?? ''), patch && typeof patch === 'object' ? patch : {}),
   };
 }
 
@@ -471,6 +485,20 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     });
     const caseSvc = cases;
     core.attachCases(caseSvc);
+    // 總任務白板:分派走節點的佇列,任務開工/結束時由 core 通知更新狀態
+    boardSvc = new BoardService({
+      load: () => s.loadBoardItems(),
+      save: item => s.saveBoardItem(item),
+      getSetting: k => s.getSetting(k),
+      setSetting: (k, val) => s.setSetting(k, val),
+      agents: () => c.snapshot().agents,
+      knownProjects: () => c.knownProjects(),
+      projectOf: cwd => projectOf(cwd),
+      enqueue: (agentId, text, from) => c.enqueue(agentId, text, [], 'board', from),
+      cancelQueued: (agentId, queuedId) => c.cancelQueued(agentId, queuedId),
+      broadcast: u => { win?.webContents.send('nexus:update', u); },
+    });
+    core.attachBoard(boardSvc);
     interop.caseSubmit = (callerId, args) => caseSvc.submit(callerId, args);
     // 對話草稿:使用者在對話視窗按「儲存這段記憶」,請節點整理成草稿(未確認),節點用 memory_draft 提交
     drafts = new DraftService({
