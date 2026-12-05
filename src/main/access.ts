@@ -204,6 +204,8 @@ export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: strin
   if (u.maxActive !== undefined) out.maxActive = u.maxActive;
   if (u.quotaStop !== undefined) out.quotaStop = u.quotaStop;
   if (u.autopilot !== undefined) out.autopilot = u.autopilot;
+  // 總管換了:看得到新總管才給 id;解除或換成看不到的節點時送 null(手機的撥號按鈕才會收起來)
+  if (u.chiefId !== undefined) out.chiefId = u.chiefId && see(u.chiefId) ? u.chiefId : null;
   // 通話開始、改變或掛斷:看得到接聽的節點才給(掛斷的 null 照送,畫面才清得掉)
   if (u.call !== undefined && (u.call === null || see(u.call.agentId))) out.call = u.call;
   return Object.keys(out).length ? out : null;

@@ -91,12 +91,21 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
 #gate { padding:24px 20px; } #gate p { color:var(--dim); font-size:14px; } .f { display:flex; flex-direction:column; gap:10px; margin-top:14px; }
 .errtxt { color:var(--bad); font-size:13px; min-height:18px; }
 #toast { position:fixed; left:16px; right:16px; bottom:76px; padding:10px 12px; background:#0c1622; border:1px solid var(--line); border-radius:3px; font-size:13px; display:none; z-index:9; } #toast.bad { border-color:var(--bad); color:var(--bad); }
+/* Nexus 通話 */
+.callcard { display:flex; align-items:center; gap:12px; width:100%; margin-bottom:12px; padding:12px; text-align:left; background:rgba(75,224,138,.07); border:1px solid rgba(75,224,138,.45); border-left:3px solid var(--ok); border-radius:3px; }
+.callcard.busy { background:rgba(255,176,32,.07); border-color:rgba(255,176,32,.45); border-left-color:var(--warn); }
+.callcard .ic { font-size:22px; } .callcard .n { color:var(--ok); } .callcard.busy .n { color:var(--warn); }
+#callbody { flex:1; min-height:0; overflow-y:auto; padding:16px; }
+.cphase { text-align:center; margin:6px 0 18px; } .cphase .who { font-size:20px; font-weight:600; } .cphase .ph { margin-top:4px; font:600 13px var(--mono); letter-spacing:2px; color:var(--accent); }
+.cphase.waking .ph, .cphase.talking .ph { color:var(--warn); } .cphase.ending .ph, .cphase.ended .ph { color:var(--dim); }
+.cphase .dots::after { content:'…'; animation:blink 1.2s infinite; } @keyframes blink { 50% { opacity:.2; } }
+#callact { padding:10px 16px; border-top:1px solid var(--soft); display:flex; flex-direction:column; gap:8px; }
 /* 非完整權限的裝置:隱藏不能用的按鈕(真正的限制在伺服器) */
 .role-viewer #addbtn, .role-viewer #oldbtn, .role-operator #addbtn, .role-operator #oldbtn,
 .role-viewer #m-rename, .role-viewer #m-model, .role-viewer #m-persona, .role-viewer #m-merge, .role-viewer #m-remove,
 .role-operator #m-rename, .role-operator #m-model, .role-operator #m-persona, .role-operator #m-merge, .role-operator #m-remove,
 .role-viewer #c-commit, .role-viewer #c-revert, .role-viewer [data-rev], .role-operator #c-commit, .role-operator #c-revert, .role-operator [data-rev],
-.role-viewer #m-sleep, .role-viewer [data-qc], .role-viewer #act button, .role-viewer #act input, .role-viewer #act textarea, .role-viewer #act .files { display: none !important; }
+.role-viewer .callcard, .role-viewer #m-sleep, .role-viewer [data-qc], .role-viewer #act button, .role-viewer #act input, .role-viewer #act textarea, .role-viewer #act .files { display: none !important; }
 .role-viewer #act::after { content: '唯讀權限:只能觀看,不能下指令。'; display: block; padding: 10px 2px; font-size: 13px; color: var(--dim); }
 </style>
 </head>
@@ -123,6 +132,11 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
   <div id="log"></div>
   <div id="act"></div>
 </section>
+<section class="view" id="v-call">
+  <div class="bar"><button class="link" id="callback">‹ 返回</button><div class="m"><div class="n">撥號給總管</div><div class="d" id="calldev"></div></div></div>
+  <div id="callbody"></div>
+  <div id="callact"></div>
+</section>
 <section class="view" id="v-sub">
   <div class="bar"><button class="link" data-back>‹ 返回</button><div class="m"><div class="n" id="st"></div><div class="d" id="sd"></div></div></div>
   <div class="scroll" id="sub"></div>
@@ -143,6 +157,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
   let token = localStorage.getItem('nexus.token') || '';
   let dash = null; // 總覽儀表的資料(每日預算、今天的任務統計),和桌面版右上角的儀表同一份
   let agents = {}, tasks = [], usage = [], settings = { maxActive: 4, quotaStop: 0 }, device = '', access = { role: 'full', agents: null };
+  let chiefId = null, callView = null, call = null; // 總管、主控台目前的通話、這支手機撥出的通話
   let tab = 'nodes', current = null, events = [], live = '', picked = {}, files = [], stack = [], embedKinds = {}, interjectable = {};
 
   const toast = (msg, bad) => { const t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => { t.style.display = 'none'; }, bad ? 5000 : 2500); };
@@ -150,7 +165,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     if (r.status === 401) { token = ''; localStorage.removeItem('nexus.token'); showGate('配對已失效,請重新配對。'); throw new Error('unauthorized'); }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || '操作失敗');
+    if (!r.ok) throw new Error(j.error || j.reason || '操作失敗');
     return j;
   };
   // 會改變東西的操作:失敗時把原因顯示出來
@@ -282,23 +297,30 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
   };
 
   // ---------- 畫面切換
-  function show(view) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('show', v.id === 'v-' + view)); $('nav').classList.toggle('hide', view === 'detail' || view === 'sub'); }
+  function show(view) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('show', v.id === 'v-' + view)); $('nav').classList.toggle('hide', view === 'detail' || view === 'sub' || view === 'call'); }
   function showTab(t) { tab = t; current = null; stack = []; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); show(t); render(); }
   document.querySelectorAll('nav button').forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
   document.querySelectorAll('[data-back]').forEach(b => { b.onclick = () => { const prev = stack.pop(); if (prev) prev(); else showTab(tab); }; });
-  function render() { if (current) renderHead(); else if (tab === 'nodes') renderNodes(); else if (tab === 'tasks') renderTasks(); else renderMore(); const need = Object.values(agents).filter(a => ['awaiting', 'error', 'lost'].includes(a.state)).length; $('badge').innerHTML = need ? `<i>${need}</i>` : ''; }
+  function render() { if ($('v-call').classList.contains('show')) { renderCall(); return; } if (current) renderHead(); else if (tab === 'nodes') renderNodes(); else if (tab === 'tasks') renderTasks(); else renderMore(); const need = Object.values(agents).filter(a => ['awaiting', 'error', 'lost'].includes(a.state)).length; $('badge').innerHTML = need ? `<i>${need}</i>` : ''; }
 
   // ---------- 節點清單
   function renderNodes() {
     const all = Object.values(agents);
     const roots = all.filter(a => !a.parentId || !agents[a.parentId]).sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.createdAt - b.createdAt);
-    let h = `<h2>節點 ${roots.length}</h2>`;
+    let h = '';
+    // 撥號給總管:自己有通話就回到通話,別的裝置在通話就顯示佔線;唯讀權限看不到(CSS)
+    if (call && !call.ended) h += `<button class="callcard" id="callopen"><span class="ic">☎</span><div class="m"><div class="n">通話中:${esc(CALL_PHASE[call.phase] || '撥號中')}</div><div class="d">點這裡回到通話畫面</div></div></button>`;
+    else if (callView) h += `<div class="callcard busy"><span class="ic">☎</span><div class="m"><div class="n">總管通話中</div><div class="d">${esc(callView.deviceName)} 正在和總管通話</div></div></div>`;
+    else if (chiefId && agents[chiefId]) h += `<button class="callcard" id="calldial"><span class="ic">☎</span><div class="m"><div class="n">撥號給總管</div><div class="d">${esc(agents[chiefId].name)} · ${STATE[agents[chiefId].state]}${agents[chiefId].state === 'sleeping' ? '(撥號時會先喚醒)' : ''}</div></div></button>`;
+    h += `<h2>節點 ${roots.length}</h2>`;
     if (!roots.length) h += '<div class="empty">還沒有節點。</div>';
     for (const r of roots) for (const a of [r, ...all.filter(x => x.parentId === r.id)]) h += `<button class="card ${a.state} ${a.parentId ? 'sub' : ''}" data-id="${a.id}"><div class="m"><div class="n">${esc(a.name)}</div><div class="d">${a.parentId ? '子代理' : esc(BACKEND[a.backend])}${a.model ? ' · ' + esc(a.model) : ''}${a.detail ? ' · ' + esc(a.detail) : ''}</div></div><span class="s">${STATE[a.state]}</span></button>`;
     h += '<div class="row" style="margin-top:14px"><button class="pri" id="addbtn">+ 新增節點</button><button id="oldbtn">開啟舊 session</button></div>';
     $('nodes').innerHTML = h;
     $('nodes').querySelectorAll('.card').forEach(el => { el.onclick = () => open(el.dataset.id); });
     $('addbtn').onclick = openAdd; $('oldbtn').onclick = openOld;
+    if ($('callopen')) $('callopen').onclick = openCall;
+    if ($('calldial')) $('calldial').onclick = () => void dial();
   }
 
   // ---------- 任務
@@ -521,8 +543,162 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     draw('all');
   }
 
+  // ---------- Nexus 通話(docs/Nexus通話規劃.md):撥號給總管、說一段話、收回覆、待授權、掛斷
+  // 回覆以 /api/stream 即時推送為主(總管的 delta 與訊息),每 8 秒呼叫 /api/call/status 保底兼心跳(主控台 2 分鐘沒收到就自動掛斷)
+  const CALL_PHASE = { waking: '總管醒來中', ready: '可以說話', talking: '總管回覆中', ending: '掛斷中', ended: '通話結束' };
+  const newCallId = () => { const b = new Uint8Array(16); crypto.getRandomValues(b); return 'c-' + Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
+  function callSave() { if (call && !call.ended) localStorage.setItem('nexus.call', call.callId); else localStorage.removeItem('nexus.call'); }
+  function callPoll(on) {
+    clearInterval(callPoll.t); callPoll.t = null;
+    if (on) callPoll.t = setInterval(() => { void callStatus(); }, 8000);
+  }
+  function callEnd(msg) {
+    if (!call || call.ended) return;
+    call.ended = true; call.phase = 'ended'; call.live = ''; call.approval = null;
+    if (msg) call.note = msg;
+    callPoll(false); callSave(); renderCall(); render();
+  }
+  // 伺服器說這通電話已經不在了(掛斷、逾時,或不是這支裝置的)
+  const GONE = /掛斷|沒有這通|不是這支裝置/;
+  async function callStatus() {
+    const c = call;
+    if (!c || c.ended) return;
+    const seq = c.seq;
+    try {
+      const r = await api('/api/call/status', { callId: c.callId });
+      // 等回應期間掛斷、換了一通、或剛送出一段話(這份回應是送出前的狀態):丟掉
+      if (call !== c || c.ended || c.seq !== seq) return;
+      c.phase = r.phase; c.approval = r.pendingApproval; if (r.agentId) c.agentId = r.agentId;
+      if (r.said && !c.said) c.said = r.said;
+      if (r.reply) { c.reply = r.reply; c.live = ''; }
+      if (c.note && c.note.startsWith('網路不穩')) c.note = '';
+      renderCall();
+    } catch (e) { if (call === c && e.message !== 'unauthorized' && GONE.test(e.message)) callEnd('這通電話已經結束(可能在電腦上掛斷,或太久沒有回應)。'); }
+  }
+  function openCall() { stack = []; current = null; renderCall.key = ''; show('call'); renderCall(); }
+  async function dial() {
+    if (!chiefId) { toast('目前沒有設定總管', true); return; }
+    const c = call = { callId: newCallId(), phase: 'dialing', said: '', reply: '', live: '', approval: null, ended: false, note: '', seq: 0 };
+    // 先記下 callId:撥號的回應如果在路上掉了,重新整理後還能用 status 接回、或掛斷
+    localStorage.setItem('nexus.call', c.callId);
+    openCall();
+    try {
+      const r = await api('/api/call/dial', { callId: c.callId });
+      if (call !== c) return;
+      if (!r.ok) { const why = r.reason || '撥號失敗'; call = null; localStorage.removeItem('nexus.call'); showTab('nodes'); toast(why, true); return; }
+      c.phase = r.phase; callPoll(true); renderCall();
+      if (navigator.vibrate) navigator.vibrate(60);
+    } catch (e) {
+      if (call !== c) return;
+      // 網路斷掉:不知道主控台有沒有收到,留著 callId 讓心跳去確認
+      if (e.message === 'unauthorized') return;
+      if (/Failed to fetch|NetworkError|network/i.test(e.message)) { c.phase = 'ready'; c.note = '網路不穩,正在確認通話狀態…'; callPoll(true); void callStatus(); renderCall(); return; }
+      call = null; localStorage.removeItem('nexus.call'); showTab('nodes'); toast(e.message, true);
+    }
+  }
+  async function callSay() {
+    const box = $('callcmd'); const text = box ? box.value.trim() : '';
+    const c = call;
+    if (!c || !text) return;
+    const prev = c.phase;
+    c.seq++; c.said = text; c.phase = 'talking'; c.live = ''; c.reply = ''; renderCall();
+    try { await api('/api/call/say', { callId: c.callId, text }); }
+    catch (e) {
+      if (call !== c) return;
+      if (GONE.test(e.message)) { callEnd('這通電話已經結束。'); return; }
+      // 接回的通話不知道剛才說過話沒有:伺服器說說過了就照實顯示
+      if (/只能說一次/.test(e.message)) { c.said = '(這通電話已經說過話)'; c.phase = prev; renderCall(); void callStatus(); return; }
+      c.said = ''; c.phase = prev; renderCall(); if ($('callcmd')) $('callcmd').value = text; if (e.message !== 'unauthorized') toast(e.message, true); return;
+    }
+    void callStatus();
+  }
+  async function hangup() {
+    const c = call;
+    if (!c || c.ended) { call = null; showTab('nodes'); return; }
+    c.seq++; c.phase = 'ending'; renderCall();
+    try { const r = await api('/api/call/hangup', { callId: c.callId }); if (call === c) callEnd(r.stuck ? '已掛斷,但總管的回合沒有停下來,請在電腦上看一下。' : ''); }
+    catch (e) { if (call !== c) return; if (GONE.test(e.message)) callEnd(''); else { toast(e.message, true); void callStatus(); } }
+  }
+  function renderCall() {
+    if (!$('v-call').classList.contains('show')) return;
+    const chief = agents[call && call.agentId || chiefId];
+    $('calldev').textContent = device ? '從「' + device + '」撥出' : '';
+    if (!call) { renderCall.key = ''; $('callbody').innerHTML = '<div class="empty">沒有進行中的通話。</div>'; $('callact').innerHTML = '<button id="callclose">回到節點</button>'; $('callclose').onclick = () => showTab('nodes'); return; }
+    const ph = call.phase === 'dialing' ? '撥號中' : CALL_PHASE[call.phase] || call.phase;
+    const moving = ['dialing', 'waking', 'talking', 'ending'].includes(call.phase);
+    let h = '<div class="cphase ' + esc(call.phase) + '"><div class="who">' + esc(chief ? chief.name : '總管') + '</div><div class="ph"><span class="' + (moving ? 'dots' : '') + '">' + esc(ph) + '</span></div></div>';
+    if (call.said) h += '<div class="msg user"><span class="w">你</span>' + esc(call.said) + '</div>';
+    // 回合中有新的串流文字就顯示串流(總管可能先說一句「我交給 X」,之後還有下文);回合結束後是完整回覆
+    const reply = call.live || call.reply;
+    if (reply) h += '<div class="msg agent"><span class="w">' + esc(chief ? chief.name : '總管') + '</span>' + md(reply) + (call.phase === 'talking' ? '▍' : '') + '</div>';
+    else if (call.phase === 'talking') h += '<div class="empty">總管正在想…</div>';
+    if (call.note) h += '<div class="hint w">' + esc(call.note) + '</div>';
+    const body = $('callbody'), atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+    if (body.innerHTML !== h) { body.innerHTML = h; if (atEnd) body.scrollTop = body.scrollHeight; }
+    // 下方的按鈕與輸入框只在狀態真的改變時重畫(否則每個串流事件都會打斷打字與輸入法)
+    const key = [call.phase, !!call.said, call.ended, call.approval ? call.approval.requestId : ''].join('|');
+    if (renderCall.key === key) return;
+    renderCall.key = key;
+    let a = '';
+    const p = call.approval;
+    if (p && !call.ended) a += '<div class="box"><b>總管需要你的授權</b><div class="what">' + esc(p.tool) + ' · ' + esc(p.summary) + '</div><div class="row"><button class="warn" data-cdec="allow">允許</button><button class="bad" data-cdec="deny">拒絕</button></div></div>';
+    if (call.ended) a += '<button class="pri" id="callclose">回到節點</button>';
+    else {
+      const canSay = call.phase === 'ready' && !call.said;
+      if (canSay) a += '<div class="send"><textarea id="callcmd" rows="2" placeholder="對總管說…(一通電話說一段)"></textarea><button class="pri" id="callsay">送出</button></div>';
+      else if (call.phase === 'ready' && call.said) a += '<div class="hint">第一階段一通電話說一段;要再交代別的事,掛斷後再撥。</div>';
+      a += '<button class="bad" id="callhang"' + (call.phase === 'ending' || call.phase === 'dialing' ? ' disabled' : '') + '>掛斷</button>';
+    }
+    const draft = $('callcmd') ? $('callcmd').value : '';
+    $('callact').innerHTML = a;
+    if ($('callcmd')) $('callcmd').value = draft;
+    const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+    on('callsay', () => void callSay());
+    on('callhang', () => void hangup());
+    on('callclose', () => { call = null; showTab('nodes'); });
+    $('callact').querySelectorAll('[data-cdec]').forEach(b => { b.onclick = async () => { const c = call; if (!c || !p) return; const r = await run('/api/approve', { id: c.agentId || chiefId, requestId: p.requestId, decision: b.dataset.cdec }); if (r && call === c && c.approval && c.approval.requestId === p.requestId) { c.approval = null; renderCall(); } }; });
+  }
+  $('callback').onclick = () => showTab('nodes');
+  // 主控台推送的通話狀態(只推給看得到總管的裝置);被電腦強制掛斷或逾時,這裡會收到 null
+  function applyCall(u) {
+    if (u.chiefId !== undefined) chiefId = u.chiefId;
+    if (u.call !== undefined) {
+      callView = u.call;
+      if (call && !call.ended) {
+        if (u.call && u.call.callId === call.callId) { call.agentId = u.call.agentId; if (call.phase !== 'dialing') call.phase = u.call.phase; if (u.call.phase === 'ready' && call.said) void callStatus(); }
+        else if (!u.call || u.call.callId !== call.callId) void callStatus();
+      }
+    }
+    if (!call || call.ended || call.phase !== 'talking') return;
+    const who = call.agentId || chiefId;
+    if (u.delta && u.delta.agentId === who) call.live += u.delta.text;
+    // 一則完整訊息:先當成目前的回覆;之後若還有串流(同一回合的下一段),顯示會改回串流
+    if (u.event && u.event.agentId === who && u.event.type === 'message' && u.event.role === 'agent') { call.reply = u.event.text; call.live = ''; }
+    if (u.agent && u.agent.id === who) call.approval = u.agent.pendingApproval ? { requestId: u.agent.pendingApproval.requestId, tool: u.agent.pendingApproval.tool, summary: u.agent.pendingApproval.summary } : null;
+    if (u.delta || u.event || u.agent) renderCall();
+  }
+  // 重新整理頁面或斷線重連:還有沒掛斷的電話就接回來
+  async function callResume() {
+    const id = localStorage.getItem('nexus.call');
+    if (!id || (call && call.callId === id)) return;
+    const c = call = { callId: id, phase: 'ready', said: '', reply: '', live: '', approval: null, ended: false, note: '', seq: 0 };
+    c.agentId = callView && callView.callId === id ? callView.agentId : chiefId;
+    try {
+      const r = await api('/api/call/status', { callId: id });
+      if (call !== c) return;
+      c.phase = r.phase; c.reply = r.reply || ''; c.approval = r.pendingApproval; c.said = r.said || ''; if (r.agentId) c.agentId = r.agentId;
+      callPoll(true); render();
+    } catch (e) {
+      if (call !== c) return;
+      // 只有伺服器明確說這通電話不在了才放掉;網路一時不通就留著,讓心跳再試
+      if (GONE.test(e.message)) { call = null; localStorage.removeItem('nexus.call'); render(); }
+      else if (e.message !== 'unauthorized') { c.note = '網路不穩,正在確認通話狀態…'; callPoll(true); render(); }
+    }
+  }
+
   // ---------- 即時更新
   function apply(u) {
+    applyCall(u);
     if (u.agent) { const was = agents[u.agent.id]; agents[u.agent.id] = u.agent; if (u.agent.state === 'awaiting' && (!was || was.state !== 'awaiting') && navigator.vibrate) navigator.vibrate(120); }
     if (u.removedId) delete agents[u.removedId];
     if (u.task) { const i = tasks.findIndex(t => t.id === u.task.id); if (i >= 0) tasks[i] = u.task; else tasks.push(u.task); }
@@ -551,7 +727,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     for (;;) {
       try {
         const s = await api('/api/state');
-        agents = Object.fromEntries(s.agents.map(a => [a.id, a])); tasks = s.tasks; usage = s.usage; dash = s.dashboard || null; settings = { maxActive: s.maxActive, quotaStop: s.quotaStop }; device = s.device; access = s.access || access; document.body.className = access.role === 'full' ? '' : 'role-' + access.role;
+        agents = Object.fromEntries(s.agents.map(a => [a.id, a])); tasks = s.tasks; usage = s.usage; dash = s.dashboard || null; settings = { maxActive: s.maxActive, quotaStop: s.quotaStop }; device = s.device; access = s.access || access; chiefId = s.chiefId || null; callView = s.call || null; void callResume(); document.body.className = access.role === 'full' ? '' : 'role-' + access.role;
         $('conn').textContent = '已連線'; $('conn').className = 'on';
         if (!$('v-sub').classList.contains('show')) render();
         const r = await fetch('/api/stream', { headers: { Authorization: 'Bearer ' + token } });

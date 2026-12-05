@@ -397,8 +397,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   if (req.method === 'GET' && path === '/api/state') {
     const s = core.snapshot();
-    const seen = filterSnapshot({ agents: s.agents, tasks: s.tasks, dashboard: s.dashboard }, access, rootOf);
-    json(res, 200, { agents: seen.agents, tasks: seen.tasks.slice(-60), usage: s.usage, dashboard: seen.dashboard, maxActive: s.maxActive, quotaStop: s.quotaStop, device: device.name, access });
+    const seen = filterSnapshot({ agents: s.agents, tasks: s.tasks, dashboard: s.dashboard, call: s.call ?? null }, access, rootOf);
+    // 總管與通話(手機的撥號畫面用):看得到總管才給
+    const chiefId = s.chiefId && seen.agents.some(a => a.id === s.chiefId) ? s.chiefId : null;
+    json(res, 200, { agents: seen.agents, tasks: seen.tasks.slice(-60), usage: s.usage, dashboard: seen.dashboard, maxActive: s.maxActive, quotaStop: s.quotaStop, device: device.name, deviceId: device.id, access, chiefId, call: seen.call ?? null });
     return;
   }
   if (req.method === 'GET' && path === '/api/history') {

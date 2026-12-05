@@ -225,5 +225,27 @@ test('審查修正:回合在送出回來之前就結束也記得回覆;重複掛
   assert.equal(u.svc.heldBy('chief'), null);
 });
 
+test('手機重送:同一段話回原本的任務,不送第二次;狀態帶說過的話、任務與接聽節點', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  assert.deepEqual(r.svc.status(CALL, 'dev1').said, null);
+  const a = await r.svc.say(CALL, 'dev1', '幫我排一下');
+  const b = await r.svc.say(CALL, 'dev1', '  幫我排一下 ');
+  assert.equal(b.taskId, a.taskId);
+  assert.equal(r.sent.length, 1, '只送出一次');
+  await assert.rejects(r.svc.say(CALL, 'dev1', '別的話'), /回覆上一段|只能說一次/);
+  const st = r.svc.status(CALL, 'dev1');
+  assert.equal(st.said, '幫我排一下'); assert.equal(st.taskId, a.taskId); assert.equal(st.agentId, 'chief');
+  assert.equal(st.reply, null, '還沒回覆是 null');
+  r.svc.taskEnded(a.taskId);
+  assert.equal((await r.svc.say(CALL, 'dev1', '幫我排一下')).taskId, a.taskId, '回合結束後重送也回原任務');
+
+  const s2 = rig();
+  s2.svc.dial(CALL, 'dev1');
+  s2.sendError = '總管正在忙';
+  await assert.rejects(s2.svc.say(CALL, 'dev1', '你好'));
+  assert.equal(s2.svc.status(CALL, 'dev1').said, null, '沒送出就不算說過');
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);

@@ -39,6 +39,8 @@ interface CallHold {
   taskId: string | null; reply: string | null; lastSeen: number; startedAt: number;
   /** 正在送出的 say(掛斷要等它有結果,才知道有沒有開出任務要停)。 */
   saying: Promise<unknown> | null;
+  /** 這通電話說過的那段話(手機重送同一段時回原本的任務,不當成第二次)。 */
+  said: string | null;
   /** 進行中的掛斷;重複掛斷等同一個結果。 */
   ending: Promise<{ ok: true; stuck?: true }> | null;
 }
@@ -105,7 +107,7 @@ export class CallHolds {
     if (a.state === 'lost') return { ok: false, reason: '總管失聯了,請在電腦上處理' };
     if (a.state !== 'idle' && a.state !== 'error' && a.state !== 'sleeping') return { ok: false, reason: '總管正在忙,請稍後再撥' };
     const now = this.now();
-    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null };
+    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null, said: null };
     this.d.note(a.id, `手機「${this.d.deviceName(deviceId)}」撥號給總管,通話期間其他指令會先排隊。`);
     if (a.state === 'sleeping') {
       // 休眠中的總管直接喚醒接聽(使用者 2026-12-05 裁示);回到待命後由 agentState 改成 ready
@@ -128,10 +130,16 @@ export class CallHolds {
     h.lastSeen = this.now();
     const body = String(text ?? '').trim().slice(0, MAX_TEXT);
     if (!body) throw new Error('沒有內容');
+    // 手機沒收到回應而重送同一段話:回原本的任務(送出還在路上就等它)
+    if (h.said === body) {
+      if (h.taskId) return { taskId: h.taskId };
+      if (h.saying) { await h.saying; if (h.taskId) return { taskId: h.taskId }; }
+    }
     if (h.phase === 'waking') throw new Error('總管還在醒來,請稍候');
     if (h.phase !== 'ready') throw new Error(h.phase === 'ending' ? '這通電話正在掛斷' : '總管還在回覆上一段');
     if (h.taskId) throw new Error('第一階段一通電話只能說一次,請掛斷後再撥');
     h.phase = 'talking';
+    h.said = body;
     this.emit();
     const sending = this.d.send(h.agentId, body, callId);
     h.saying = sending.catch(() => {});
@@ -145,6 +153,7 @@ export class CallHolds {
       } else this.d.interrupt(h.agentId);
       return { taskId };
     } catch (e) {
+      if (this.hold === h && !h.taskId) h.said = null;
       if (this.hold === h && h.phase === 'talking') { h.phase = 'ready'; this.emit(); }
       throw e;
     } finally {
@@ -152,12 +161,15 @@ export class CallHolds {
     }
   }
 
-  /** 查狀態(也當心跳)。 */
-  status(callId: string, deviceId: string): { phase: CallPhase; reply: string | null; pendingApproval: CallAgent['pendingApproval'] } {
+  /**
+   * 查狀態(也當心跳)。reply 是 null 表示還沒有回覆;回合結束但沒有文字時是空字串。
+   * said 是這通電話已經說過的那段話(還沒說是 null),手機重新整理後靠它決定要不要顯示輸入框;agentId 是接聽節點,授權要送給它。
+   */
+  status(callId: string, deviceId: string): { phase: CallPhase; reply: string | null; said: string | null; taskId: string | null; agentId: string; pendingApproval: CallAgent['pendingApproval'] } {
     const h = this.mine(callId, deviceId);
     h.lastSeen = this.now();
     const a = this.d.agent(h.agentId);
-    return { phase: h.phase, reply: h.reply, pendingApproval: a?.pendingApproval ? { requestId: a.pendingApproval.requestId, tool: a.pendingApproval.tool, summary: a.pendingApproval.summary } : null };
+    return { phase: h.phase, reply: h.reply, said: h.said, taskId: h.taskId, agentId: h.agentId, pendingApproval: a?.pendingApproval ? { requestId: a.pendingApproval.requestId, tool: a.pendingApproval.tool, summary: a.pendingApproval.summary } : null };
   }
 
   /** 節點狀態改變時呼叫(Core 的狀態更新):喚醒完成 → ready;通話中總管休眠或失聯 → 掛斷。 */
