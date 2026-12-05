@@ -111,7 +111,7 @@ export class Core {
   private current = new Map<string, string>();
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
   private chiefStatsSent = { text: '', at: 0 };
-  private cases: { onTaskEnded(task: TaskInfo): unknown } | null = null;
+  private cases: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown } | null = null;
   /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
   private board: BoardHooks | null = null;
   /** 回憶錄(刪除節點前可以先請它寫一章);啟動時由 index.ts 接上草稿服務。 */
@@ -1598,7 +1598,7 @@ ${text}
   }
 
   /** 判例服務(長期記憶階段 3):任務完成時由它判斷要不要請節點寫判例。啟動時由 index.ts 接上。 */
-  attachCases(svc: { onTaskEnded(task: TaskInfo): unknown }): void { this.cases = svc; }
+  attachCases(svc: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown }): void { this.cases = svc; }
   /** 總任務白板(docs/總任務白板規劃.md):啟動時由 index.ts 接上。 */
   attachBoard(hooks: BoardHooks): void { this.board = hooks; }
   /** 回憶錄服務:刪除節點前選擇寫回憶錄時用。啟動時由 index.ts 接上。 */
@@ -2004,6 +2004,8 @@ ${section}
     this.interrupted.delete(agentId);
     this.pushTask(task);
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
+    // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
+    if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }
     void this.captureEnd(task);
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }

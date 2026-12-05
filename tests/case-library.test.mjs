@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CASE_DAILY_CAP, CASE_MIN_AGENT_MESSAGES, CASE_MIN_MINUTES, detectCandidate, notCandidateReason } from '../src/shared/case-candidates.ts';
 import { formatCommentsPrompt } from '../src/shared/review.ts';
-import { CASE_PROMPT_LEAD, CASE_SECTIONS, CaseService, PENDING_RETRY_MS, caseIdFromPath, formatCaseId, formatCasePrompt, nextCaseId, parseCaseId, parseSubmission, suggestPrecedents } from '../src/main/cases.ts';
+import { CASE_DECLINE, CASE_PROMPT_LEAD, CASE_SECTIONS, CaseService, PENDING_RETRY_MS, caseIdFromPath, formatCaseId, formatCasePrompt, nextCaseId, parseCaseId, parseSubmission, suggestPrecedents } from '../src/main/cases.ts';
 import { safeName, writeMemory } from '../src/main/memory-write.ts';
 import { MemoryVault, parseFrontMatter } from '../src/main/memory-vault.ts';
 
@@ -324,10 +324,39 @@ test('請求提示詞:附上相關的已確認先例;使用者標記的說法不
   const text = s.requests[0].text;
   assert.ok(text.includes('[[2026-0001]] 登入逾時的處理'));
   assert.ok(!text.includes('2026-0002'), '未確認的不建議');
-  assert.match(text, /困難任務/);
+  assert.match(text, /可能值得記成判例/);
   const manual = formatCasePrompt({ taskId: 'x', title: 't', reasons: [], source: '使用者標記', precedents: [] });
   assert.match(manual, /使用者要求/);
   assert.ok(!manual.includes('可能相關'));
+});
+test('自動偵測只是邀請:節點可以回覆「不需要判例」;請求回合結束沒提交就清掉待撰寫(使用者標記的保留)', async () => {
+  const s = setup();
+  const t = s.add({ endedAt: 1_000_000 + 45 * MIN });
+  s.svc.onTaskEnded(t);
+  const text = s.requests[0].text;
+  assert.match(text, /可能值得記成判例/);
+  assert.ok(text.includes(CASE_DECLINE) && text.includes('不要呼叫 case_submit'));
+  assert.equal(t.casePending, true);
+  // 請求回合的任務標題只留前 200 字:任務編號要在裡面
+  const title = text.replace(/\s+/g, ' ').trim().slice(0, 200);
+  assert.ok(title.includes(`任務編號:${t.id}`));
+  s.svc.requestEnded({ title });
+  assert.equal(t.casePending, undefined, '節點沒提交:清掉撰寫中的記號');
+  await assert.rejects(s.svc.submit('n1', full(t.id)), /沒有請你/);
+  // 使用者標記的請求:一定要寫,回合結束沒提交也保留
+  const u = s.add();
+  s.svc.mark(u.id);
+  const manual = s.requests.at(-1).text;
+  assert.ok(!manual.includes(CASE_DECLINE));
+  s.svc.requestEnded({ title: manual.replace(/\s+/g, ' ').slice(0, 200) });
+  assert.equal(u.casePending, true);
+  // 已經提交的不受影響
+  const v = s.add({ endedAt: 1_000_000 + 45 * MIN });
+  s.svc.onTaskEnded(v);
+  await s.svc.submit('n1', full(v.id));
+  const caseId = v.caseId;
+  s.svc.requestEnded({ title: s.requests.at(-1).text.slice(0, 200) });
+  assert.equal(v.caseId, caseId);
 });
 test('請求排進佇列失敗(例如佇列已滿)時,不留下待撰寫的記錄', () => {
   const s = setup({ requestThrows: true });
