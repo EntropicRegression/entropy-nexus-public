@@ -25,6 +25,7 @@ const api: NexusApi = {
   cancelQueued: (id, queuedId) => ipcRenderer.invoke('nexus:cancelQueued', id, queuedId),
   editQueued: (id, queuedId, text) => ipcRenderer.invoke('nexus:editQueued', id, queuedId, text),
   resumeQueue: id => ipcRenderer.invoke('nexus:resumeQueue', id),
+  callHangup: callId => ipcRenderer.invoke('nexus:callHangup', callId),
   answerQuestion: (id, requestId, answers) => ipcRenderer.invoke('nexus:answer', id, requestId, answers),
   sleep: id => ipcRenderer.invoke('nexus:sleep', id),
   wake: id => ipcRenderer.invoke('nexus:wake', id),

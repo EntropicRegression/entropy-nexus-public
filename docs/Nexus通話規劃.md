@@ -1,0 +1,109 @@
+# Nexus Calling 第一階段:主控台的「預約／釋放」規劃
+
+狀態:第一階段的主控台端已實作(分支 `feat/nexus-calling-reserve`,白板項目 #3);手機端由 vault assistant 接手。
+
+## 目標
+
+手機透過遠端連線「打電話」給總管。第一階段只做最小的一通電話:
+
+1. 手機撥號,主控台確認總管能接,把總管**預約**給這通電話;
+2. 手機送一段文字,總管回一段文字;
+3. 掛斷:確認總管的回合真的停了,才**釋放**給其他任務。
+
+語音、背景來電(主控台主動打給手機)、多輪對話之後再做。手機端的畫面與流程由 vault assistant 負責,這份只寫主控台這邊。
+
+## 現況(2026-12-06 依 main 513b109 / 1.5.1 重新確認)
+
+- `Core.send()` 的順序:轉移中檢查 → 節點與 session 存在 → **插話判斷**(節點忙碌或 `starting` 時:不支援插話、正在中斷、上一句還在送出就改排隊;Claude Code / Codex 支援插話時文字會併進正在跑的回合)→ 額度上限 → 同時執行上限 → 拍快照開任務。`starting` 已經會擋(1.3.0 插話功能),原規劃「順便補 starting 檢查」不用再做。
+- `pump()`(佇列)只送給待命或出錯、沒在終端機、沒在 `starting` 的頂層節點。
+- 總任務白板(1.5.0):`ChiefNotifier` 把白板變化 30 秒合併一則,總管待命時排進它的佇列(來源 board,不念),每小時最多 8 則。
+- 喚醒:`core.wake`;白板的 `wakeBlocker` 在轉移或終止中擋下。總管休眠由 `sleepBlocker` 防呆(白板的 node_power)。
+- interop 的 `checkReady()` 只看終端機與狀態。
+- 遠端:裝置身分 `deviceOf()`、權限 `access.ts`(沒登記的端點預設只給完整角色)、稽核 `audit`;即時更新經 `filterUpdate` 白名單過濾。沒有請求去重。
+- `SpeechSource`:desktop、remote、interop、autopilot、archive、case、draft、flow、board。
+
+## 設計(已實作)
+
+### 1. 預約模組 `src/main/call-hold.ts`
+
+純邏輯的 `CallHolds`(依賴由 Core 注入,可單獨測試)。主控台記憶體裡最多同時一通電話,第一階段只接總管:
+
+```ts
+interface CallHold {
+  callId: string; agentId: string; deviceId: string;
+  phase: 'waking' | 'ready' | 'talking' | 'ending';
+  taskId: string | null; reply: string | null; lastSeen: number; startedAt: number;
+}
+```
+
+`dial(callId, deviceId)` 是**同步**的(中間沒有 await,單執行緒下就是原子的)。通過條件:
+
+- callId 是 8 到 80 個英數字、底線或連字號;
+- 有總管、不是子代理;
+- `Core.callBlocker`:不在終端機、轉移、終止;沒有協作流程佔用、不在會議;不在 `starting`;沒有待授權或待回答;
+- 狀態是 `idle`、`error` 或 `sleeping`(休眠時 phase 是 `waking`,順便呼叫 `core.wake`,回到待命後變 `ready`);失聯的不接;
+- 沒有別的通話。
+
+佇列裡有排隊的指令**不擋**撥號。去重:同一個 callId 再撥回傳目前狀態(別的裝置不能冒用);已結束的 callId 保留 10 分鐘,重撥回「已掛斷」,重送掛斷直接回成功。
+
+### 2. 預約期間其他入口
+
+`Core.send()` 在「節點與 session 存在」之後、**插話判斷之前**檢查:總管被預約,而且這次不是那通電話送的(`from.call.callId` 不同):
+
+| 來源 | 處理 |
+|---|---|
+| 佇列 | 放回佇列開頭 |
+| 自動駕駛 | 略過 |
+| 桌面、瀏覽器、遠端 `/api/send` | 排進佇列,留說明「總管通話中,這句指令已排隊,掛斷後自動送出」 |
+| ask_node、會議、判例、草稿、封存…其他 | 丟出「正在通話中」;interop 的 `checkReady()` 也先擋 |
+
+`pump()` 跳過被預約的節點;`sleepBlocker` 多一條「正在通話」(總管的 node_power 不能讓它休眠)。白板的 `ChiefNotifier` 多一個 `held` 依賴:通話中累積不送,掛斷時 `onCallReleased` 呼叫 `tick()` 合併補送。
+
+### 3. 通話中送文字
+
+`say(callId, deviceId, text)`:只有 `ready` 而且還沒說過話才接受(第一階段一通電話說一次)。走 `Core.callSend`:一般的 `send()`,來源 `'call'`、`from = { id: 'call', name: '手機通話', call: { callId } }`;通話的回合**略過同時執行上限**,也不會順便解除佇列暫停。沒開出任務(例如額度上限)就丟錯,phase 回到 `ready` 可以再說。任務結束時 `finishTask` 通知 `taskEnded`,記下這個回合總管最後一則回覆(`reply`),phase 回到 `ready` 等手機掛斷。待授權沿用 `/api/approve`(`status` 會帶 `pendingApproval`)。
+
+### 4. 掛斷
+
+`hangup(callId, deviceId | null)`(null 是桌面強制掛斷):phase 改成 `ending` → 這通電話的任務還在跑就每 3 秒重送中斷 → 結束後釋放(`schedulePump` 讓佇列繼續、白板通知補送)。30 秒還停不下來仍然釋放,回 `stuck: true` 並在總管的對話裡留說明。手機超過 2 分鐘沒有查詢(`sweep`,主控台每 30 秒跑一次)就自動掛斷;總管被刪除時直接釋放;主控台重開不保留。
+
+### 5. 遠端 API
+
+都是 `POST`,body 帶 `callId`;權限檢查的對象是接聽節點(通話中的那一個,否則目前的總管),要對它有操作權限而且看得到它。撥號、說話、掛斷寫進操作紀錄(`callDial`、`callSay`、`callHangup`);`status` 是心跳,不寫。錯誤回 409 `{ ok: false, reason }`。
+
+| 路徑 | 作用 | 回應 |
+|---|---|---|
+| `/api/call/dial` | 撥號(預約) | `{ ok: true, phase }` 或 `{ ok: false, reason }` |
+| `/api/call/say` | 送一段文字(`text`) | `{ taskId }` |
+| `/api/call/status` | 查狀態(兼心跳) | `{ phase, reply, pendingApproval }` |
+| `/api/call/hangup` | 掛斷 | `{ ok: true, stuck? }` |
+
+即時推送:快照與更新多一個 `call`(`CallView`:callId、agentId、deviceName、phase、startedAt;掛斷時是 null),`/api/stream` 只推給看得到總管的裝置。手機以串流為主、`status` 保底(格式還要跟 vault assistant 對齊)。
+
+### 6. 桌面畫面
+
+總管卡片的狀態文字顯示「通話中(裝置名稱)」(待授權與出錯照常顯示);對話視窗標題列多「通話中/來電・喚醒中/掛斷中(裝置)」標籤與「強制掛斷」按鈕(`window.nexus.callHangup`,遠端只有完整角色呼叫得到)。任務卡的來源顯示「手機通話」。
+
+稱)」;對話視窗多一個「強制掛斷」按鈕(走同一個 `hangup`)。
+
+## 測試(只做直接相關的)
+
+- `tests/call-hold.test.mjs`:預約條件、去重、同一時間只能一通、掛斷後釋放、逾時、睡眠喚醒的 phase 轉換。
+- 有新增 `NexusApi` 方法就更新 `tests/remote-shim-api.test.mjs`。
+- `npm run typecheck`;完成後一次獨立審查。
+
+## 已確認(2026-12-05,使用者)
+
+1. 總管休眠時撥號:直接喚醒接聽(phase 先是 waking,回到待命後變 ready)。
+2. 佇列有排隊的指令時:通話可以插隊,掛斷後佇列照順序繼續。
+3. 通話中使用者在桌面直接打字給總管:先排隊,掛斷後送出。
+4. 手機拿回覆的方式:即時推送(`/api/stream`)為主,定時查 `status` 保底兼心跳(還要跟 vault assistant 對齊格式)。
+5. 第一階段只有總管能接電話。
+6. 通話期間暫停白板通知總管,掛斷後合併補送。
+
+## 動工前要重新核對(2026-12-05 記下,2026-12-06 已處理)
+
+- 插話:預約檢查放在插話判斷之前(第 2 節)。
+- 白板通知:通話中累積、掛斷後補送(第 2 節)。
+- 喚醒:沿用 `core.wake`;`callBlocker` 涵蓋轉移與終止(`wakeBlocker` 的條件)。
+- 全雙工語音:目前的顯示卡跑不動本機全雙工模型,第一階段只傳文字。

@@ -11,6 +11,8 @@ export interface ChiefNotifyDeps {
   chief(): AgentInfo | undefined;
   settingsOf(projectId: string): BoardProjectSettings;
   enqueue(agentId: string, text: string): string;
+  /** 總管被手機通話預約中:通知先累積,掛斷後(tick)合併補送。 */
+  held?(agentId: string): boolean;
   notifyUser(title: string, body: string): void;
   now?(): number;
   /** 合併的等待時間(毫秒),預設 30 秒;測試用。 */
@@ -69,7 +71,7 @@ export class ChiefNotifier {
   flush(): boolean {
     if (!this.pending.size || this.silenced) return false;
     const chief = this.d.chief();
-    if (!chief || (chief.state !== 'idle' && chief.state !== 'error') || chief.terminal || chief.queuePaused) return false;
+    if (!chief || (chief.state !== 'idle' && chief.state !== 'error') || chief.terminal || chief.queuePaused || this.d.held?.(chief.id)) return false;
     const now = this.now();
     this.sent = this.sent.filter(t => now - t < 3600_000);
     if (this.sent.length >= MAX_PER_HOUR) {

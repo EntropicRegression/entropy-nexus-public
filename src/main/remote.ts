@@ -235,6 +235,11 @@ export function remoteAudit(): AuditEntry[] {
   return store.listAudit(500);
 }
 
+/** 配對裝置的名稱(通話卡片顯示用);找不到時回「遠端裝置」。 */
+export function remoteDeviceName(id: string): string {
+  return settings.devices.find(d => d.id === id)?.name ?? '遠端裝置';
+}
+
 export function remoteRevoke(id: string): void {
   const gone = settings.devices.find(d => d.id === id);
   if (gone) audit(gone, 'desktop', 'revoke', { id: '', name: '' }, '', true);
@@ -513,6 +518,40 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const result = (await fn(...args)) ?? null;
     if (rule.log) audit(device, access.role, action, target, auditDetail(action, input), true);
     json(res, 200, { result });
+    return;
+  }
+
+  // Nexus 通話(docs/Nexus通話規劃.md):撥號、說話、查狀態(兼心跳)、掛斷。body 帶手機產生的 callId;
+  // 權限是對接聽節點(通話中的那一個,否則目前的總管)的操作權限,而且裝置看得到它
+  if (req.method === 'POST' && path.startsWith('/api/call/')) {
+    const b = await readBody(req);
+    const callId = typeof b.callId === 'string' ? b.callId : '';
+    const cur = core.calls.view();
+    const agentId = cur && cur.callId === callId ? cur.agentId : core.snapshotChiefId();
+    const rule = httpRule('POST', path);
+    const action = actionOf(path);
+    if (!allow(rule, action, agentId, b)) return;
+    const target = targetOf(agentId);
+    let out: unknown;
+    try {
+      switch (path) {
+        case '/api/call/dial': out = core.calls.dial(callId, device.id); break;
+        case '/api/call/say':
+          if (typeof b.text !== 'string' || !b.text.trim()) { json(res, 400, { ok: false, reason: '沒有內容' }); return; }
+          if (agentId) mark(agentId, false);
+          out = await core.calls.say(callId, device.id, b.text);
+          break;
+        case '/api/call/status': out = core.calls.status(callId, device.id); break;
+        case '/api/call/hangup': out = await core.calls.hangup(callId, device.id); break;
+        default: res.writeHead(404).end(); return;
+      }
+    } catch (e) {
+      if (rule.log) audit(device, access.role, action, target, auditDetail(action, b), false);
+      json(res, 409, { ok: false, reason: String((e as Error)?.message ?? e) });
+      return;
+    }
+    if (rule.log) audit(device, access.role, action, target, auditDetail(action, b), !(out && typeof out === 'object' && (out as { ok?: boolean }).ok === false));
+    json(res, 200, out);
     return;
   }
 

@@ -106,7 +106,12 @@ export interface AgentInfo {
  * 指令是從哪裡送出的(語音播報用):desktop 是桌面畫面、remote 是手機或瀏覽器版、interop 是節點互相呼叫或會議、
  * autopilot 是假資料的自動運作。只有 desktop 發起的回合完成時會念出摘要。
  */
-export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board';
+export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call';
+
+/** Nexus 通話的階段:waking 喚醒總管中、ready 可以說話(或已回覆)、talking 總管回覆中、ending 掛斷中(等回合停下)。 */
+export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending';
+/** 目前的通話(主控台最多同時一通,第一階段只有總管能接)。 */
+export interface CallView { callId: string; agentId: string; deviceName: string; phase: CallPhase; startedAt: number }
 
 /** source 是後來才加的;舊佇列沒有這個欄位,當成 desktop。 */
 export interface QueuedPrompt { id: string; text: string; images: string[]; createdAt: number; source?: SpeechSource; from?: TaskFrom }
@@ -120,6 +125,8 @@ export interface TaskFrom {
   flow?: { runId: string; assignmentId: string; stepId: string };
   /** 總任務白板的交辦(id 是 board):任務開工、結束時更新這個白板項目。 */
   board?: { itemId: string };
+  /** Nexus 通話送出的回合(id 是 call):略過通話預約檢查與同時執行上限。 */
+  call?: { callId: string };
 }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
@@ -327,6 +334,8 @@ export interface Snapshot {
   access?: RemoteAccess;
   /** 總管節點(主控語音模式):使用者對它說的話由它分派給其他節點;null 表示沒有指定。 */
   chiefId: string | null;
+  /** 目前的通話(Nexus 通話);沒有就是 null。 */
+  call?: CallView | null;
   /** 總覽儀表的資料:每日預算、花費與今天的任務統計。 */
   dashboard: DashboardData;
   /** 目前進行中的協作連線(節點呼叫節點、會議);面板上畫成連線。 */
@@ -454,6 +463,8 @@ export interface Update {
   observedRemovedId?: string;
   /** 總管節點換了(null 表示解除)。 */
   chiefId?: string | null;
+  /** 通話開始、階段改變或掛斷(null)。 */
+  call?: CallView | null;
   /** 總覽儀表的資料有變(花費、預算用量、任務統計、換日)。 */
   dashboard?: DashboardData;
   /** 目前進行中的協作連線(整份取代)。 */
@@ -768,6 +779,8 @@ export interface NexusApi {
   editQueued(id: string, queuedId: string, text: string): Promise<void>;
   /** 解除佇列暫停,節點待命時繼續送出。 */
   resumeQueue(id: string): Promise<void>;
+  /** Nexus 通話:強制掛斷目前的通話(等總管的回合停下才釋放,最多 30 秒)。 */
+  callHangup(callId: string): Promise<{ ok: true; stuck?: true }>;
   /** 回答 agent 的提問;answers 的鍵是題目 id。傳 null 表示略過不回答。 */
   answerQuestion(id: string, requestId: string, answers: Record<string, string[]> | null): Promise<void>;
   sleep(id: string): Promise<void>;

@@ -152,7 +152,7 @@
   const METHODS = {
     getSnapshot: 'snapshot', getHistory: 'history', createAgent: 'create', removeAgent: 'remove', send: 'send', updateAgent: 'updateAgent',
     attachmentPreview: 'attachmentPreview', openTerminal: 'openTerminal', closeTerminal: 'closeTerminal', termAttach: 'termAttach', termWrite: 'termWrite', termResize: 'termResize',
-    respondApproval: 'approval', interrupt: 'interrupt', enqueue: 'enqueue', cancelQueued: 'cancelQueued', editQueued: 'editQueued', resumeQueue: 'resumeQueue',
+    respondApproval: 'approval', interrupt: 'interrupt', enqueue: 'enqueue', cancelQueued: 'cancelQueued', editQueued: 'editQueued', resumeQueue: 'resumeQueue', callHangup: 'callHangup',
     answerQuestion: 'answer', sleep: 'sleep', wake: 'wake', setAutopilot: 'autopilot', setMaxActive: 'maxActive', getAvatar: 'getAvatar', getPersona: 'getPersona', setPersona: 'setPersona', getAgyAllow: 'getAgyAllow', setAgyAllow: 'setAgyAllow',
     clearFinishedTasks: 'clearTasks', setTaskVerdict: 'taskVerdict', markCase: 'markCase', draftInfo: 'draftInfo', requestDraft: 'requestDraft', requestMemoir: 'requestMemoir', getTaskChanges: 'taskChanges', listOldSessions: 'oldSessions', inspectDir: 'inspectDir', revertTask: 'revertTask', commitTask: 'commitTask',
     sendReviewComments: 'sendReviewComments', requestReview: 'requestReview', worktreeStatus: 'worktreeStatus', mergeWorktree: 'mergeWorktree', openPullRequest: 'openPr',

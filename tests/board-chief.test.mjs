@@ -244,6 +244,27 @@ test('承辦節點在已指派(還在佇列)時回報卡住:取消佇列那一�
   assert.deepEqual(r.cancelled, ['q1']);
 });
 
+test('通知總管:總管通話中先累積,掛斷後(tick)合併補送', () => {
+  const r = rig();
+  const sent = [];
+  let onCall = true, timer = null;
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { sent.push(text); return 'q'; },
+    held: id => onCall && id === 'chief',
+    notifyUser: () => {}, setTimer: fn => { timer = fn; return 1; },
+  });
+  const item = (over = {}) => ({ id: 'i1', seq: 1, projectId: 'c:/p/anima', projectName: 'anima', title: 't', status: 'doing', assigneeName: 'Imare', lastReport: '', log: [{ actor: { kind: 'node' }, kind: 'review', text: '' }], ...over });
+  n.onChange(item(), item({ status: 'review' }));
+  n.onChange(item({ id: 'i2', seq: 2 }), item({ id: 'i2', seq: 2, status: 'stuck' }));
+  timer(); timer = null;
+  assert.equal(n.flush(), false, '通話中不送(合併時間到了也一樣)');
+  onCall = false;
+  n.tick();
+  assert.equal(sent.length, 1, '掛斷後合併成一則');
+  assert.ok(sent[0].includes('#1') && sent[0].includes('#2'));
+});
+
 test('通知總管:派出、開工不通知;排進佇列失敗時保留變化;總管佇列暫停時不送', () => {
   const r = rig();
   const sent = [];

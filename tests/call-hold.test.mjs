@@ -1,0 +1,229 @@
+// 驗收:Nexus 通話第一階段的預約模組(docs/Nexus通話規劃.md):撥號條件、去重、同一時間只能一通、說話與回覆、掛斷後釋放、停不下來的掛斷、逾時、休眠喚醒的階段轉換。
+// 用法:在 app 資料夾執行 node tests/call-hold.test.mjs(Node 22.18 以上可直接載入 .ts)
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
+const { CallHolds, CALL_IDLE_MS, ENDED_KEEP_MS, STOP_MAX_MS } = await import('../src/main/call-hold.ts');
+
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+const CALL = 'call-0001-aaaa', CALL2 = 'call-0002-bbbb';
+
+function rig(over = {}) {
+  let t = 1_000_000;
+  const chief = { id: 'chief', name: 'Hestia', state: 'idle', parentId: null, pendingApproval: null };
+  const r = {
+    chief, chiefId: 'chief', blocked: null, notes: [], views: [], released: 0, woke: [], interrupts: 0, sent: [],
+    ended: new Set(), stopAfter: Infinity, sendError: null,
+    tick: ms => { t += ms; },
+  };
+  r.svc = new CallHolds({
+    agent: id => (id === 'chief' && r.chief ? r.chief : undefined),
+    chiefId: () => r.chiefId,
+    blocker: () => r.blocked,
+    deviceName: id => (id === 'dev1' ? '手機' : '平板'),
+    wake: async id => { r.woke.push(id); },
+    send: async (id, text, callId) => { if (r.sendError) throw new Error(r.sendError); r.sent.push({ id, text, callId }); return `task${r.sent.length}`; },
+    interrupt: () => { r.interrupts++; if (r.interrupts >= r.stopAfter) for (const s of r.sent) r.ended.add(`task${r.sent.indexOf(s) + 1}`); },
+    taskEnded: id => r.ended.has(id),
+    replyOf: () => '好的,已經安排。',
+    note: (id, text) => r.notes.push(text),
+    changed: (v, released) => { r.views.push(v); if (released) r.released++; },
+    now: () => t,
+    sleep: async ms => { t += ms; },
+    ...over,
+  });
+  return r;
+}
+
+test('撥號:總管待命時預約成功;沒有總管、被擋、忙碌、失聯、子代理都不行', () => {
+  const r = rig();
+  assert.deepEqual(r.svc.dial(CALL, 'dev1'), { ok: true, phase: 'ready' });
+  assert.equal(r.svc.heldBy('chief'), CALL);
+  assert.equal(r.svc.view().deviceName, '手機');
+  assert.ok(r.notes[0].includes('撥號給總管'));
+  for (const [setup, re] of [
+    [x => { x.chiefId = null; }, /沒有設定總管/],
+    [x => { x.blocked = '正在開會'; }, /不能接:正在開會/],
+    [x => { x.chief.state = 'working'; }, /正在忙/],
+    [x => { x.chief.state = 'lost'; }, /失聯/],
+    [x => { x.chief.parentId = 'p'; }, /沒有設定總管/],
+  ]) {
+    const x = rig(); setup(x);
+    const res = x.svc.dial(CALL, 'dev1');
+    assert.equal(res.ok, false); assert.match(res.reason, re);
+    assert.equal(x.svc.heldBy('chief'), null);
+  }
+  const bad = rig().svc.dial('短', 'dev1');
+  assert.equal(bad.ok, false);
+});
+
+test('去重與同一時間只能一通:同 callId 回目前狀態;別的 callId 被拒;別的裝置不能冒用', () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  assert.deepEqual(r.svc.dial(CALL, 'dev1'), { ok: true, phase: 'ready' });
+  assert.match(r.svc.dial(CALL2, 'dev2').reason, /別的裝置通話/);
+  assert.match(r.svc.dial(CALL, 'dev2').reason, /不是這支裝置/);
+  assert.throws(() => r.svc.status(CALL, 'dev2'), /不是這支裝置/);
+});
+
+test('說話與回覆:ready 才能說、只能說一次;回合結束記下回覆回到 ready;狀態帶待授權', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  await assert.rejects(r.svc.say(CALL, 'dev1', '   '), /沒有內容/);
+  const { taskId } = await r.svc.say(CALL, 'dev1', '幫我看今天的白板');
+  assert.equal(taskId, 'task1');
+  assert.deepEqual(r.sent[0], { id: 'chief', text: '幫我看今天的白板', callId: CALL });
+  assert.equal(r.svc.status(CALL, 'dev1').phase, 'talking');
+  await assert.rejects(r.svc.say(CALL, 'dev1', '再一句'), /回覆上一段/);
+  r.chief.pendingApproval = { requestId: 'q1', tool: 'Bash', summary: 'ls', detail: 'x' };
+  assert.deepEqual(r.svc.status(CALL, 'dev1').pendingApproval, { requestId: 'q1', tool: 'Bash', summary: 'ls' });
+  r.svc.taskEnded('other');
+  assert.equal(r.svc.status(CALL, 'dev1').phase, 'talking', '別的任務結束不影響');
+  r.svc.taskEnded('task1');
+  const st = r.svc.status(CALL, 'dev1');
+  assert.equal(st.phase, 'ready'); assert.equal(st.reply, '好的,已經安排。');
+  await assert.rejects(r.svc.say(CALL, 'dev1', '第二句'), /只能說一次/);
+});
+
+test('送出失敗時回到 ready,可以再說', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  r.sendError = '額度已達上限';
+  await assert.rejects(r.svc.say(CALL, 'dev1', '你好'), /額度/);
+  assert.equal(r.svc.status(CALL, 'dev1').phase, 'ready');
+  r.sendError = null;
+  assert.equal((await r.svc.say(CALL, 'dev1', '你好')).taskId, 'task1');
+});
+
+test('掛斷後釋放:回合已結束直接釋放並通知佇列繼續;callId 保留 10 分鐘回「已掛斷」', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  await r.svc.say(CALL, 'dev1', '你好');
+  r.ended.add('task1'); r.svc.taskEnded('task1');
+  assert.deepEqual(await r.svc.hangup(CALL, 'dev1'), { ok: true });
+  assert.equal(r.interrupts, 0);
+  assert.equal(r.svc.heldBy('chief'), null);
+  assert.equal(r.released, 1);
+  assert.equal(r.views.at(-1), null);
+  assert.match(r.svc.dial(CALL, 'dev1').reason, /已經掛斷/);
+  assert.throws(() => r.svc.status(CALL, 'dev1'), /已經掛斷/);
+  r.tick(ENDED_KEEP_MS + 1);
+  assert.equal(r.svc.dial(CALL, 'dev1').ok, true, '10 分鐘後同一個 callId 當成新電話');
+});
+
+test('掛斷時回合還在跑:每 3 秒重送中斷直到停下;30 秒停不下來仍釋放並留說明', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  await r.svc.say(CALL, 'dev1', '你好');
+  r.stopAfter = 2;
+  assert.deepEqual(await r.svc.hangup(CALL, 'dev1'), { ok: true });
+  assert.equal(r.interrupts, 2);
+  assert.equal(r.svc.heldBy('chief'), null);
+
+  const s = rig();
+  s.svc.dial(CALL, 'dev1');
+  await s.svc.say(CALL, 'dev1', '你好');
+  const res = await s.svc.hangup(CALL, null);
+  assert.deepEqual(res, { ok: true, stuck: true });
+  assert.ok(s.interrupts >= STOP_MAX_MS / 3000);
+  assert.ok(s.notes.some(n => n.includes('沒有停下來')));
+  assert.equal(s.svc.heldBy('chief'), null, '停不下來仍然釋放');
+});
+
+test('掛斷中不再接受說話;重複掛斷不出錯', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  const p = r.svc.hangup(CALL, 'dev1');
+  await p;
+  await assert.rejects(r.svc.say(CALL, 'dev1', 'x'), /已經掛斷/);
+  const s = rig();
+  s.svc.dial(CALL, 'dev1');
+  await s.svc.say(CALL, 'dev1', '你好');
+  s.stopAfter = 3;
+  const h = s.svc.hangup(CALL, 'dev1');
+  await assert.rejects(s.svc.say(CALL, 'dev1', '再說'), /正在掛斷/);
+  assert.deepEqual(await s.svc.hangup(CALL, 'dev1'), { ok: true });
+  await h;
+});
+
+test('逾時:超過 2 分鐘沒查詢自動掛斷;有查詢就續命;總管被刪除時直接釋放', async () => {
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  r.tick(CALL_IDLE_MS - 1000); r.svc.status(CALL, 'dev1');
+  r.tick(CALL_IDLE_MS - 1000); r.svc.sweep();
+  assert.equal(r.svc.heldBy('chief'), CALL);
+  r.tick(CALL_IDLE_MS + 1); r.svc.sweep();
+  await new Promise(res => setImmediate(res));
+  assert.equal(r.svc.heldBy('chief'), null);
+  assert.ok(r.notes.some(n => n.includes('沒有回應')));
+
+  const s = rig();
+  s.svc.dial(CALL, 'dev1');
+  s.chief = null; s.svc.sweep();
+  assert.equal(s.svc.heldBy('chief'), null);
+});
+
+test('休眠喚醒:撥號時總管休眠 → waking 並喚醒;醒來回到待命才變 ready;waking 時不能說話', async () => {
+  const r = rig();
+  r.chief.state = 'sleeping';
+  assert.deepEqual(r.svc.dial(CALL, 'dev1'), { ok: true, phase: 'waking' });
+  assert.deepEqual(r.woke, ['chief']);
+  await assert.rejects(r.svc.say(CALL, 'dev1', '你好'), /還在醒來/);
+  r.svc.agentState('chief', 'planning');
+  assert.equal(r.svc.status(CALL, 'dev1').phase, 'waking');
+  r.svc.agentState('chief', 'idle');
+  assert.equal(r.svc.status(CALL, 'dev1').phase, 'ready');
+  assert.equal((await r.svc.say(CALL, 'dev1', '你好')).taskId, 'task1');
+});
+
+test('審查修正:總管休眠或失聯時自動掛斷;同一支裝置換新 callId 提示先掛斷', async () => {
+  for (const st of ['sleeping', 'lost']) {
+    const r = rig();
+    r.svc.dial(CALL, 'dev1');
+    r.svc.agentState('chief', st);
+    await new Promise(res => setImmediate(res));
+    assert.equal(r.svc.heldBy('chief'), null, st);
+    assert.ok(r.notes.some(n => n.includes('通話自動掛斷')));
+  }
+  const r = rig();
+  r.svc.dial(CALL, 'dev1');
+  assert.match(r.svc.dial(CALL2, 'dev1').reason, /先掛斷/);
+});
+
+test('審查修正:回合在送出回來之前就結束也記得回覆;重複掛斷等同一個結果;送出中掛斷會等送出再停下任務', async () => {
+  const r = rig({ send: async () => { r.ended.add('t9'); return 't9'; } });
+  r.svc.dial(CALL, 'dev1');
+  await r.svc.say(CALL, 'dev1', '很快的問題');
+  const st = r.svc.status(CALL, 'dev1');
+  assert.equal(st.phase, 'ready'); assert.equal(st.reply, '好的,已經安排。');
+
+  const s = rig();
+  s.svc.dial(CALL, 'dev1');
+  await s.svc.say(CALL, 'dev1', '你好');
+  s.stopAfter = 2;
+  const a = s.svc.hangup(CALL, 'dev1'), b = s.svc.hangup(CALL, null);
+  assert.deepEqual(await b, { ok: true });
+  assert.equal(s.svc.heldBy('chief'), null, '第二次掛斷等到真的釋放才回');
+  await a;
+
+  let resolveSend;
+  const u = rig({ send: () => new Promise(res => { resolveSend = res; }) });
+  u.svc.dial(CALL, 'dev1');
+  const said = u.svc.say(CALL, 'dev1', '慢慢送');
+  const hung = u.svc.hangup(CALL, 'dev1');
+  await new Promise(res => setImmediate(res));
+  assert.equal(u.svc.heldBy('chief'), CALL, '送出還沒回來前不釋放');
+  u.stopAfter = 1;
+  resolveSend('tx');
+  await said;
+  u.ended.add('tx');
+  assert.deepEqual(await hung, { ok: true });
+  assert.ok(u.interrupts >= 1, '送出回來後有停下任務');
+  assert.equal(u.svc.heldBy('chief'), null);
+});
+
+for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
+console.log(`\n${passed} 項通過`);
