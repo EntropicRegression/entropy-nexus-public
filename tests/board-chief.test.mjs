@@ -120,11 +120,43 @@ test('承辦節點回報:只有承辦節點可以;progress 補充、stuck 卡住
   assert.equal(r.svc.get(a.id).lastReport, '完成並附測試');
 });
 
-test('節點提議:只能提自己所屬的專案', async () => {
+test('節點發布:兩種模式都直接上白板,只能發布到自己所屬的專案,不能同時指派;專案暫停時不行', async () => {
   const r = rig();
-  const p = await r.svc.nodePropose({ projectId: 'c:/p/anima', title: '我發現要補文件' }, { kind: 'node', id: 'a1', name: 'Imare' });
-  assert.ok(p.proposal);
-  await assert.rejects(r.svc.nodePropose({ projectId: 'c:/p/anima', title: 'x' }, { kind: 'node', id: 'x9', name: 'Outsider' }), /自己所屬/);
+  const IM = { kind: 'node', id: 'a1', name: 'Imare' };
+  const p = await r.svc.nodeCreate({ projectId: 'c:/p/anima', title: '我發現要補文件', assigneeId: 'a2' }, IM);
+  assert.equal(p.proposal, undefined); assert.equal(p.status, 'todo'); assert.equal(p.assigneeId, null, '不能同時指派');
+  assert.equal(p.createdBy.id, 'a1');
+  await shared(r);
+  assert.equal((await r.svc.nodeCreate({ projectId: 'c:/p/anima', title: '共同管理也一樣' }, IM)).proposal, undefined);
+  await assert.rejects(r.svc.nodeCreate({ projectId: 'c:/p/anima', title: 'x' }, { kind: 'node', id: 'x9', name: 'Outsider' }), /自己所屬/);
+  await r.svc.setProject('c:/p/anima', { paused: true });
+  await assert.rejects(r.svc.nodeCreate({ projectId: 'c:/p/anima', title: '暫停中' }, IM), /暫停/);
+});
+
+test('節點修改:自己發布或自己承辦的可以改內容;擱置/恢復只限自己發布、還沒開工的;別人的不能動', async () => {
+  const r = rig();
+  const IM = { kind: 'node', id: 'a1', name: 'Imare' }, OR = { kind: 'node', id: 'a2', name: 'Orin' };
+  const mine = await r.svc.nodeCreate({ projectId: 'c:/p/anima', title: '我的' }, IM);
+  assert.equal((await r.svc.nodeUpdate(mine.id, { title: '我的(改)', priority: 'high' }, IM)).title, '我的(改)');
+  await assert.rejects(r.svc.nodeUpdate(mine.id, { title: '亂改' }, OR), /自己發布或自己承辦/);
+  assert.equal((await r.svc.nodeUpdate(mine.id, { status: 'shelved' }, IM)).status, 'shelved');
+  assert.equal((await r.svc.nodeUpdate(mine.id, { status: 'todo' }, IM)).status, 'todo');
+  await assert.rejects(r.svc.nodeUpdate(mine.id, { status: 'done' }, IM), /shelved/);
+  // 使用者發布、派給 Orin:Orin 可以改內容,但不能擱置
+  const theirs = await r.svc.create({ projectId: 'c:/p/anima', title: '使用者的' });
+  r.svc.assign(theirs.id, 'a2');
+  assert.equal((await r.svc.nodeUpdate(theirs.id, { body: '補上細節' }, OR)).body, '補上細節');
+  await assert.rejects(r.svc.nodeUpdate(theirs.id, { status: 'shelved' }, OR), /只有發布/);
+  await assert.rejects(r.svc.nodeUpdate(theirs.id, { body: 'x' }, IM), /自己發布或自己承辦/);
+  // 自己發布但已經開工的不能擱置
+  r.svc.assign(mine.id, 'a1');
+  r.svc.taskStarted({ id: 'tm', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: mine.id } } });
+  await assert.rejects(r.svc.nodeUpdate(mine.id, { status: 'shelved' }, IM), /還沒開工/);
+  // 專案暫停時白板凍結;移出成員後不能再改舊項目
+  await r.svc.setProject('c:/p/anima', { paused: true });
+  await assert.rejects(r.svc.nodeUpdate(theirs.id, { body: '暫停中' }, OR), /暫停/);
+  await r.svc.setProject('c:/p/anima', { paused: false, removeMembers: ['a2'] });
+  await assert.rejects(r.svc.nodeUpdate(theirs.id, { body: '移出後' }, OR), /不是這個專案的成員/);
 });
 
 test('通知總管:合併、略過總管自己的動作與提議、總管待命才送、每小時上限', () => {
@@ -247,7 +279,11 @@ test('工具:board_view 總管看全部、其他節點只看自己的專案;boar
   const s = await r.tool('chief', 'board_act', { action: 'assign', item: '#1', node: 'Imare', reason: '最熟' });
   assert.ok(s.includes('建議') && s.includes('等使用者按'));
   const c = await r.tool('a1', 'board_act', { action: 'create', project: 'anima', title: '我提議' });
-  assert.ok(c.includes('已提議'));
+  assert.ok(c.includes('已上白板'), '其他節點發布直接上白板');
+  const v = await r.tool('a1', 'board_view', {});
+  assert.ok(v.includes('可以發布待辦'), v);
+  const u = await r.tool('a1', 'board_act', { action: 'update', item: c.match(/#(\d+)/)[1], priority: 'high' });
+  assert.ok(u.includes('已更新'));
   const nu = await r.tool('chief', 'board_act', { action: 'notify_user', text: '今天的進度都完成了' });
   assert.ok(nu.includes('系統通知') && r.notified.at(-1).body === '今天的進度都完成了');
   await assert.rejects(r.tool('chief', 'board_act', { action: 'fly' }), /action 只能是/);

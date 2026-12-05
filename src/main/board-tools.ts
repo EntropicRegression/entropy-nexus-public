@@ -79,7 +79,7 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
     case 'create': {
       const p = findProject(str(args, 'project', 'project_id', 'project_name'));
       const input = { projectId: p.id, title: str(args, 'title', 'name'), body: str(args, 'body', 'description', 'content'), priority: str(args, 'priority'), dependsOn: depends() };
-      const it = chief ? await d.board.chiefCreate(input, actor) : await d.board.nodePropose(input, actor);
+      const it = chief ? await d.board.chiefCreate(input, actor) : await d.board.nodeCreate(input, actor);
       return it.proposal ? `已提議 ${label(it)}(專案「${p.name}」),等使用者在白板上按「上白板」。` : `已上白板 ${label(it)}(專案「${p.name}」)。`;
     }
     case 'assign': {
@@ -88,8 +88,9 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
       return it.suggestion ? `已建議把 ${label(it)} 派給 ${it.suggestion.agentName}(使用者管理:等使用者按「派出」)。` : `已把 ${label(it)} 派給 ${it.assigneeName},排進它的佇列。`;
     }
     case 'update': {
-      chiefOnly();
-      const it = d.board.chiefUpdate(findItem().id, { title: args.title, body: args.body, priority: args.priority, status: args.status }, actor);
+      const patch = { title: args.title, body: args.body, priority: args.priority, status: args.status };
+      // 總管:共同管理時可以改任何項目;其他節點:只能改自己發布或自己承辦的
+      const it = chief ? d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
       return `已更新 ${label(it)}:${BOARD_STATUS_LABEL[it.status]}。`;
     }
     case 'accept': {
@@ -121,10 +122,16 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
 
 async function view(d: BoardToolDeps, caller: AgentInfo, chief: boolean, projectKey: string): Promise<string> {
   const projects = (await d.board.projects()).filter(p => chief || p.members.some(m => m.id === caller.id));
-  const shown = projectKey ? projects.filter(p => p.id.toLowerCase() === projectKey.toLowerCase() || p.name.toLowerCase() === projectKey.toLowerCase()) : projects;
-  if (!shown.length) return chief ? '白板上還沒有專案。' : '你不屬於白板上的任何專案(或沒有這個專案)。';
   const items = d.board.list();
-  const out: string[] = [chief ? '(你是總管:看得到所有專案。)' : `(你是 ${caller.name}:只看得到自己所屬的專案。)`];
+  // 沒指定專案時只列出有任務的專案(和畫面一致);沒有任務的專案另外列名稱,可以用 board_act create 發布第一件
+  const withItems = projects.filter(p => items.some(i => i.projectId === p.id));
+  const shown = projectKey ? projects.filter(p => p.id.toLowerCase() === projectKey.toLowerCase() || p.name.toLowerCase() === projectKey.toLowerCase()) : withItems;
+  const idle = projectKey ? [] : projects.filter(p => !withItems.includes(p));
+  const idleLine = idle.length ? `還沒有任務、可以發布的專案:${idle.map(p => p.name).join('、')}` : '';
+  if (!projects.length) return chief ? '白板上還沒有專案。' : '你不屬於白板上的任何專案。';
+  if (!shown.length) return projectKey ? '沒有這個專案(或你不屬於它)。' : `白板上還沒有任務。${idleLine}`;
+  const out: string[] = [chief ? '(你是總管:看得到所有專案。)' : `(你是 ${caller.name}:只看得到自己所屬的專案;可以發布待辦,也可以修改自己發布或自己承辦的項目。)`];
+  if (idleLine) out.push(idleLine);
   for (const p of shown) {
     const mine = sortItems(items.filter(i => i.projectId === p.id && i.status !== 'done'));
     const done = items.filter(i => i.projectId === p.id && i.status === 'done').length;

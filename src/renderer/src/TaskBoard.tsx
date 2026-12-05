@@ -488,9 +488,9 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
   }, []);
   const setOptions = (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
-  const projects = allProjects(ctl.state);
-  // 有項目的專案排前面,沒有項目的(只是節點的工作目錄)排後面、預設收合
-  const ordered = [...projects].sort((a, b) => Number(!items.some(i => i.projectId === a.id)) - Number(!items.some(i => i.projectId === b.id)) || a.name.localeCompare(b.name));
+  // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
+  const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
+  const ordered = [...projects].sort((a, b) => a.name.localeCompare(b.name));
   const shown = onlyPending ? ordered.filter(p => items.some(i => i.projectId === p.id && needsUser(i))) : ordered;
   return (
     <div className="bd-full" role="region" aria-label="總任務白板">
@@ -513,7 +513,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
       <div className="bd-full-body">
         {!ctl.state && <div className="empty">讀取中…</div>}
         {shown.map(p => <ProjectSection key={p.id} project={p} items={items.filter(i => i.projectId === p.id)} all={items} agents={agents} ctl={ctl} onlyPending={onlyPending} onOpenAgent={onOpenAgent} />)}
-        {ctl.state && shown.length === 0 && <div className="empty">{onlyPending ? '目前沒有等你處理的項目。' : '還沒有專案。新增一個節點(工作目錄就是它的專案)後,這裡會出現對應的專案。'}</div>}
+        {ctl.state && shown.length === 0 && <div className="empty">{onlyPending ? '目前沒有等你處理的項目。' : '白板上還沒有任務。按右上角的「+ 新增」發布第一件(可以選任何專案)。'}</div>}
       </div>
     </div>
   );

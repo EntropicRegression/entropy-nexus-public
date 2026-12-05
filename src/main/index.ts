@@ -287,7 +287,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
           case 'chiefCreate': return board().chiefCreate(a.input, actor('chief'));
           case 'chiefAssign': return board().chiefAssign(String(a.id ?? ''), String(a.agentId ?? ''), String(a.reason ?? ''), actor('chief'));
           case 'chiefAccept': return board().chiefAccept(String(a.id ?? ''), actor('chief'));
-          case 'nodePropose': return board().nodePropose(a.input, actor('node'));
+          case 'nodeCreate': return board().nodeCreate(a.input, actor('node'));
           case 'silenceNotify': if (chiefNotifier) chiefNotifier.silenced = true; return true;
           default: throw new Error(`不認得的測試動作 ${action}`);
         }
