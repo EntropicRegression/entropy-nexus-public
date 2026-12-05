@@ -30,6 +30,8 @@ import { builtinTemplates } from './flow/builtin';
 import { projectOf } from './project';
 import { externalUrl } from '../shared/external-url';
 import { BoardService } from './board';
+import { ChiefNotifier } from './board-chief';
+import { boardTool } from './board-tools';
 import type { BoardProjectSettings, BoardStatus } from '../shared/board';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
@@ -54,6 +56,7 @@ let vault: MemoryVault | null = null;
 let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
 let boardSvc: BoardService | null = null;
+let chiefNotifier: ChiefNotifier | null = null;
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -263,6 +266,17 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     boardReject: (id: string, note: string) => board().reject(String(id ?? ''), String(note ?? '')),
     boardRemove: (id: string) => board().remove(String(id ?? '')),
     boardSetProject: (projectId: string, patch: Partial<BoardProjectSettings>) => board().setProject(String(projectId ?? ''), patch && typeof patch === 'object' ? patch : {}),
+    boardAcceptProposal: (id: string) => board().acceptProposal(String(id ?? '')),
+    boardDeclineProposal: (id: string) => board().declineProposal(String(id ?? '')),
+    boardDispatchSuggestion: (id: string, agentId?: string) => board().dispatchSuggestion(String(id ?? ''), typeof agentId === 'string' && agentId ? agentId : undefined),
+    boardSkipSuggestion: (id: string) => board().skipSuggestion(String(id ?? '')),
+    boardOptions: () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false }),
+    boardSetOptions: (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => {
+      const p = patch && typeof patch === 'object' ? patch : {};
+      if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
+      if (p.resumeNotify) chiefNotifier?.resume();
+      return { chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false };
+    },
   };
 }
 
@@ -455,7 +469,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好
     const interop = new Interop(dir);
     interopRef = interop;
-    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) boardSvc?.agentsChanged(); });
+    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); } });
     core.setMemoryVault(vault);
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
@@ -499,8 +513,34 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       task: id => c.taskById(id),
       queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
+      changed: (prev, next) => chiefNotifier?.onChange(prev, next),
     });
     core.attachBoard(boardSvc);
+    // 白板的系統通知(總管回報使用者、通知暫停):白板一律不念,只用系統通知
+    const boardNotify = (title: string, body: string) => {
+      if (testMode && process.env.NEXUS_TEST_NOTIFY !== '1') { console.log(`[board-notify] ${title}:${body}`); return; }
+      win?.flashFrame(true);
+      if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+    };
+    const bsvc = boardSvc;
+    chiefNotifier = new ChiefNotifier({
+      chief: () => { const id = c.snapshotChiefId(); return id ? c.agentById(id) : undefined; },
+      settingsOf: id => bsvc.settingsOf(id),
+      enqueue: (agentId, text) => c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' }),
+      notifyUser: boardNotify,
+      ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
+    });
+    interop.boardTool = (callerId, name, args) => boardTool({
+      board: bsvc,
+      isChief: id => c.isChief(id),
+      agents: () => c.agentList(),
+      wake: id => c.wake(id),
+      sleep: id => c.sleep(id),
+      sleepBlocker: id => c.sleepBlocker(id),
+      note: (id, text) => c.note(id, text),
+      notifyUser: boardNotify,
+      chiefPower: () => s.getSetting('board:chiefPower') !== '0',
+    }, callerId, name, args);
     interop.caseSubmit = (callerId, args) => caseSvc.submit(callerId, args);
     // 對話草稿:使用者在對話視窗按「儲存這段記憶」,請節點整理成草稿(未確認),節點用 memory_draft 提交
     drafts = new DraftService({

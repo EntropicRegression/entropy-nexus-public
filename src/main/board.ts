@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentInfo, TaskFrom, TaskInfo, Update } from '../shared/types';
 import {
-  BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
+  BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
   BODY_MAX, TITLE_MAX,
   type BoardActor, type BoardItem, type BoardMember, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../shared/board';
@@ -31,10 +31,13 @@ export interface BoardDeps {
   /** 節點佇列裡目前的項目 id(重開主控台時核對已指派的項目)。 */
   queuedIds(agentId: string): string[];
   broadcast(u: Update): void;
+  /** 項目有變化(新增、狀態、回報……)時通知:總管的白板通知用(src/main/board-chief.ts)。prev 是變化前的樣子,新增時沒有。 */
+  changed?(prev: BoardItem | undefined, next: BoardItem): void;
   now?(): number;
 }
 
 const USER: BoardActor = { kind: 'user', name: '使用者' };
+const actorName = (a: BoardActor) => (a.kind === 'user' ? '使用者' : a.kind === 'chief' ? `總管 ${a.name ?? ''}`.trim() : a.name ?? '節點');
 
 export class BoardService {
   private items = new Map<string, BoardItem>();
@@ -68,9 +71,11 @@ export class BoardService {
   }
 
   private put(item: BoardItem): BoardItem {
+    const prev = this.items.get(item.id);
     this.items.set(item.id, item);
     this.d.save(item);
     this.d.broadcast({ board: item });
+    try { this.d.changed?.(prev, item); } catch { /* 通知失敗不影響白板 */ }
     return item;
   }
 
@@ -158,7 +163,7 @@ export class BoardService {
     return projects;
   }
 
-  async create(input: unknown, actor: BoardActor = USER): Promise<BoardItem> {
+  async create(input: unknown, actor: BoardActor = USER, opts: { proposal?: boolean } = {}): Promise<BoardItem> {
     const x = (input ?? {}) as Record<string, unknown>;
     const projectId = typeof x.projectId === 'string' ? x.projectId : '';
     const project = (await this.projects()).find(p => p.id === projectId);
@@ -166,6 +171,7 @@ export class BoardService {
     const v = normalizeCreate(input);
     const assigneeId = typeof x.assigneeId === 'string' ? x.assigneeId : '';
     // 要同時分派時先檢查,免得項目建好了才分派失敗(使用者重試會建出重複的項目)
+    if (assigneeId && opts.proposal) throw new Error('提議的項目要等使用者上白板後才能指派');
     if (assigneeId) {
       if (!this.d.agents().some(a => a.id === assigneeId && !a.parentId)) throw new Error('找不到要指派的節點');
       const blocked = v.dependsOn.map(id => this.get(id)).filter((d): d is BoardItem => !!d && d.status !== 'done');
@@ -177,7 +183,8 @@ export class BoardService {
       title: v.title, body: v.body, priority: v.priority, status: 'todo',
       assigneeId: null, assigneeName: '', createdBy: actor, createdAt: ts, updatedAt: ts,
       dependsOn: v.dependsOn.filter(id => this.get(id)), taskIds: [], lastReport: '',
-      log: [{ ts, actor, kind: 'created', text: '發布到白板' }],
+      log: [{ ts, actor, kind: 'created', text: opts.proposal ? `${actorName(actor)}提議` : '發布到白板' }],
+      ...(opts.proposal ? { proposal: { by: actor, at: ts } } : {}),
     };
     this.put(item);
     if (!assigneeId) return item;
@@ -216,6 +223,7 @@ export class BoardService {
     const item = this.must(id);
     if (item.status === 'done' && !opts.reject) throw new Error('這個項目已經完成了');
     if (item.status === 'doing') throw new Error('這個項目正在進行中,等它結束或先擱置再改派');
+    if (item.proposal) throw new Error('這個項目還是提議,要先上白板才能派出');
     const blocked = blockedBy(item, this.list());
     if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
     const agent = this.d.agents().find(a => a.id === agentId && !a.parentId);
@@ -227,7 +235,7 @@ export class BoardService {
     const cleared = this.dropQueued(item);
     const ts = this.now();
     return this.put(withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : `分派給 ${agent.name}` },
-      { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) }));
+      { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, suggestion: undefined, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) }));
   }
 
   /** 驗收:待驗收 → 完成。 */
@@ -264,6 +272,142 @@ export class BoardService {
     if (item.status === 'doing') throw new Error('項目正在進行中,請先在節點的對話中斷再刪除');
     const cleared = this.dropQueued(item);
     this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind: 'deleted', text: '刪除' }, { deleted: true }));
+  }
+
+  // ---- 第二階段:提議、總管建議、總管與節點的操作(管理模式在這裡檢查) ----
+
+  /** 使用者:提議上白板。 */
+  acceptProposal(id: string, actor: BoardActor = USER): BoardItem {
+    const item = this.must(id);
+    if (!item.proposal) throw new Error('這個項目已經在白板上了');
+    return this.put(withLog(item, { ts: this.now(), actor, kind: 'status', text: '上白板' }, { proposal: undefined }));
+  }
+
+  /** 使用者:婉拒提議(刪除,紀錄保留)。 */
+  declineProposal(id: string, actor: BoardActor = USER): void {
+    const item = this.must(id);
+    if (!item.proposal) throw new Error('這個項目不是提議');
+    this.put(withLog(item, { ts: this.now(), actor, kind: 'deleted', text: '婉拒提議' }, { deleted: true }));
+  }
+
+  /** 使用者:照總管的建議派出(agentId 有值時改派給別人)。 */
+  dispatchSuggestion(id: string, agentId?: string, actor: BoardActor = USER): BoardItem {
+    const item = this.must(id);
+    const target = agentId || item.suggestion?.agentId;
+    if (!target) throw new Error('沒有總管的建議,請直接指派');
+    return this.assign(id, target, actor);
+  }
+
+  /** 使用者:略過總管的建議。 */
+  skipSuggestion(id: string, actor: BoardActor = USER): BoardItem {
+    const item = this.must(id);
+    if (!item.suggestion) return item;
+    return this.put(withLog(item, { ts: this.now(), actor, kind: 'status', text: `略過總管的建議(${item.suggestion.agentName})` }, { suggestion: undefined }));
+  }
+
+  /** 專案暫停時拒絕總管的操作。 */
+  private ensureOpen(projectId: string): BoardProjectSettings {
+    const s = this.settingsOf(projectId);
+    if (s.paused) throw new Error(`這個專案的白板已暫停${s.pauseReason ? `(${s.pauseReason})` : ''},要等使用者恢復`);
+    return s;
+  }
+
+  /** 專案的同時進行數(已指派 + 進行中)。 */
+  activeCount(projectId: string): number {
+    return this.list().filter(i => i.projectId === projectId && isActive(i)).length;
+  }
+
+  /** 自動暫停專案(防呆觸發),原因會顯示在白板上。 */
+  private async autoPause(projectId: string, reason: string): Promise<void> {
+    await this.setProject(projectId, { paused: true, pauseReason: reason });
+  }
+
+  /** 總管新增:共同管理直接上白板;使用者管理變成提議。 */
+  async chiefCreate(input: unknown, chief: BoardActor): Promise<BoardItem> {
+    const projectId = String(((input ?? {}) as Record<string, unknown>).projectId ?? '');
+    const s = this.ensureOpen(projectId);
+    const x = { ...((input ?? {}) as Record<string, unknown>) };
+    delete x.assigneeId;
+    return this.create(x, chief, { proposal: s.mode !== 'shared' });
+  }
+
+  /** 其他節點提議(只能提自己所屬的專案)。 */
+  async nodePropose(input: unknown, node: BoardActor): Promise<BoardItem> {
+    const projectId = String(((input ?? {}) as Record<string, unknown>).projectId ?? '');
+    const project = (await this.projects()).find(p => p.id === projectId);
+    if (!project || !project.members.some(m => m.id === node.id)) throw new Error('只能對自己所屬的專案提議');
+    const x = { ...((input ?? {}) as Record<string, unknown>) };
+    delete x.assigneeId;
+    return this.create(x, node, { proposal: true });
+  }
+
+  /**
+   * 總管分派:使用者管理 → 變成「總管建議給 X」,等使用者按派出;共同管理 → 直接派出。
+   * 共同管理時檢查同時進行上限;同一筆被派超過 3 次就自動暫停這個專案,請使用者決定。
+   */
+  async chiefAssign(id: string, agentId: string, reason: string, chief: BoardActor): Promise<BoardItem> {
+    const item = this.must(id);
+    const s = this.ensureOpen(item.projectId);
+    if (item.proposal) throw new Error('這個項目還是提議,要等使用者上白板');
+    if (item.status === 'done') throw new Error('這個項目已經完成了');
+    if (item.status === 'doing') throw new Error('這個項目正在進行中');
+    const agent = this.d.agents().find(a => a.id === agentId && !a.parentId);
+    if (!agent) throw new Error('找不到這個節點');
+    const blocked = blockedBy(item, this.list());
+    if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
+    const why = String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (s.mode !== 'shared') {
+      return this.put(withLog(item, { ts: this.now(), actor: chief, kind: 'status', text: `總管建議派給 ${agent.name}${why ? `:${why}` : ''}` },
+        { suggestion: { agentId: agent.id, agentName: agent.name, reason: why, by: chief, at: this.now() } }));
+    }
+    if (!isActive(item) && this.activeCount(item.projectId) >= s.limit) throw new Error(`這個專案同時進行的項目已達上限 ${s.limit},等有項目完成再派`);
+    const times = item.log.filter(l => l.kind === 'assigned').length;
+    if (times >= 3) {
+      await this.autoPause(item.projectId, `項目 #${item.seq}「${item.title}」已經派過 ${times} 次`);
+      throw new Error(`項目 #${item.seq} 已經派過 ${times} 次,已自動暫停這個專案的白板,請使用者決定`);
+    }
+    return this.assign(id, agent.id, chief);
+  }
+
+  /** 總管驗收(只限共同管理)。 */
+  chiefAccept(id: string, chief: BoardActor): BoardItem {
+    const item = this.must(id);
+    if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時由使用者驗收');
+    return this.accept(id, chief);
+  }
+
+  /** 總管退回(只限共同管理)。 */
+  chiefReject(id: string, note: string, chief: BoardActor): BoardItem {
+    const item = this.must(id);
+    if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時由使用者退回');
+    return this.reject(id, note, chief);
+  }
+
+  /** 總管修改內容或改成擱置/待辦(只限共同管理)。 */
+  chiefUpdate(id: string, patch: Record<string, unknown>, chief: BoardActor): BoardItem {
+    const item = this.must(id);
+    if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時只能建議,不能改項目');
+    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, chief);
+    if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, chief);
+    return out;
+  }
+
+  /** 承辦節點回報:進行中補充進度、卡住、完成(變成待驗收)。只有手上那筆的承辦節點可以回報。 */
+  report(id: string, node: BoardActor, status: string, note: string): BoardItem {
+    const item = this.must(id);
+    if (!node.id || item.assigneeId !== node.id) throw new Error('只有這個項目的承辦節點可以回報');
+    const text = String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    if (!text) throw new Error('請寫回報內容');
+    const ts = this.now();
+    if (status === 'done') {
+      if (item.status !== 'doing' && item.status !== 'stuck') throw new Error('項目要在進行中才能回報完成');
+      return this.put(withLog(item, { ts, actor: node, kind: 'review', text }, { status: 'review', lastReport: text }));
+    }
+    if (status === 'stuck') {
+      if (item.status !== 'doing' && item.status !== 'assigned') throw new Error('項目要在進行中才能回報卡住');
+      return this.put(withLog(item, { ts, actor: node, kind: 'stuck', text }, { status: 'stuck', lastReport: text }));
+    }
+    return this.put(withLog(item, { ts, actor: node, kind: 'reported', text }, { lastReport: text }));
   }
 
   // ---- core 通知 ----

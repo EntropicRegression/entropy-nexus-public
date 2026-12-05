@@ -886,5 +886,17 @@ export interface NexusApi {
   boardRemove(id: string): Promise<void>;
   /** 修改專案的白板設定(管理模式、暫停、上限、手動成員),回傳整份專案清單。 */
   boardSetProject(projectId: string, patch: Partial<BoardProjectSettings>): Promise<BoardProject[]>;
+  /** 提議上白板(總管在使用者管理時、或其他節點提的項目)。 */
+  boardAcceptProposal(id: string): Promise<BoardItem>;
+  /** 婉拒提議(刪除,紀錄保留)。 */
+  boardDeclineProposal(id: string): Promise<void>;
+  /** 照總管的建議派出;agentId 有值時改派給那個節點。 */
+  boardDispatchSuggestion(id: string, agentId?: string): Promise<BoardItem>;
+  /** 略過總管的建議。 */
+  boardSkipSuggestion(id: string): Promise<BoardItem>;
+  /** 白板的全域選項:總管可不可以喚醒/休眠節點、通知總管是否因為超過每小時上限而停止。 */
+  boardOptions(): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
+  /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
+  boardSetOptions(patch: { chiefPower?: boolean; resumeNotify?: boolean }): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
   onUpdate(cb: (u: Update) => void): () => void;
 }

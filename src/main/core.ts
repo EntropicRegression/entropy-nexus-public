@@ -1057,6 +1057,7 @@ export class Core {
 - 交辦之前,先用一句話說明你要交給誰、做什麼;判斷不出來、或指令聽起來不完整時,先問使用者,不要猜。
 - 除非使用者明確要你自己做,或沒有合適的節點,否則不要自己改檔案或執行指令。
 - 拿到結果後簡短回報重點(你的回覆會被念出來):做了什麼、結果如何、有沒有需要使用者決定的事。
+- 總任務白板:用 board_view 看各專案的項目、成員與管理模式;用 board_act 新增(create)、分派(assign,附 reason)、驗收(accept)、退回(reject)、修改(update)與回報使用者(notify_user)。使用者管理的專案你只能「建議」:create 會變成提議、assign 會變成「總管建議給 X」,等使用者按;共同管理的專案你和使用者權限相同,可以直接派出與驗收,但要守同時進行上限。白板有變化時主控台會通知你,請看情況派下一筆或回報使用者,沒事就簡短回覆;白板的事一律不用念出來。需要時可以用 node_power 喚醒休眠中的節點再派工作,或讓閒置的節點休眠(使用者可以關掉這個權限)。
 - 長期記憶:交辦前可以用 memory_search 查有沒有相關的專案知識、使用者偏好、節點側寫與已確認的判例(標「可能過時」的要先對照現況);搜尋只給摘要,真的要採用某則記憶時再用 memory_read 讀全文。只有你能用 memory_write 寫入:節點的特長(kind 為 node,title 填節點名稱)、專案知識、使用者偏好;只寫日後真的用得到、一兩句講得清楚的事,不要寫金鑰或密碼。節點特長的第一行必須是最重要的一句話(上面的節點清單只顯示特長的前 80 個字)。專案知識可以用 subtype 標 decision(決策)或 bookmark(書籤:還沒做完、要回來處理的事);新的記憶取代舊的時,用 supersedes 填舊檔的路徑。使用者在對話視窗按「儲存這段記憶」產生的草稿是未確認的,在使用者確認前你查不到,也不要去找。${stats ? `
 
 ${stats}` : ''}`;
@@ -1221,6 +1222,24 @@ ${text}
     agent.queuePaused = null;
     this.saveQueue(agent);
     this.schedulePump();
+  }
+
+  /**
+   * 總管能不能讓這個節點休眠(白板的 node_power):只能休眠「待命、沒有排隊、沒在開會或跑協作流程、沒有待授權或待回答」的節點;
+   * 不行時回傳原因。
+   */
+  sleepBlocker(id: string): string | null {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) return '找不到這個節點';
+    if (a.state === 'sleeping') return '已經在休眠';
+    if (a.terminal) return '在終端機模式';
+    if (BUSY.has(a.state) || this.starting.has(id)) return '正在執行';
+    if (a.pendingApproval || a.pendingQuestion) return '在等使用者授權或回答';
+    if (a.queued.length) return '還有排隊中的指令';
+    if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
+    if (this.flowHolding?.(id)) return '協作流程正在使用';
+    return null;
   }
 
   async sleep(id: string): Promise<void> {
@@ -1752,6 +1771,8 @@ ${text}
   agentById(id: string): AgentInfo | undefined { return this.agents.get(id); }
   /** 面板上的所有節點(不建完整快照;白板算成員這類頻繁呼叫用)。 */
   agentList(): AgentInfo[] { return [...this.agents.values()]; }
+  /** 目前的總管節點 id(沒有是 null)。 */
+  snapshotChiefId(): string | null { return this.chiefId; }
 
   /** 記錄任務寫成了哪份判例、或正在等節點撰寫。 */
   patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean }): void {

@@ -1,0 +1,194 @@
+// 驗收:總任務白板第二階段(總管接手):管理模式、提議與總管建議、上限與自動暫停、承辦回報、通知總管、MCP 工具的權限與喚醒/休眠。
+// 用法:在 app 資料夾執行 node tests/board-chief.test.mjs(Node 22.18 以上可直接載入 .ts)
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
+const { BoardService } = await import('../src/main/board.ts');
+const { ChiefNotifier, MAX_PER_HOUR, NOTIFY_LEAD } = await import('../src/main/board-chief.ts');
+const { boardTool } = await import('../src/main/board-tools.ts');
+
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+function rig() {
+  const db = new Map(), settings = new Map(), queued = [], cancelled = [], changes = [], notes = [], notified = [], slept = [], woke = [];
+  let t = 1000;
+  const agents = [
+    { id: 'chief', name: 'Hestia', cwd: 'C:/lobby', parentId: null, backend: 'claude', state: 'idle', character: '', queued: [] },
+    { id: 'a1', name: 'Imare', cwd: 'C:/p/anima', parentId: null, backend: 'claude', state: 'idle', character: '', queued: [] },
+    { id: 'a2', name: 'Orin', cwd: 'C:/p/anima', parentId: null, backend: 'codex', state: 'sleeping', character: '', queued: [] },
+    { id: 'x9', name: 'Outsider', cwd: 'C:/other', parentId: null, backend: 'codex', state: 'idle', character: '', queued: [] },
+  ];
+  const svc = new BoardService({
+    load: () => [...db.values()], save: i => db.set(i.id, structuredClone(i)),
+    getSetting: k => settings.get(k) ?? null, setSetting: (k, v) => settings.set(k, v),
+    agents: () => agents,
+    knownProjects: async () => [{ id: 'c:/p/anima', name: 'anima' }, { id: 'c:/lobby', name: 'agent lobby' }, { id: 'c:/other', name: 'other' }],
+    projectOf: async cwd => ({ id: cwd.toLowerCase() }),
+    enqueue: (agentId, text, from) => { const id = `q${queued.length + 1}`; queued.push({ id, agentId, text, from }); return id; },
+    cancelQueued: (a, q) => { cancelled.push(q); svc.queueCancelled(q); },
+    task: () => undefined, queuedIds: () => [],
+    broadcast: () => {},
+    changed: (prev, next) => changes.push({ prev, next }),
+    now: () => (t += 10),
+  });
+  const deps = {
+    board: svc, isChief: id => id === 'chief', agents: () => agents,
+    wake: async id => { woke.push(id); agents.find(a => a.id === id).state = 'idle'; },
+    sleep: async id => { slept.push(id); agents.find(a => a.id === id).state = 'sleeping'; },
+    sleepBlocker: id => (agents.find(a => a.id === id).state !== 'idle' ? '正在執行' : null),
+    note: (id, text) => notes.push({ id, text }),
+    notifyUser: (title, body) => notified.push({ title, body }),
+    chiefPower: () => settings.get('board:chiefPower') !== '0',
+  };
+  const tool = (caller, name, args) => boardTool(deps, caller, name, args);
+  return { svc, db, settings, queued, cancelled, changes, notes, notified, slept, woke, agents, tool };
+}
+const CHIEF = { kind: 'chief', id: 'chief', name: 'Hestia' };
+const shared = r => r.svc.setProject('c:/p/anima', { mode: 'shared' });
+
+test('使用者管理:總管新增變成提議,使用者上白板或婉拒;提議不能派', async () => {
+  const r = rig();
+  const p = await r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '總管覺得要做的事' }, CHIEF);
+  assert.ok(p.proposal && p.proposal.by.kind === 'chief');
+  assert.throws(() => r.svc.assign(p.id, 'a1'), /提議/);
+  await assert.rejects(r.svc.chiefAssign(p.id, 'a1', '', CHIEF), /提議/);
+  assert.equal(r.svc.acceptProposal(p.id).proposal, undefined);
+  const q = await r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '另一個' }, CHIEF);
+  r.svc.declineProposal(q.id);
+  assert.equal(r.svc.get(q.id), undefined);
+});
+
+test('使用者管理:總管分派變成建議,使用者派出(可換人)或略過', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '補遮罩' });
+  const s = await r.svc.chiefAssign(a.id, 'a1', 'Imare 剛完成上一輪', CHIEF);
+  assert.equal(s.status, 'todo');
+  assert.deepEqual([s.suggestion.agentName, s.suggestion.reason], ['Imare', 'Imare 剛完成上一輪']);
+  assert.equal(r.queued.length, 0, '只是建議,還沒排進佇列');
+  const d = r.svc.dispatchSuggestion(a.id, 'a2');
+  assert.equal(d.assigneeName, 'Orin'); assert.equal(d.suggestion, undefined); assert.equal(r.queued.length, 1);
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: '第二件' });
+  await r.svc.chiefAssign(b.id, 'a1', '', CHIEF);
+  assert.equal(r.svc.skipSuggestion(b.id).suggestion, undefined);
+});
+
+test('共同管理:總管直接新增與派出;守同時進行上限;同一筆派超過 3 次自動暫停專案', async () => {
+  const r = rig();
+  await shared(r);
+  await r.svc.setProject('c:/p/anima', { limit: 1 });
+  const a = await r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '直接上白板' }, CHIEF);
+  assert.equal(a.proposal, undefined);
+  const x = await r.svc.chiefAssign(a.id, 'a1', '', CHIEF);
+  assert.equal(x.status, 'assigned');
+  const b = await r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '第二件' }, CHIEF);
+  await assert.rejects(r.svc.chiefAssign(b.id, 'a2', '', CHIEF), /上限 1/);
+  // 改派同一筆(已經在進行名額裡,不受上限擋);派到第 4 次就暫停
+  await r.svc.chiefAssign(a.id, 'a2', '', CHIEF);
+  await r.svc.chiefAssign(a.id, 'a1', '', CHIEF);
+  await assert.rejects(r.svc.chiefAssign(a.id, 'a2', '', CHIEF), /已經派過 3 次/);
+  const p = (await r.svc.projects()).find(x => x.id === 'c:/p/anima');
+  assert.ok(p.paused && p.pauseReason.includes('#1'));
+  await assert.rejects(r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '暫停中' }, CHIEF), /暫停/);
+});
+
+test('驗收、退回、修改:共同管理時總管可以,使用者管理時不行', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
+  r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+  assert.throws(() => r.svc.chiefAccept(a.id, CHIEF), /使用者管理/);
+  assert.throws(() => r.svc.chiefUpdate(a.id, { priority: 'high' }, CHIEF), /使用者管理/);
+  await shared(r);
+  assert.equal(r.svc.chiefAccept(a.id, CHIEF).status, 'done');
+  assert.equal(r.svc.get(a.id).log.at(-1).actor.kind, 'chief');
+  assert.equal(r.svc.chiefReject(a.id, '再修一下', CHIEF).status, 'assigned');
+});
+
+test('承辦節點回報:只有承辦節點可以;progress 補充、stuck 卡住、done 待驗收', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
+  assert.throws(() => r.svc.report(a.id, { kind: 'node', id: 'a2' }, 'progress', '我來'), /承辦節點/);
+  assert.equal(r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'progress', '做到一半').lastReport, '做到一半');
+  assert.equal(r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '完成並附測試').status, 'review');
+  // 之後任務結束的通知不覆蓋節點自己的回報
+  r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '別的摘要');
+  assert.equal(r.svc.get(a.id).lastReport, '完成並附測試');
+});
+
+test('節點提議:只能提自己所屬的專案', async () => {
+  const r = rig();
+  const p = await r.svc.nodePropose({ projectId: 'c:/p/anima', title: '我發現要補文件' }, { kind: 'node', id: 'a1', name: 'Imare' });
+  assert.ok(p.proposal);
+  await assert.rejects(r.svc.nodePropose({ projectId: 'c:/p/anima', title: 'x' }, { kind: 'node', id: 'x9', name: 'Outsider' }), /自己所屬/);
+});
+
+test('通知總管:合併、略過總管自己的動作與提議、總管待命才送、每小時上限', () => {
+  const r = rig();
+  let timer = null;
+  const sent = [];
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { sent.push({ agentId, text }); return 'q'; },
+    notifyUser: (title, body) => r.notified.push({ title, body }),
+    setTimer: fn => { timer = fn; return 1; },
+  });
+  const item = (over = {}) => ({ id: 'i1', seq: 1, projectId: 'c:/p/anima', projectName: 'anima', title: '補遮罩', status: 'doing', assigneeName: 'Imare', lastReport: '', log: [{ actor: { kind: 'node' }, kind: 'review', text: '好了' }], ...over });
+  n.onChange(item(), item({ status: 'review', lastReport: '已修好' }));
+  n.onChange(item(), item({ id: 'i2', seq: 2, title: '總管自己派的', status: 'assigned', log: [{ actor: { kind: 'chief' }, kind: 'assigned', text: '' }] }));
+  n.onChange(undefined, item({ id: 'i3', seq: 3, proposal: { by: { kind: 'node' } } }));
+  assert.ok(timer, '排了合併的計時器');
+  r.agents[0].state = 'working';
+  timer(); timer = null;
+  assert.equal(sent.length, 0, '總管忙時不送');
+  r.agents[0].state = 'idle';
+  n.tick();
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].text.startsWith(NOTIFY_LEAD) && sent[0].text.includes('#1 補遮罩') && sent[0].text.includes('待驗收') && sent[0].text.includes('已修好'));
+  assert.ok(!sent[0].text.includes('#2') && !sent[0].text.includes('#3'));
+  for (let i = 0; i < MAX_PER_HOUR + 2; i++) { n.onChange(item(), item({ status: 'stuck', id: `k${i}` })); n.flush(); }
+  assert.equal(sent.length, MAX_PER_HOUR);
+  assert.ok(n.silenced && r.notified.some(x => x.title.includes('暫停')));
+  n.resume();
+  assert.equal(n.silenced, false);
+});
+
+test('工具:board_view 總管看全部、其他節點只看自己的專案;board_act 的權限', async () => {
+  const r = rig();
+  await r.svc.create({ projectId: 'c:/p/anima', title: 'anima 的事' });
+  await r.svc.create({ projectId: 'c:/other', title: '別的專案的事' });
+  const all = await r.tool('chief', 'board_view', {});
+  assert.ok(all.includes('anima 的事') && all.includes('別的專案的事'));
+  const mine = await r.tool('a1', 'board_view', {});
+  assert.ok(mine.includes('anima 的事') && !mine.includes('別的專案的事'));
+  await assert.rejects(r.tool('a1', 'board_act', { action: 'assign', item: '#1', node: 'Imare' }), /只有總管/);
+  const s = await r.tool('chief', 'board_act', { action: 'assign', item: '#1', node: 'Imare', reason: '最熟' });
+  assert.ok(s.includes('建議') && s.includes('等使用者按'));
+  const c = await r.tool('a1', 'board_act', { action: 'create', project: 'anima', title: '我提議' });
+  assert.ok(c.includes('已提議'));
+  const nu = await r.tool('chief', 'board_act', { action: 'notify_user', text: '今天的進度都完成了' });
+  assert.ok(nu.includes('系統通知') && r.notified.at(-1).body === '今天的進度都完成了');
+  await assert.rejects(r.tool('chief', 'board_act', { action: 'fly' }), /action 只能是/);
+});
+
+test('node_power:只有總管、設定可以關、不能對自己、休眠有防呆、留下說明', async () => {
+  const r = rig();
+  await assert.rejects(r.tool('a1', 'node_power', { action: 'wake', node: 'Orin' }), /只有總管/);
+  await assert.rejects(r.tool('chief', 'node_power', { action: 'sleep', node: 'Hestia' }), /自己/);
+  assert.ok((await r.tool('chief', 'node_power', { action: 'wake', node: 'Orin' })).includes('已喚醒'));
+  assert.deepEqual(r.woke, ['a2']);
+  r.agents[1].state = 'working';
+  await assert.rejects(r.tool('chief', 'node_power', { action: 'sleep', node: 'Imare' }), /正在執行/);
+  r.agents[1].state = 'idle';
+  assert.ok((await r.tool('chief', 'node_power', { action: 'sleep', node: 'Imare' })).includes('已讓'));
+  assert.ok(r.notes.some(x => x.id === 'a1' && x.text.includes('總管 Hestia 讓這個節點休眠')));
+  r.settings.set('board:chiefPower', '0');
+  await assert.rejects(r.tool('chief', 'node_power', { action: 'wake', node: 'Imare' }), /關掉/);
+});
+
+for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
+console.log(`\n${passed} 項通過`);

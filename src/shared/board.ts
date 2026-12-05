@@ -46,6 +46,10 @@ export interface BoardItem {
   /** 最新的回報或說明(卡片上顯示)。 */
   lastReport: string;
   log: BoardLog[];
+  /** 提議:總管(使用者管理時)或其他節點提的項目,使用者按「上白板」才算正式上白板;婉拒就刪除。 */
+  proposal?: { by: BoardActor; at: number };
+  /** 總管建議(使用者管理時):總管建議派給誰,使用者按「派出」才送;換人或略過都可以。 */
+  suggestion?: { agentId: string; agentName: string; reason: string; by: BoardActor; at: number };
   /** 已派出、還在承辦節點佇列裡等著送出的那一筆(開工後清掉);改派、擱置、刪除時用來取消。 */
   queued?: { agentId: string; queuedId: string };
   /** 已刪除:不顯示,紀錄保留。 */
@@ -58,6 +62,8 @@ export interface BoardProjectSettings {
   mode: 'user' | 'shared';
   /** 暫停:不分派、不通知總管。 */
   paused: boolean;
+  /** 自動暫停的原因(防呆觸發時填;使用者手動暫停時是空字串)。 */
+  pauseReason: string;
   /** 同時進行(已指派 + 進行中)的上限。 */
   limit: number;
   /** 手動加入的成員(節點 id)。 */
@@ -65,7 +71,7 @@ export interface BoardProjectSettings {
   /** 手動移出的成員(自動算進來、但使用者不要的)。 */
   removeMembers: string[];
 }
-export const DEFAULT_PROJECT: BoardProjectSettings = { mode: 'user', paused: false, limit: 4, addMembers: [], removeMembers: [] };
+export const DEFAULT_PROJECT: BoardProjectSettings = { mode: 'user', paused: false, pauseReason: '', limit: 4, addMembers: [], removeMembers: [] };
 
 export interface BoardMember { id: string; name: string; backend: string; state: string; character: string; source: 'auto' | 'manual' }
 export interface BoardProject extends BoardProjectSettings { id: string; name: string; members: BoardMember[] }
@@ -95,6 +101,7 @@ export function normalizeProject(v: unknown): BoardProjectSettings {
   return {
     mode: x.mode === 'shared' ? 'shared' : 'user',
     paused: x.paused === true,
+    pauseReason: x.paused === true && typeof x.pauseReason === 'string' ? x.pauseReason.slice(0, 300) : '',
     limit: Number.isInteger(limit) && limit >= 1 && limit <= 20 ? limit : DEFAULT_PROJECT.limit,
     addMembers: ids(x.addMembers),
     removeMembers: ids(x.removeMembers),
@@ -114,8 +121,8 @@ export function blockedBy(item: BoardItem, all: readonly BoardItem[]): BoardItem
 /** 已指派或進行中(佔用同時進行名額)的項目。 */
 export const isActive = (i: BoardItem) => !i.deleted && (i.status === 'assigned' || i.status === 'doing');
 
-/** 「等你處理」的筆數:待驗收、卡住(第二階段再加上提議與總管建議)。 */
-export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck');
+/** 「等你處理」的筆數:待驗收、卡住、提議、總管建議。 */
+export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || !!i.suggestion);
 
 /** 交給承辦節點的指令:項目內容加上回報方式。 */
 export function dispatchPrompt(item: BoardItem, opts: { reject?: string } = {}): string {
@@ -126,7 +133,7 @@ export function dispatchPrompt(item: BoardItem, opts: { reject?: string } = {}):
   ];
   if (item.body) lines.push('', item.body);
   if (opts.reject) lines.push('', '### 使用者退回的意見', '', opts.reject, '', '請依意見修正後再回報。');
-  lines.push('', '完成後請在回覆最後用一兩句話說明結果(做了什麼、驗證了什麼、還有什麼沒完成);遇到無法繼續的問題也請直接說明卡在哪裡。主控台會把你的回覆摘要更新到白板上。');
+  lines.push('', '完成後請在回覆最後用一兩句話說明結果(做了什麼、驗證了什麼、還有什麼沒完成);遇到無法繼續的問題也請直接說明卡在哪裡。主控台會把你的回覆摘要更新到白板上。', `工作比較久時,也可以用 board_act(action: report,item: ${item.seq},status: progress/stuck/done,note: 說明)隨時回報進度或卡住。`);
   return lines.join('\n');
 }
 

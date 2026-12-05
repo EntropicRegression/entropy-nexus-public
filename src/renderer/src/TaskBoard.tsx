@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BACKEND_LABEL, STATE_LABEL, type AgentInfo } from '../../shared/types';
 import {
-  BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, blockedBy, needsUser, sortItems,
+  BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, needsUser, sortItems,
   type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardState, type BoardStatus,
 } from '../../shared/board';
 import { BACKEND_COLOR, hex } from './theme';
@@ -388,7 +388,7 @@ function allProjects(state: BoardState | null): BoardProject[] {
   if (!state) return [];
   const list = [...state.projects];
   for (const i of state.items) {
-    if (!list.some(p => p.id === i.projectId)) list.push({ id: i.projectId, name: i.projectName, mode: 'user', paused: false, limit: 4, addMembers: [], removeMembers: [], members: [] });
+    if (!list.some(p => p.id === i.projectId)) list.push({ id: i.projectId, name: i.projectName, ...DEFAULT_PROJECT, members: [] });
   }
   return list;
 }
