@@ -42,7 +42,16 @@ export function useBoard(agentsKey = ''): BoardCtl {
   useEffect(() => {
     if (!boardAvailable) return;
     let alive = true;
-    void window.nexus.boardState().then(s => { if (alive) setState(prev => prev ?? s); }).catch(() => {});
+    // 第一次載入:載入完成前若已經收到推送的項目,依 id 合併、留較新的那份;專案清單一律用載入的(推送的只有單筆項目)
+    void window.nexus.boardState().then(s => {
+      if (!alive) return;
+      setState(prev => {
+        if (!prev) return s;
+        const byId = new Map(s.items.map(i => [i.id, i]));
+        for (const i of prev.items) { const o = byId.get(i.id); if (!o || i.updatedAt > o.updatedAt) byId.set(i.id, i); }
+        return { items: [...byId.values()].filter(i => !i.deleted), projects: s.projects };
+      });
+    }).catch(() => {});
     const off = window.nexus.onUpdate(u => {
       if (u.board) {
         const it = u.board;
@@ -441,7 +450,8 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
   const project = state.projects.find(p => p.id === item.projectId);
   const assignee = item.assigneeId ? agents.find(a => a.id === item.assigneeId) : undefined;
   const blocked = blockedBy(item, state.items);
-  const dirty = title.trim() !== item.title || body.trim() !== item.body;
+  // 和主行程一樣整理空白再比對,否則標題裡有連續空白時會一直被當成改過
+  const dirty = title.replace(/\s+/g, ' ').trim() !== item.title || body.replace(/\r\n?/g, '\n').trim() !== item.body;
   const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } };
   const save = () => { if (dirty) void run(() => window.nexus.boardUpdate(item.id, { title, body })); };
   const doing = item.status === 'doing';
@@ -545,7 +555,7 @@ function NewItem({ ctl, state, agents, projectId }: { ctl: BoardCtl; state: Boar
           <textarea value={body} onChange={e => setBody(e.target.value)} rows={5} placeholder="交辦時會整段送給承辦節點" />
         </label>
         <div className="bd-row"><span className="bd-k">優先度</span><PriorityPick value={priority} onChange={setPriority} /></div>
-        <div className="bd-row top"><span className="bd-k">前置項目</span><DependsPick value={deps} onChange={setDeps} all={state.items} /></div>
+        <div className="bd-row top"><span className="bd-k">前置項目</span><DependsPick value={deps} onChange={d => { setDeps(d); if (d.length) setAssignee(''); }} all={state.items} /></div>
         <label className="bd-field">直接指派給
           <select value={assignee} onChange={e => setAssignee(e.target.value)} disabled={deps.length > 0}>
             <option value="">先放在待辦(稍後再指派)</option>

@@ -132,7 +132,7 @@ export function dispatchPrompt(item: BoardItem, opts: { reject?: string } = {}):
 
 /** 承辦節點開工(帶 from.board 的任務開始)。 */
 export function onTaskStart(item: BoardItem, taskId: string, ts: number, actor: BoardActor): BoardItem {
-  if (item.deleted || item.taskIds.includes(taskId)) return item;
+  if (item.deleted || item.taskIds.includes(taskId) || (item.status !== 'assigned' && item.status !== 'stuck')) return item;
   return withLog(item, { ts, actor, kind: 'started', text: '開工', taskId }, { status: 'doing', taskIds: [...item.taskIds, taskId] });
 }
 
@@ -141,7 +141,9 @@ export function onTaskStart(item: BoardItem, taskId: string, ts: number, actor: 
  * 項目已經被使用者改成別的狀態(例如擱置、完成)時不覆蓋。
  */
 export function onTaskEnd(item: BoardItem, task: { id: string; status: string; note?: string }, summary: string | null, ts: number, actor: BoardActor): BoardItem {
-  if (item.deleted || item.status !== 'doing' || item.taskIds[item.taskIds.length - 1] !== task.id) return item;
+  // 卡住也接受:失聯被標成卡住、之後同一個任務又恢復並完成時,要更新成真正的結果
+  if (item.deleted || (item.status !== 'doing' && item.status !== 'stuck') || item.taskIds[item.taskIds.length - 1] !== task.id) return item;
+  if (item.status === 'stuck' && task.status !== 'done') return item;
   if (task.status === 'done') {
     const report = (summary ?? '').trim() || '已完成,詳情請看對話。';
     return withLog(item, { ts, actor, kind: 'review', text: report, taskId: task.id }, { status: 'review', lastReport: report });

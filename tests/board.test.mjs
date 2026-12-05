@@ -12,7 +12,8 @@ const test = (name, fn) => tests.push([name, fn]);
 
 // ---- 假的核心 ----
 function rig() {
-  const db = new Map(), settings = new Map(), queued = [], cancelled = [], updates = [];
+  const db = new Map(), settings = new Map(), queued = [], cancelled = [], updates = [], tasks = new Map();
+  let full = false;
   let t = 1000;
   const agents = [
     { id: 'a1', name: 'Imare', cwd: 'C:/p/anima', parentId: null, backend: 'claude', state: 'idle', character: '' },
@@ -26,12 +27,14 @@ function rig() {
     agents: () => agents,
     knownProjects: async () => [{ id: 'c:/p/anima', name: 'anima' }, { id: 'c:/lobby', name: 'agent lobby' }],
     projectOf: async cwd => ({ id: cwd.toLowerCase() }),
-    enqueue: (agentId, text, from) => { const id = `q${queued.length + 1}`; queued.push({ id, agentId, text, from }); return id; },
+    enqueue: (agentId, text, from) => { if (full) throw new Error('佇列已滿(最多 50 筆)'); const id = `q${queued.length + 1}`; queued.push({ id, agentId, text, from }); return id; },
+    task: id => tasks.get(id),
+    queuedIds: agentId => queued.filter(q => q.agentId === agentId && !cancelled.includes(q.id)).map(q => q.id),
     cancelQueued: (agentId, queuedId) => { cancelled.push(queuedId); svc.queueCancelled(queuedId); },
     broadcast: u => updates.push(u),
     now: () => (t += 10),
   });
-  return { svc, db, settings, queued, cancelled, updates, agents };
+  return { svc, db, settings, queued, cancelled, updates, agents, tasks, setFull: v => { full = v; } };
 }
 const task = (over = {}) => ({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'running', note: '', from: { id: 'board', name: '白板', board: { itemId: '' } }, ...over });
 
@@ -168,6 +171,80 @@ test('重開主控台:項目從資料庫讀回', async () => {
   const a = await r.svc.create({ projectId: 'c:/p/anima', title: '留著' });
   const svc2 = new BoardService({ ...Object.fromEntries(Object.entries(r.svc.d)), load: () => [...r.db.values()] });
   assert.equal(svc2.get(a.id).title, '留著');
+});
+
+test('重開主控台的核對:進行中但任務已結束 → 卡住;已指派但佇列裡沒有那一筆 → 退回待辦', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '跑到一半' });
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: '還在排隊' });
+  const c = await r.svc.create({ projectId: 'c:/p/anima', title: '佇列還在' });
+  r.svc.assign(a.id, 'a1'); r.svc.assign(b.id, 'a1'); r.svc.assign(c.id, 'a2');
+  r.svc.taskStarted(task({ id: 'tA', from: { id: 'board', name: '白板', board: { itemId: a.id } } }));
+  r.tasks.set('tA', { id: 'tA', status: 'interrupted', note: '主控台關閉時仍在執行', endedAt: 5 });
+  r.cancelled.push(r.svc.get(b.id).queued.queuedId); // 佇列裡的那筆不見了
+  r.svc.reconcile();
+  assert.equal(r.svc.get(a.id).status, 'stuck');
+  assert.ok(r.svc.get(a.id).lastReport.includes('中斷'));
+  assert.equal(r.svc.get(b.id).status, 'todo');
+  assert.equal(r.svc.get(c.id).status, 'assigned', '佇列還在的維持已指派');
+});
+
+test('失聯被標成卡住、同一個任務之後正常完成 → 待驗收;卡住時又出錯不覆蓋', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '很久的工作' });
+  svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  svc.taskStarted(t);
+  svc.taskEnded({ ...t, status: 'failed', note: '失聯' }, null);
+  assert.equal(svc.get(a.id).status, 'stuck');
+  svc.taskEnded({ ...t, status: 'failed', note: '又錯' }, null);
+  assert.ok(svc.get(a.id).lastReport.includes('失聯'), '卡住時再出錯不覆蓋');
+  svc.taskEnded({ ...t, status: 'done' }, '其實做完了');
+  assert.equal(svc.get(a.id).status, 'review');
+  assert.equal(svc.get(a.id).lastReport, '其實做完了');
+});
+
+test('已指派時直接標成完成:取消佇列,之後那筆就算開工也不會把項目翻回進行中', async () => {
+  const { svc, cancelled } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  svc.assign(a.id, 'a1');
+  svc.setStatus(a.id, 'done');
+  assert.deepEqual(cancelled, ['q1']);
+  svc.taskStarted(task({ id: 'late', from: { id: 'board', name: '白板', board: { itemId: a.id } } }));
+  assert.equal(svc.get(a.id).status, 'done');
+});
+
+test('建立時同時指派:先檢查,不會建好才失敗;佇列已滿時項目留在待辦並說明', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '前置' });
+  await assert.rejects(r.svc.create({ projectId: 'c:/p/anima', title: '後續', dependsOn: [a.id], assigneeId: 'a1' }), /前置項目/);
+  await assert.rejects(r.svc.create({ projectId: 'c:/p/anima', title: '給誰', assigneeId: 'nobody' }), /節點/);
+  assert.equal(r.svc.list().length, 1, '失敗時沒有建出項目');
+  r.setFull(true);
+  const x = await r.svc.create({ projectId: 'c:/p/anima', title: '佇列滿了', assigneeId: 'a1' });
+  assert.equal(x.status, 'todo');
+  assert.ok(x.log.at(-1).text.includes('佇列已滿'));
+});
+
+test('改派失敗(新節點的佇列已滿):項目維持原本的指派與佇列,不會指向已取消的那一筆', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  r.setFull(true);
+  assert.throws(() => r.svc.assign(a.id, 'a2'), /佇列已滿/);
+  const x = r.svc.get(a.id);
+  assert.equal(x.assigneeId, 'a1'); assert.deepEqual(x.queued, { agentId: 'a1', queuedId: 'q1' });
+  assert.deepEqual(r.cancelled, []);
+});
+
+test('修改時值沒變不記紀錄', async () => {
+  const { svc } = rig();
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '標題', priority: 'mid' });
+  const n = a.log.length;
+  svc.update(a.id, { priority: 'mid', title: '標題' });
+  assert.equal(svc.get(a.id).log.length, n);
+  svc.update(a.id, { priority: 'high' });
+  assert.equal(svc.get(a.id).log.length, n + 1);
 });
 
 test('純函式:等你處理、同時進行、排序、輸入整理', () => {

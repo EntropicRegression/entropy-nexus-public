@@ -491,11 +491,13 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       save: item => s.saveBoardItem(item),
       getSetting: k => s.getSetting(k),
       setSetting: (k, val) => s.setSetting(k, val),
-      agents: () => c.snapshot().agents,
+      agents: () => c.agentList(),
       knownProjects: () => c.knownProjects(),
       projectOf: cwd => projectOf(cwd),
       enqueue: (agentId, text, from) => c.enqueue(agentId, text, [], 'board', from),
       cancelQueued: (agentId, queuedId) => c.cancelQueued(agentId, queuedId),
+      task: id => c.taskById(id),
+      queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
     });
     core.attachBoard(boardSvc);
@@ -564,6 +566,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     interop.stepReport = (callerId, args) => flowSvc.submitReport(callerId, args);
     handleFileRequests(id => core?.agentCwd(id) ?? null);
     await core.init();
+    // 白板:上次關閉時還在進行或排隊的項目,依任務與佇列的實際狀態核對一次
+    boardSvc?.reconcile();
     // 節點都載入之後才讀回流程(執行中的改成暫停,取消上次留在佇列裡的交辦)
     flowSvc.init();
     // 記憶庫統計(.nexus-stats.json,給管理 app 讀):啟動時寫一次,之後有變動最多每 5 秒寫一次

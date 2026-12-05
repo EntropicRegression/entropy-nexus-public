@@ -26,6 +26,10 @@ export interface BoardDeps {
   projectOf(cwd: string): Promise<{ id: string } | null>;
   enqueue(agentId: string, text: string, from: TaskFrom): string;
   cancelQueued(agentId: string, queuedId: string): void;
+  /** 依 id 取任務(重開主控台時核對進行中的項目)。 */
+  task(id: string): TaskInfo | undefined;
+  /** 節點佇列裡目前的項目 id(重開主控台時核對已指派的項目)。 */
+  queuedIds(agentId: string): string[];
   broadcast(u: Update): void;
   now?(): number;
 }
@@ -107,14 +111,34 @@ export class BoardService {
     return { items: this.list(), projects: await this.projects() };
   }
 
+  /**
+   * 主控台啟動(core.init 之後)時核對一次:上次關閉時還在進行中的項目,它的任務已經被標成中斷 → 卡住;
+   * 已指派、但佇列裡已經沒有那一筆的項目 → 退回待辦。否則這些項目會一直停在原地,又不能改派或刪除。
+   */
+  reconcile(): void {
+    for (const i of [...this.items.values()]) {
+      if (i.deleted) continue;
+      if (i.status === 'doing') {
+        const id = i.taskIds[i.taskIds.length - 1];
+        const t = id ? this.d.task(id) : undefined;
+        if (t && t.endedAt === null) continue;
+        const ended = t ?? { id: id ?? '', status: 'interrupted', note: '主控台關閉時仍在執行' };
+        const next = onTaskEnd(i, { id: ended.id, status: ended.status === 'running' ? 'interrupted' : ended.status, note: ended.note || '主控台關閉時仍在執行' }, null, this.now(), USER);
+        if (next !== i) this.put(next);
+      } else if (i.status === 'assigned' && i.queued && !this.d.queuedIds(i.queued.agentId).includes(i.queued.queuedId)) {
+        this.put(withLog(i, { ts: this.now(), actor: USER, kind: 'restored', text: '排隊中的交辦已經不在佇列裡,退回待辦' }, { status: 'todo', assigneeId: null, assigneeName: '', queued: undefined }));
+      }
+    }
+  }
+
   private agentSig = '';
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   /**
-   * 節點有變化(新增、刪除、改名、換工作目錄、狀態)時由 index.ts 呼叫:成員或狀態真的變了才在 1.5 秒後推送一次專案清單,
-   * 狀態更新很頻繁,合併成一次。
+   * 節點有變化時由 index.ts 呼叫:新增、刪除、改名、換工作目錄、換角色才在 1.5 秒後推送一次專案清單
+   * (成員的即時狀態畫面直接看節點本身,不必為了狀態重算專案;重算要查專案與任務紀錄,很花時間)。
    */
   agentsChanged(): void {
-    const sig = this.d.agents().filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}|${a.name}|${a.state}|${a.character}`).sort().join(';');
+    const sig = this.d.agents().filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}|${a.name}|${a.character}`).sort().join(';');
     if (sig === this.agentSig) return;
     this.agentSig = sig;
     if (this.refreshTimer) return;
@@ -140,6 +164,13 @@ export class BoardService {
     const project = (await this.projects()).find(p => p.id === projectId);
     if (!project) throw new Error('請選擇白板上的專案');
     const v = normalizeCreate(input);
+    const assigneeId = typeof x.assigneeId === 'string' ? x.assigneeId : '';
+    // 要同時分派時先檢查,免得項目建好了才分派失敗(使用者重試會建出重複的項目)
+    if (assigneeId) {
+      if (!this.d.agents().some(a => a.id === assigneeId && !a.parentId)) throw new Error('找不到要指派的節點');
+      const blocked = v.dependsOn.map(id => this.get(id)).filter((d): d is BoardItem => !!d && d.status !== 'done');
+      if (blocked.length) throw new Error(`有前置項目還沒完成,不能直接指派:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
+    }
     const ts = this.now();
     const item: BoardItem = {
       id: randomUUID(), seq: this.nextSeq(), projectId: project.id, projectName: project.name,
@@ -149,8 +180,11 @@ export class BoardService {
       log: [{ ts, actor, kind: 'created', text: '發布到白板' }],
     };
     this.put(item);
-    const assigneeId = typeof x.assigneeId === 'string' ? x.assigneeId : '';
-    return assigneeId ? this.assign(item.id, assigneeId, actor) : item;
+    if (!assigneeId) return item;
+    try { return this.assign(item.id, assigneeId, actor); } catch (e) {
+      // 例如佇列已滿:項目留在待辦,說明為什麼沒派出去
+      return this.put(withLog(this.must(item.id), { ts: this.now(), actor, kind: 'status', text: `沒有派出:${(e as Error).message}` }));
+    }
   }
 
   /** 修改標題、說明、優先度、前置項目。 */
@@ -162,6 +196,8 @@ export class BoardService {
     if (typeof x.body === 'string') next.body = x.body.replace(/\r\n?/g, '\n').trim().slice(0, BODY_MAX);
     if (x.priority !== undefined) next.priority = normalizePriority(x.priority);
     if (Array.isArray(x.dependsOn)) next.dependsOn = [...new Set(x.dependsOn.filter((d): d is string => typeof d === 'string' && d !== id && !!this.get(d)))].slice(0, 20);
+    // 值沒有變的欄位不算修改(例如按目前的優先度、失焦時內容相同)
+    for (const k of Object.keys(next) as Array<keyof BoardItem>) if (JSON.stringify(next[k]) === JSON.stringify(item[k])) delete next[k];
     if (!Object.keys(next).length) return item;
     return this.put(withLog(item, { ts: this.now(), actor, kind: 'edited', text: '修改了內容' }, next));
   }
@@ -184,10 +220,11 @@ export class BoardService {
     if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
     const agent = this.d.agents().find(a => a.id === agentId && !a.parentId);
     if (!agent) throw new Error('找不到這個節點');
-    const cleared = this.dropQueued(item);
     const prompt = dispatchPrompt(item, opts);
     const from: TaskFrom = { id: 'board', name: '白板', board: { itemId: item.id }, project: { id: item.projectId, name: item.projectName } };
+    // 先排進新節點,成功了才取消原本還在佇列裡的那一筆:排不進去(佇列已滿等)時項目維持原狀,不會指向已經取消的佇列
     const queuedId = this.d.enqueue(agent.id, prompt, from);
+    const cleared = this.dropQueued(item);
     const ts = this.now();
     return this.put(withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : `分派給 ${agent.name}` },
       { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) }));
@@ -216,7 +253,7 @@ export class BoardService {
     if (!['todo', 'shelved', 'done'].includes(status)) throw new Error('這個狀態只能由流程自動變更');
     if (item.status === status) return item;
     if (item.status === 'doing' && status !== 'done') throw new Error('項目正在進行中,請先在節點的對話中斷再改狀態');
-    const cleared = status === 'done' ? {} : this.dropQueued(item);
+    const cleared = this.dropQueued(item);
     const kind = status === 'shelved' ? 'shelved' : status === 'todo' ? 'restored' : 'status';
     return this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind, text: `改成${BOARD_STATUS_LABEL[status]}` }, { status, ...(status === 'todo' ? { assigneeId: null, assigneeName: '' } : {}) }));
   }

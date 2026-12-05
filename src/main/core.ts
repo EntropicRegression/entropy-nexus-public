@@ -1750,6 +1750,8 @@ ${text}
       nodeId => canRebuildWorktree(this.store.loadRemovedAgents().find(r => r.agent.id === nodeId)?.agent.worktree));
   }
   agentById(id: string): AgentInfo | undefined { return this.agents.get(id); }
+  /** 面板上的所有節點(不建完整快照;白板算成員這類頻繁呼叫用)。 */
+  agentList(): AgentInfo[] { return [...this.agents.values()]; }
 
   /** 記錄任務寫成了哪份判例、或正在等節點撰寫。 */
   patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean }): void {
