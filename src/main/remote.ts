@@ -397,8 +397,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   if (req.method === 'GET' && path === '/api/state') {
     const s = core.snapshot();
-    const seen = filterSnapshot({ agents: s.agents, tasks: s.tasks, dashboard: s.dashboard }, access, rootOf);
-    json(res, 200, { agents: seen.agents, tasks: seen.tasks.slice(-60), usage: s.usage, dashboard: seen.dashboard, maxActive: s.maxActive, quotaStop: s.quotaStop, device: device.name, access });
+    const seen = filterSnapshot({ agents: s.agents, tasks: s.tasks, dashboard: s.dashboard, call: s.call ?? null }, access, rootOf);
+    // 總管與通話(手機的撥號畫面用):看得到總管才給
+    const chiefId = s.chiefId && seen.agents.some(a => a.id === s.chiefId) ? s.chiefId : null;
+    json(res, 200, { agents: seen.agents, tasks: seen.tasks.slice(-60), usage: s.usage, dashboard: seen.dashboard, maxActive: s.maxActive, quotaStop: s.quotaStop, device: device.name, deviceId: device.id, access, chiefId, call: seen.call ?? null });
     return;
   }
   if (req.method === 'GET' && path === '/api/history') {
@@ -526,8 +528,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === 'POST' && path.startsWith('/api/call/')) {
     const b = await readBody(req);
     const callId = typeof b.callId === 'string' ? b.callId : '';
-    const cur = core.calls.view();
-    const agentId = cur && cur.callId === callId ? cur.agentId : core.snapshotChiefId();
+    // 剛結束的通話也照當時的接聽節點檢查(重送掛斷、查結束原因),不會因為總管換人被拒
+    const agentId = core.calls.agentOf(callId) ?? core.snapshotChiefId();
     const rule = httpRule('POST', path);
     const action = actionOf(path);
     if (!allow(rule, action, agentId, b)) return;

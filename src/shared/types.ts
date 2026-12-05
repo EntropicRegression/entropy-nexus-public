@@ -109,7 +109,7 @@ export interface AgentInfo {
 export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call';
 
 /** Nexus 通話的階段:waking 喚醒總管中、ready 可以說話(或已回覆)、talking 總管回覆中、ending 掛斷中(等回合停下)。 */
-export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending';
+export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending' | 'ended';
 /** 目前的通話(主控台最多同時一通,第一階段只有總管能接)。 */
 export interface CallView { callId: string; agentId: string; deviceName: string; phase: CallPhase; startedAt: number }
 

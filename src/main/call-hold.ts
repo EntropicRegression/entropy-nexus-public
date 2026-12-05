@@ -39,9 +39,18 @@ interface CallHold {
   taskId: string | null; reply: string | null; lastSeen: number; startedAt: number;
   /** 正在送出的 say(掛斷要等它有結果,才知道有沒有開出任務要停)。 */
   saying: Promise<unknown> | null;
+  /** 這通電話說過的那段話(手機重送同一段時回原本的任務,不當成第二次)。 */
+  said: string | null;
   /** 進行中的掛斷;重複掛斷等同一個結果。 */
-  ending: Promise<{ ok: true; stuck?: true }> | null;
+  ending: Promise<HangupResult> | null;
+  /** 結束的原因(喚醒失敗、總管休眠、手機沒回應…);沒有就是一般掛斷。 */
+  endReason: string | null;
 }
+
+/** 結束的通話保留的結果:重送掛斷、查狀態時照實回答(保留 ENDED_KEEP_MS)。 */
+interface EndedCall { at: number; agentId: string; deviceId: string; reason: string; stuck: boolean; reply: string | null; said: string | null; taskId: string | null }
+
+export type HangupResult = { ok: true; stuck?: true; reason: string };
 
 export type DialResult = { ok: true; phase: CallPhase } | { ok: false; reason: string };
 
@@ -52,13 +61,15 @@ export const ENDED_KEEP_MS = 10 * 60_000;
 /** 掛斷時重送中斷的間隔與最長等待。 */
 export const STOP_RETRY_MS = 3000;
 export const STOP_MAX_MS = 30_000;
+/** 休眠的總管喚醒最久等多久;超過就結束這通電話並回原因。 */
+export const WAKE_MAX_MS = 90_000;
 const MAX_TEXT = 4000;
 const CALL_ID = /^[\w-]{8,80}$/;
 
 export class CallHolds {
   private d: CallDeps;
   private hold: CallHold | null = null;
-  private ended = new Map<string, number>();
+  private ended = new Map<string, EndedCall>();
 
   constructor(d: CallDeps) { this.d = d; }
 
@@ -79,7 +90,7 @@ export class CallHolds {
 
   private prune(): void {
     const now = this.now();
-    for (const [id, t] of this.ended) if (now - t > ENDED_KEEP_MS) this.ended.delete(id);
+    for (const [id, e] of this.ended) if (now - e.at > ENDED_KEEP_MS) this.ended.delete(id);
   }
 
   /**
@@ -89,7 +100,8 @@ export class CallHolds {
   dial(callId: string, deviceId: string): DialResult {
     this.prune();
     if (!CALL_ID.test(callId)) return { ok: false, reason: 'callId 格式不正確' };
-    if (this.ended.has(callId)) return { ok: false, reason: '這通電話已經掛斷' };
+    const done = this.ended.get(callId);
+    if (done) return { ok: false, reason: `這通電話已經掛斷(${done.reason})` };
     const h = this.hold;
     if (h && h.callId === callId) {
       if (h.deviceId !== deviceId) return { ok: false, reason: '這通電話不是這支裝置撥的' };
@@ -105,11 +117,12 @@ export class CallHolds {
     if (a.state === 'lost') return { ok: false, reason: '總管失聯了,請在電腦上處理' };
     if (a.state !== 'idle' && a.state !== 'error' && a.state !== 'sleeping') return { ok: false, reason: '總管正在忙,請稍後再撥' };
     const now = this.now();
-    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null };
+    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null, said: null, endReason: null };
     this.d.note(a.id, `手機「${this.d.deviceName(deviceId)}」撥號給總管,通話期間其他指令會先排隊。`);
     if (a.state === 'sleeping') {
       // 休眠中的總管直接喚醒接聽(使用者 2026-12-05 裁示);回到待命後由 agentState 改成 ready
-      this.d.wake(a.id).catch(e => this.d.note(a.id, `通話喚醒總管失敗:${String((e as Error)?.message ?? e)}`));
+      const h = this.hold;
+      this.d.wake(a.id).catch(e => { if (this.hold === h && h.phase === 'waking') this.endNow(h, `喚醒總管失敗:${String((e as Error)?.message ?? e)}`); });
     }
     this.emit();
     return { ok: true, phase: this.hold.phase };
@@ -128,10 +141,16 @@ export class CallHolds {
     h.lastSeen = this.now();
     const body = String(text ?? '').trim().slice(0, MAX_TEXT);
     if (!body) throw new Error('沒有內容');
+    // 手機沒收到回應而重送同一段話:回原本的任務(送出還在路上就等它)
+    if (h.said === body) {
+      if (h.taskId) return { taskId: h.taskId };
+      if (h.saying) { await h.saying; if (h.taskId) return { taskId: h.taskId }; }
+    }
     if (h.phase === 'waking') throw new Error('總管還在醒來,請稍候');
     if (h.phase !== 'ready') throw new Error(h.phase === 'ending' ? '這通電話正在掛斷' : '總管還在回覆上一段');
     if (h.taskId) throw new Error('第一階段一通電話只能說一次,請掛斷後再撥');
     h.phase = 'talking';
+    h.said = body;
     this.emit();
     const sending = this.d.send(h.agentId, body, callId);
     h.saying = sending.catch(() => {});
@@ -145,6 +164,7 @@ export class CallHolds {
       } else this.d.interrupt(h.agentId);
       return { taskId };
     } catch (e) {
+      if (this.hold === h && !h.taskId) h.said = null;
       if (this.hold === h && h.phase === 'talking') { h.phase = 'ready'; this.emit(); }
       throw e;
     } finally {
@@ -152,24 +172,53 @@ export class CallHolds {
     }
   }
 
-  /** 查狀態(也當心跳)。 */
-  status(callId: string, deviceId: string): { phase: CallPhase; reply: string | null; pendingApproval: CallAgent['pendingApproval'] } {
+  /** 這通電話(進行中或剛結束)的接聽節點;遠端用來檢查裝置有沒有它的權限。 */
+  agentOf(callId: string): string | null {
+    this.prune();
+    if (this.hold?.callId === callId) return this.hold.agentId;
+    return this.ended.get(callId)?.agentId ?? null;
+  }
+
+  /**
+   * 查狀態(也當心跳)。reply 是 null 表示還沒有回覆;回合結束但沒有文字時是空字串。
+   * said 是這通電話已經說過的那段話(還沒說是 null),手機重新整理後靠它決定要不要顯示輸入框;agentId 是接聽節點,授權要送給它。
+   */
+  status(callId: string, deviceId: string): { phase: CallPhase; reply: string | null; said: string | null; taskId: string | null; agentId: string; pendingApproval: CallAgent['pendingApproval']; reason?: string; stuck?: true } {
+    this.prune();
+    // 已經結束的通話:照實回答結束的原因(喚醒失敗、被電腦掛斷、逾時…),手機才知道為什麼
+    const done = this.hold?.callId === callId ? undefined : this.ended.get(callId);
+    if (done) {
+      if (done.deviceId !== deviceId) throw new Error('這通電話不是這支裝置撥的');
+      return { phase: 'ended', reply: done.reply, said: done.said, taskId: done.taskId, agentId: done.agentId, pendingApproval: null, reason: done.reason, ...(done.stuck ? { stuck: true as const } : {}) };
+    }
     const h = this.mine(callId, deviceId);
     h.lastSeen = this.now();
     const a = this.d.agent(h.agentId);
-    return { phase: h.phase, reply: h.reply, pendingApproval: a?.pendingApproval ? { requestId: a.pendingApproval.requestId, tool: a.pendingApproval.tool, summary: a.pendingApproval.summary } : null };
+    return { phase: h.phase, reply: h.reply, said: h.said, taskId: h.taskId, agentId: h.agentId, pendingApproval: a?.pendingApproval ? { requestId: a.pendingApproval.requestId, tool: a.pendingApproval.tool, summary: a.pendingApproval.summary } : null };
   }
 
-  /** 節點狀態改變時呼叫(Core 的狀態更新):喚醒完成 → ready;通話中總管休眠或失聯 → 掛斷。 */
+  /** 節點狀態改變時呼叫(Core 的狀態更新):喚醒完成 → ready;喚醒後出錯 → 結束並回原因;通話中總管休眠或失聯 → 掛斷。 */
   agentState(agentId: string, state: AgentState): void {
     const h = this.hold;
     if (!h || h.agentId !== agentId || h.phase === 'ending') return;
     if (state === 'sleeping' || state === 'lost') {
-      this.d.note(agentId, `總管${state === 'lost' ? '失聯' : '休眠'}了,通話自動掛斷。`);
-      void this.hangup(h.callId, null).catch(() => {});
+      const why = `總管${state === 'lost' ? '失聯' : '休眠'}了,通話自動掛斷`;
+      this.d.note(agentId, `${why}。`);
+      void this.hangup(h.callId, null, why).catch(() => {});
       return;
     }
-    if (h.phase === 'waking' && (state === 'idle' || state === 'error')) { h.phase = 'ready'; this.emit(); }
+    if (h.phase !== 'waking') return;
+    if (state === 'idle') { h.phase = 'ready'; this.emit(); }
+    // 喚醒途中出錯:不能當成可以說話(送出去也會失敗),結束這通並告訴手機原因
+    else if (state === 'error') this.endNow(h, '總管喚醒後出錯,請在電腦上看一下');
+  }
+
+  /** 還沒開出任務就結束(喚醒失敗、喚醒逾時):直接釋放,記下原因。 */
+  private endNow(h: CallHold, reason: string): void {
+    if (this.hold !== h || h.ending) return;
+    h.endReason = reason;
+    this.d.note(h.agentId, `通話結束:${reason}。`);
+    h.ending = this.stop(h);
   }
 
   /** 任務結束時呼叫(Core.finishTask):這通電話的回合結束 → 記下回覆,回到 ready 等手機掛斷。 */
@@ -185,18 +234,26 @@ export class CallHolds {
    * 掛斷:不再接受 say;這通電話的任務還在跑就每 3 秒重送中斷直到結束,最多 30 秒。
    * 停不下來仍然釋放(節點忙碌本來就會擋新任務),並在總管的對話裡留說明。deviceId 為 null 表示桌面強制掛斷。
    */
-  async hangup(callId: string, deviceId: string | null): Promise<{ ok: true; stuck?: true }> {
-    // 手機重送掛斷(例如沒收到回應):已經掛斷的直接回成功
-    if (this.ended.has(callId) && this.hold?.callId !== callId) return { ok: true };
+  async hangup(callId: string, deviceId: string | null, reason?: string): Promise<HangupResult> {
+    this.prune();
+    // 手機重送掛斷(例如沒收到回應):已經結束的回當時的結果(stuck、原因)
+    const done = this.hold?.callId === callId ? undefined : this.ended.get(callId);
+    if (done) {
+      if (deviceId !== null && done.deviceId !== deviceId) throw new Error('這通電話不是這支裝置撥的');
+      return done.stuck ? { ok: true, stuck: true, reason: done.reason } : { ok: true, reason: done.reason };
+    }
     const h = this.mine(callId, deviceId);
     if (h.ending) return h.ending;
+    if (reason && !h.endReason) h.endReason = reason;
+    else if (!h.endReason) h.endReason = deviceId === null ? '在電腦上掛斷' : '手機掛斷';
     h.phase = 'ending';
     this.emit();
     h.ending = this.stop(h);
     return h.ending;
   }
 
-  private async stop(h: CallHold): Promise<{ ok: true; stuck?: true }> {
+  private async stop(h: CallHold): Promise<HangupResult> {
+    if (h.phase !== 'ending') { h.phase = 'ending'; this.emit(); }
     // 送出中的 say 先等它有結果,才知道有沒有開出要停的任務
     if (h.saying) await h.saying;
     const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
@@ -211,14 +268,15 @@ export class CallHolds {
       }
     }
     if (stuck) this.d.note(h.agentId, `通話已掛斷,但總管的回合 ${STOP_MAX_MS / 1000} 秒內沒有停下來,請在電腦上看一下(可以再按中斷)。`);
-    this.release(h);
-    return stuck ? { ok: true, stuck: true } : { ok: true };
+    const reason = h.endReason ?? '已掛斷';
+    this.release(h, stuck);
+    return stuck ? { ok: true, stuck: true, reason } : { ok: true, reason };
   }
 
-  private release(h: CallHold): void {
+  private release(h: CallHold, stuck = false): void {
     if (this.hold !== h) return;
     this.hold = null;
-    this.ended.set(h.callId, this.now());
+    this.ended.set(h.callId, { at: this.now(), agentId: h.agentId, deviceId: h.deviceId, reason: h.endReason ?? '已掛斷', stuck, reply: h.reply, said: h.said, taskId: h.taskId });
     this.d.note(h.agentId, '通話結束,排隊的指令繼續送出。');
     this.emit(true);
   }
@@ -228,10 +286,11 @@ export class CallHolds {
     this.prune();
     const h = this.hold;
     if (!h || h.phase === 'ending') return;
-    if (!this.d.agent(h.agentId)) { this.release(h); return; }
+    if (!this.d.agent(h.agentId)) { h.endReason = '總管已經不在面板上'; this.release(h); return; }
+    if (h.phase === 'waking' && this.now() - h.startedAt > WAKE_MAX_MS) { this.endNow(h, `總管 ${WAKE_MAX_MS / 1000} 秒內沒有醒來`); return; }
     if (this.now() - h.lastSeen > CALL_IDLE_MS) {
       this.d.note(h.agentId, `手機超過 ${CALL_IDLE_MS / 60000} 分鐘沒有回應,自動掛斷。`);
-      void this.hangup(h.callId, null).catch(() => {});
+      void this.hangup(h.callId, null, '手機太久沒有回應').catch(() => {});
     }
   }
 }

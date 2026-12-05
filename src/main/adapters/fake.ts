@@ -309,6 +309,17 @@ class FakeSession implements AdapterSession {
       this.emit({ type: 'state', state: 'idle', detail: '' });
       return;
     }
+    // 〔測試授權〕:一定先請求一次授權,再依決定回覆(手機通話等驗收要固定出現待授權)
+    if (_text.includes('〔測試授權〕')) {
+      await this.wait(300);
+      const decision = await this.askApproval('Bash', '列出工作目錄的檔案');
+      this.emit({ type: 'state', state: 'working', detail: '整理回覆' });
+      const reply = decision === 'deny' ? '你拒絕了,我沒有執行。' : '已經列出,工作目錄裡有 3 個檔案。';
+      for (const ch of reply.match(/.{1,4}/g) ?? []) { this.emit({ type: 'delta', text: ch }); await this.wait(80); }
+      this.emit({ type: 'message', role: 'agent', text: reply });
+      this.emit({ type: 'state', state: 'idle', detail: '' });
+      return;
+    }
     if (_text.includes('〔測試出錯〕')) {
       await this.wait(300);
       this.emit({ type: 'error', message: '模擬錯誤:測試指定的失敗' });

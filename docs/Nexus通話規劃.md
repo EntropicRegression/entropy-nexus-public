@@ -67,15 +67,19 @@ interface CallHold {
 
 `hangup(callId, deviceId | null)`(null 是桌面強制掛斷):phase 改成 `ending` → 這通電話的任務還在跑就每 3 秒重送中斷 → 結束後釋放(`schedulePump` 讓佇列繼續、白板通知補送)。30 秒還停不下來仍然釋放,回 `stuck: true` 並在總管的對話裡留說明。手機超過 2 分鐘沒有查詢(`sweep`,主控台每 30 秒跑一次)就自動掛斷;總管被刪除時直接釋放;主控台重開不保留。
 
+**結束的結果保留**(白板 #5,依 #7 審查第 3、5 點):通話結束後 10 分鐘內保留結果(原因、`stuck`、接聽節點、說過的話、回覆、任務)。重送掛斷回當時的結果(不再停一次);查狀態回 `phase: 'ended'` 與 `reason`;遠端的權限檢查照當時的接聽節點(總管換人也查得到)。別的裝置查不到。
+
+**喚醒失敗**:休眠的總管喚醒時丟錯、喚醒途中進入 error、或 90 秒內沒醒來,都直接結束這通(釋放預約),`status` 回原因;撥號時本來就在 error 的總管照常可以說話。
+
 ### 5. 遠端 API
 
-都是 `POST`,body 帶 `callId`;權限檢查的對象是接聽節點(通話中的那一個,否則目前的總管),要對它有操作權限而且看得到它。撥號、說話、掛斷寫進操作紀錄(`callDial`、`callSay`、`callHangup`);`status` 是心跳,不寫。錯誤回 409 `{ ok: false, reason }`。
+都是 `POST`,body 帶 `callId`;權限檢查的對象是接聽節點(通話中的那一個,否則目前的總管),要對它有操作權限而且看得到它。撥號、說話、掛斷寫進操作紀錄(`callDial`、`callSay`、`callHangup`);`status` 是心跳,不寫。撥號被拒(忙碌、別人通話中、沒有總管…)回 **200** `{ ok: false, reason }`;其他動作的錯誤(通話不存在、不是這支裝置的、狀態不對)回 409 `{ ok: false, reason }`;權限不足是 401/403 `{ error }`。手機統一讀 `reason ?? error`。
 
 | 路徑 | 作用 | 回應 |
 |---|---|---|
 | `/api/call/dial` | 撥號(預約) | `{ ok: true, phase }` 或 `{ ok: false, reason }` |
-| `/api/call/say` | 送一段文字(`text`) | `{ taskId }` |
-| `/api/call/status` | 查狀態(兼心跳) | `{ phase, reply, pendingApproval }` |
+| `/api/call/say` | 送一段文字(`text`,最多 4000 字) | `{ taskId }`;重送同一段話回原本的 taskId,不會開第二個回合 |
+| `/api/call/status` | 查狀態(兼心跳) | `{ phase, reply, said, taskId, agentId, pendingApproval }`;`reply` 是 null 表示還沒回覆、空字串表示回合結束但沒有文字;`said` 是這通說過的話(null 表示還沒說) |
 | `/api/call/hangup` | 掛斷 | `{ ok: true, stuck? }` |
 
 即時推送:快照與更新多一個 `call`(`CallView`:callId、agentId、deviceName、phase、startedAt;掛斷時是 null),`/api/stream` 只推給看得到總管的裝置。手機以串流為主、`status` 保底(格式還要跟 vault assistant 對齊)。
@@ -85,6 +89,19 @@ interface CallHold {
 總管卡片的狀態文字顯示「通話中(裝置名稱)」(待授權與出錯照常顯示);對話視窗標題列多「通話中/來電・喚醒中/掛斷中(裝置)」標籤與「強制掛斷」按鈕(`window.nexus.callHangup`,遠端只有完整角色呼叫得到)。任務卡的來源顯示「手機通話」。
 
 稱)」;對話視窗多一個「強制掛斷」按鈕(走同一個 `hangup`)。
+
+### 7. 手機撥號畫面(2/3,`src/main/remote-page.html`)
+
+承辦人(claudia jr)判斷 API 是自己在 1/3 定的,直接做比交接給 vault assistant 快,所以自己做。
+
+- 節點清單最上方的撥號卡片:自己有通話 → 「通話中」回到通話畫面;別的裝置通話中 → 佔線;否則「撥號給總管」(總管休眠時註明會先喚醒)。唯讀權限隱藏。
+- callId 用 `crypto.getRandomValues` 產生(Tailscale 的 http 位址不是安全環境,`randomUUID` 不能用),存在 localStorage,重新整理或斷線重連會用 `status` 接回。
+- 回覆:`/api/stream` 的總管 delta 即時顯示、agent 訊息當成完整回覆;每 8 秒 `status` 保底兼心跳,主控台推來 `call: null` 或 status 回「已掛斷」就顯示通話結束(例如電腦強制掛斷)。
+- 待授權:`status` 或串流的 `pendingApproval` 出現時顯示允許/拒絕,走 `/api/approve`。
+- 不穩定連線:撥號前先存 callId;狀態回應帶世代號,舊回應(掛斷後、換了一通、剛送出一段話)直接丟掉;只有伺服器明確說「已掛斷/沒有這通/不是這支裝置」才放掉通話,網路一時不通就留著讓心跳再試。重送同一段話伺服器回原本的任務。
+- 輸入框與按鈕只在 phase、是否說過、授權請求改變時重畫,串流事件不會打斷打字與輸入法。
+- 另一個節點的審查(白板 #7,`docs/審查/Nexus通話-手機端審查.md`)提出的實機測試清單留給白板 #5。
+- 主控台端補上:`/api/state` 帶 `chiefId`、`deviceId` 與 `call`(看得到總管才給);即時更新的 `chiefId` 也經 `filterUpdate` 過濾後送出。
 
 ## 測試(只做直接相關的)
 
