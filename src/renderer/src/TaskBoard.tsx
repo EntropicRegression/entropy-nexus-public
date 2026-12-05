@@ -443,10 +443,11 @@ function MembersPanel({ project, agents, onSet, onClose }: { project: BoardProje
   const tops = agents.filter(a => !a.parentId).sort((a, b) => a.name.localeCompare(b.name));
   const toggle = (a: AgentInfo) => {
     const member = project.members.find(m => m.id === a.id);
-    const auto = member?.source === 'auto' || project.removeMembers.includes(a.id);
-    const on = !!member;
-    if (auto) onSet({ removeMembers: on ? [...project.removeMembers, a.id] : project.removeMembers.filter(x => x !== a.id), addMembers: project.addMembers.filter(x => x !== a.id) });
-    else onSet({ addMembers: on ? project.addMembers.filter(x => x !== a.id) : [...project.addMembers, a.id] });
+    // 勾選:從移出清單拿掉,也加進手動成員(工作目錄已經不在這個專案的節點,光拿掉移出清單是加不回來的)
+    if (!member) { onSet({ removeMembers: project.removeMembers.filter(x => x !== a.id), addMembers: [...new Set([...project.addMembers, a.id])] }); return; }
+    // 取消:自動算進來的加進移出清單;手動加的從手動清單拿掉
+    if (member.source === 'auto') onSet({ removeMembers: [...new Set([...project.removeMembers, a.id])], addMembers: project.addMembers.filter(x => x !== a.id) });
+    else onSet({ addMembers: project.addMembers.filter(x => x !== a.id) });
   };
   return (
     <div className="bd-members">
@@ -477,7 +478,13 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
   // 全域選項:打開大白板時讀一次(主行程不推送,改了以回傳值為準)
   const [opts, setOpts] = useState<{ chiefPower: boolean; notifySilenced: boolean } | null>(null);
   const [optErr, setOptErr] = useState('');
-  useEffect(() => { void window.nexus.boardOptions().then(setOpts).catch(() => {}); }, []);
+  // 大白板開著時每 10 秒重讀一次(「通知總管已暫停」是主行程自己改的,沒有推送)
+  useEffect(() => {
+    const load = () => void window.nexus.boardOptions().then(setOpts).catch(() => {});
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, []);
   const setOptions = (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   const projects = allProjects(ctl.state);

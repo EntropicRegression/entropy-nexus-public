@@ -1242,6 +1242,14 @@ ${text}
     return null;
   }
 
+  /** 總管能不能喚醒這個節點(轉移或終止中不行);不行時回傳原因。 */
+  wakeBlocker(id: string): string | null {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) return '找不到這個節點';
+    if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    return null;
+  }
+
   async sleep(id: string): Promise<void> {
     if (!this.agents.has(id) || this.agents.get(id)?.parentId) return;
     this.dropSubsOf(id);

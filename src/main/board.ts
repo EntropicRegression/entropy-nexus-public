@@ -71,6 +71,8 @@ export class BoardService {
   }
 
   private put(item: BoardItem): BoardItem {
+    // 總管建議只對待辦或卡住的項目有意義:狀態變了(完成、擱置、派出、開工……)就清掉,免得一直算在「等你處理」裡
+    if (item.suggestion && item.status !== 'todo' && item.status !== 'stuck') item = { ...item, suggestion: undefined };
     const prev = this.items.get(item.id);
     this.items.set(item.id, item);
     this.d.save(item);
@@ -156,8 +158,11 @@ export class BoardService {
   /** 修改專案的白板設定(管理模式、暫停、上限、手動成員)。 */
   async setProject(projectId: string, patch: Partial<BoardProjectSettings>): Promise<BoardProject[]> {
     if (!projectId) throw new Error('沒有指定專案');
-    const next = normalizeProject({ ...this.settingsOf(projectId), ...(patch ?? {}) });
+    const before = this.settingsOf(projectId);
+    const next = normalizeProject({ ...before, ...(patch ?? {}) });
     this.d.setSetting(`board:project:${projectId}`, JSON.stringify(next));
+    // 恢復運作:重新開始算總管重派的次數(否則同一筆一碰就又暫停)
+    if (before.paused && !next.paused) this.d.setSetting(`board:resumed:${projectId}`, String(this.now()));
     const projects = await this.projects();
     this.d.broadcast({ boardProjects: projects });
     return projects;
@@ -317,6 +322,22 @@ export class BoardService {
     return this.list().filter(i => i.projectId === projectId && isActive(i)).length;
   }
 
+  /** 這個項目在上次恢復運作之後,被總管派出或退回了幾次(防呆:超過 3 次自動暫停)。 */
+  private chiefRedispatches(item: BoardItem): number {
+    const since = Number(this.d.getSetting(`board:resumed:${item.projectId}`)) || 0;
+    return item.log.filter(l => l.actor.kind === 'chief' && (l.kind === 'assigned' || l.kind === 'rejected') && l.ts > since).length;
+  }
+
+  /** 共同管理時總管讓項目重新進入進行名額前的檢查:上限、重派次數(超過就自動暫停)。 */
+  private async chiefGate(item: BoardItem, s: BoardProjectSettings): Promise<void> {
+    if (!isActive(item) && this.activeCount(item.projectId) >= s.limit) throw new Error(`這個專案同時進行的項目已達上限 ${s.limit},等有項目完成再派`);
+    const times = this.chiefRedispatches(item);
+    if (times >= 3) {
+      await this.autoPause(item.projectId, `項目 #${item.seq}「${item.title}」總管已經派出或退回 ${times} 次`);
+      throw new Error(`項目 #${item.seq} 總管已經派出或退回 ${times} 次,已自動暫停這個專案的白板,請使用者決定`);
+    }
+  }
+
   /** 自動暫停專案(防呆觸發),原因會顯示在白板上。 */
   private async autoPause(projectId: string, reason: string): Promise<void> {
     await this.setProject(projectId, { paused: true, pauseReason: reason });
@@ -349,10 +370,14 @@ export class BoardService {
     const item = this.must(id);
     const s = this.ensureOpen(item.projectId);
     if (item.proposal) throw new Error('這個項目還是提議,要等使用者上白板');
-    if (item.status === 'done') throw new Error('這個項目已經完成了');
-    if (item.status === 'doing') throw new Error('這個項目正在進行中');
+    const okStatus = item.status === 'todo' || item.status === 'stuck' || (s.mode === 'shared' && item.status === 'assigned');
+    if (!okStatus) throw new Error(`項目是「${BOARD_STATUS_LABEL[item.status]}」,不能分派${item.status === 'review' ? '(待驗收要先驗收或退回)' : ''}`);
+    const lastTask = item.taskIds[item.taskIds.length - 1];
+    if (item.status === 'stuck' && lastTask && this.d.task(lastTask)?.endedAt === null) throw new Error('原本的回合還在執行(可能只是暫時失聯),等它結束再改派');
     const agent = this.d.agents().find(a => a.id === agentId && !a.parentId);
     if (!agent) throw new Error('找不到這個節點');
+    const project = (await this.projects()).find(p => p.id === item.projectId);
+    if (!project?.members.some(m => m.id === agent.id)) throw new Error(`「${agent.name}」不是這個專案的成員,只能派給成員(使用者可以在白板上把節點加進成員)`);
     const blocked = blockedBy(item, this.list());
     if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
     const why = String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -360,12 +385,7 @@ export class BoardService {
       return this.put(withLog(item, { ts: this.now(), actor: chief, kind: 'status', text: `總管建議派給 ${agent.name}${why ? `:${why}` : ''}` },
         { suggestion: { agentId: agent.id, agentName: agent.name, reason: why, by: chief, at: this.now() } }));
     }
-    if (!isActive(item) && this.activeCount(item.projectId) >= s.limit) throw new Error(`這個專案同時進行的項目已達上限 ${s.limit},等有項目完成再派`);
-    const times = item.log.filter(l => l.kind === 'assigned').length;
-    if (times >= 3) {
-      await this.autoPause(item.projectId, `項目 #${item.seq}「${item.title}」已經派過 ${times} 次`);
-      throw new Error(`項目 #${item.seq} 已經派過 ${times} 次,已自動暫停這個專案的白板,請使用者決定`);
-    }
+    await this.chiefGate(item, s);
     return this.assign(id, agent.id, chief);
   }
 
@@ -376,10 +396,13 @@ export class BoardService {
     return this.accept(id, chief);
   }
 
-  /** 總管退回(只限共同管理)。 */
-  chiefReject(id: string, note: string, chief: BoardActor): BoardItem {
+  /** 總管退回(只限共同管理、只限待驗收;使用者已經驗收完成的不能由總管翻回來)。守上限與重派次數。 */
+  async chiefReject(id: string, note: string, chief: BoardActor): Promise<BoardItem> {
     const item = this.must(id);
-    if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時由使用者退回');
+    const s = this.ensureOpen(item.projectId);
+    if (s.mode !== 'shared') throw new Error('使用者管理時由使用者退回');
+    if (item.status !== 'review') throw new Error('總管只能退回待驗收的項目');
+    await this.chiefGate(item, s);
     return this.reject(id, note, chief);
   }
 
@@ -387,6 +410,8 @@ export class BoardService {
   chiefUpdate(id: string, patch: Record<string, unknown>, chief: BoardActor): BoardItem {
     const item = this.must(id);
     if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時只能建議,不能改項目');
+    if (patch.status !== undefined && patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('update 的 status 只能是 shelved(擱置)或 todo(恢復待辦);完成請用 accept');
+    if (patch.status !== undefined && item.status === 'doing') throw new Error('項目正在進行中,不能改狀態');
     let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, chief);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, chief);
     return out;
@@ -405,7 +430,8 @@ export class BoardService {
     }
     if (status === 'stuck') {
       if (item.status !== 'doing' && item.status !== 'assigned') throw new Error('項目要在進行中才能回報卡住');
-      return this.put(withLog(item, { ts, actor: node, kind: 'stuck', text }, { status: 'stuck', lastReport: text }));
+      const cleared = item.status === 'assigned' ? this.dropQueued(item) : {};
+      return this.put(withLog({ ...item, ...cleared }, { ts, actor: node, kind: 'stuck', text }, { status: 'stuck', lastReport: text }));
     }
     return this.put(withLog(item, { ts, actor: node, kind: 'reported', text }, { lastReport: text }));
   }

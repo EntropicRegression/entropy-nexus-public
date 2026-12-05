@@ -69,7 +69,7 @@ export class ChiefNotifier {
   flush(): boolean {
     if (!this.pending.size || this.silenced) return false;
     const chief = this.d.chief();
-    if (!chief || (chief.state !== 'idle' && chief.state !== 'error') || chief.terminal) return false;
+    if (!chief || (chief.state !== 'idle' && chief.state !== 'error') || chief.terminal || chief.queuePaused) return false;
     const now = this.now();
     this.sent = this.sent.filter(t => now - t < 3600_000);
     if (this.sent.length >= MAX_PER_HOUR) {
@@ -81,7 +81,13 @@ export class ChiefNotifier {
     const changes = [...this.pending.values()].filter(c => !this.d.settingsOf(c.item.projectId).paused);
     this.pending.clear();
     if (!changes.length) return false;
-    this.d.enqueue(chief.id, formatNotice(changes, id => this.d.settingsOf(id)));
+    try {
+      this.d.enqueue(chief.id, formatNotice(changes, id => this.d.settingsOf(id)));
+    } catch {
+      // 例如總管的佇列已滿或總管剛被刪除:變化放回去,等下一次再送
+      for (const c of changes) if (!this.pending.has(c.item.id)) this.pending.set(c.item.id, c);
+      return false;
+    }
     this.sent.push(now);
     return true;
   }
@@ -94,6 +100,8 @@ function describe(prev: BoardItem | undefined, next: BoardItem, logText: string)
   if (!prev) return '使用者發布了新項目';
   if (prev.proposal && !next.proposal) return '使用者讓提議上白板';
   if (prev.suggestion && !next.suggestion && next.status === prev.status) return `使用者略過你的建議(${prev.suggestion.agentName})`;
+  // 派出與開工只是照計畫進行,不必叫總管起來看(否則總管自己派的每一筆都會回來佔掉每小時的額度)
+  if ((prev.status === 'assigned' && next.status === 'doing') || (prev.status === 'todo' && next.status === 'assigned')) return '';
   if (prev.status !== next.status) return `${BOARD_STATUS_LABEL[prev.status]} → ${BOARD_STATUS_LABEL[next.status]}${next.lastReport && (next.status === 'review' || next.status === 'stuck') ? `(${next.lastReport.slice(0, 120)})` : ''}`;
   if (next.log.length > prev.log.length && next.log[next.log.length - 1].kind === 'reported') return `承辦節點回報:${logText.slice(0, 120)}`;
   return '';

@@ -108,7 +108,13 @@
     ok(sec().querySelector('.bd-mode .m-shared').classList.contains('on') && !sec().querySelector('.bd-mode .m-user').classList.contains('on'), '管理模式切到共同管理(綠)');
     // 共同管理:總管直接派 → 總管派;做完後總管驗收 → 總管驗
     const K = await window.nexus.boardCreate({ projectId: pA.id, title: '修正匯出 PSD 圖層順序錯位', body: '〔測試執行:1500〕' });
+    // 總管只能派給專案成員:Calliope 不在 anima 裡先被擋下,加成手動成員後才能派(派完還原成員設定)
+    const notMember = await T('chiefAssign', { ...chief, id: K.id, agentId: C.id, reason: 'Calliope 有空' }).then(() => '', e => String(e?.message ?? e));
+    ok(/不是這個專案的成員/.test(notMember), '總管不能派給非成員', notMember);
+    const before = await proj(pA.id);
+    await window.nexus.boardSetProject(pA.id, { addMembers: [...before.addMembers, C.id] });
     await T('chiefAssign', { ...chief, id: K.id, agentId: C.id, reason: 'Calliope 有空' });
+    await window.nexus.boardSetProject(pA.id, { addMembers: before.addMembers });
     const tagged = await until('總管派小標', async () => full.querySelector(`[data-item="${K.id}"] .bd-chief-tag`), 5000).catch(() => null);
     ok(tagged?.textContent === '總管派', '共同管理時總管直接派出,卡片有「總管派」');
     await shot('board2-shared');

@@ -87,7 +87,7 @@ test('共同管理:總管直接新增與派出;守同時進行上限;同一筆�
   // 改派同一筆(已經在進行名額裡,不受上限擋);派到第 4 次就暫停
   await r.svc.chiefAssign(a.id, 'a2', '', CHIEF);
   await r.svc.chiefAssign(a.id, 'a1', '', CHIEF);
-  await assert.rejects(r.svc.chiefAssign(a.id, 'a2', '', CHIEF), /已經派過 3 次/);
+  await assert.rejects(r.svc.chiefAssign(a.id, 'a2', '', CHIEF), /派出或退回 3 次/);
   const p = (await r.svc.projects()).find(x => x.id === 'c:/p/anima');
   assert.ok(p.paused && p.pauseReason.includes('#1'));
   await assert.rejects(r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '暫停中' }, CHIEF), /暫停/);
@@ -104,7 +104,7 @@ test('驗收、退回、修改:共同管理時總管可以,使用者管理時不
   await shared(r);
   assert.equal(r.svc.chiefAccept(a.id, CHIEF).status, 'done');
   assert.equal(r.svc.get(a.id).log.at(-1).actor.kind, 'chief');
-  assert.equal(r.svc.chiefReject(a.id, '再修一下', CHIEF).status, 'assigned');
+  await assert.rejects(r.svc.chiefReject(a.id, '再修一下', CHIEF), /待驗收/, '已經完成的不能由總管翻回來');
 });
 
 test('承辦節點回報:只有承辦節點可以;progress 補充、stuck 卡住、done 待驗收', async () => {
@@ -155,6 +155,84 @@ test('通知總管:合併、略過總管自己的動作與提議、總管待命�
   assert.ok(n.silenced && r.notified.some(x => x.title.includes('暫停')));
   n.resume();
   assert.equal(n.silenced, false);
+});
+
+test('防呆:重派次數只算恢復運作之後總管派出/退回的;使用者自己派的不算', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1'); r.svc.assign(a.id, 'a2'); r.svc.assign(a.id, 'a1'); // 使用者派 3 次
+  await shared(r);
+  assert.equal((await r.svc.chiefAssign(a.id, 'a2', '', CHIEF)).assigneeName, 'Orin', '使用者派的不算進總管的次數');
+  await r.svc.chiefAssign(a.id, 'a1', '', CHIEF);
+  await r.svc.chiefAssign(a.id, 'a2', '', CHIEF);
+  await assert.rejects(r.svc.chiefAssign(a.id, 'a1', '', CHIEF), /3 次/);
+  await r.svc.setProject('c:/p/anima', { paused: false });
+  assert.equal((await r.svc.chiefAssign(a.id, 'a1', '', CHIEF)).status, 'assigned', '恢復運作後重新計算,不會一碰就又暫停');
+});
+
+test('總管退回:只限共同管理的待驗收項目,也算重派次數;使用者驗收完成的不能由總管翻回', async () => {
+  const r = rig();
+  await shared(r);
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  const finish = (tid) => {
+    r.svc.taskStarted({ id: tid, agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
+    r.svc.taskEnded({ id: tid, agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+  };
+  await r.svc.chiefAssign(a.id, 'a1', '', CHIEF); finish('t1');
+  await r.svc.chiefReject(a.id, '再修', CHIEF); finish('t2');
+  await r.svc.chiefReject(a.id, '再修', CHIEF); finish('t3');
+  await assert.rejects(r.svc.chiefReject(a.id, '再修', CHIEF), /3 次/);
+  await r.svc.setProject('c:/p/anima', { paused: false });
+  r.svc.accept(a.id);
+  await assert.rejects(r.svc.chiefReject(a.id, '翻回來', CHIEF), /待驗收/);
+});
+
+test('總管分派:只能派給專案成員;只能派待辦或卡住的(待驗收不行);狀態變了就清掉建議', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  await assert.rejects(r.svc.chiefAssign(a.id, 'x9', '', CHIEF), /不是這個專案的成員/);
+  await assert.rejects(r.svc.chiefAssign(a.id, 'chief', '', CHIEF), /不是這個專案的成員/);
+  await r.svc.chiefAssign(a.id, 'a1', '', CHIEF);
+  assert.ok(r.svc.get(a.id).suggestion);
+  const done = r.svc.setStatus(a.id, 'done');
+  assert.equal(done.suggestion, undefined, '標成完成時清掉建議');
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  r.svc.assign(b.id, 'a1');
+  r.svc.taskStarted({ id: 'tb', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: b.id } } });
+  r.svc.taskEnded({ id: 'tb', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: b.id } } }, '好了');
+  await assert.rejects(r.svc.chiefAssign(b.id, 'a2', '', CHIEF), /待驗收/);
+});
+
+test('承辦節點在已指派(還在佇列)時回報卡住:取消佇列那一筆,不佔名額也不會再開工', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  const s = r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'stuck', '缺資料');
+  assert.equal(s.status, 'stuck'); assert.equal(s.queued, undefined);
+  assert.deepEqual(r.cancelled, ['q1']);
+});
+
+test('通知總管:派出、開工不通知;排進佇列失敗時保留變化;總管佇列暫停時不送', () => {
+  const r = rig();
+  const sent = [];
+  let fail = true;
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { if (fail) throw new Error('佇列已滿'); sent.push(text); return 'q'; },
+    notifyUser: () => {}, setTimer: () => 1,
+  });
+  const item = (over = {}) => ({ id: 'i1', seq: 1, projectId: 'c:/p/anima', projectName: 'anima', title: 't', status: 'assigned', assigneeName: '', lastReport: '', log: [{ actor: { kind: 'node' }, kind: 'started', text: '' }], ...over });
+  n.onChange(item({ status: 'assigned' }), item({ status: 'doing' }));
+  n.onChange(item({ status: 'todo' }), item({ status: 'assigned', log: [{ actor: { kind: 'user' }, kind: 'assigned', text: '' }] }));
+  assert.equal(n.flush(), false, '派出與開工沒有東西要送');
+  n.onChange(item({ status: 'doing' }), item({ status: 'review' }));
+  assert.equal(n.flush(), false);
+  fail = false;
+  r.agents[0].queuePaused = '額度上限';
+  assert.equal(n.flush(), false, '總管佇列暫停時不送');
+  r.agents[0].queuePaused = null;
+  assert.equal(n.flush(), true, '失敗那次的變化保留下來,這次送出');
+  assert.ok(sent[0].includes('待驗收'));
 });
 
 test('工具:board_view 總管看全部、其他節點只看自己的專案;board_act 的權限', async () => {

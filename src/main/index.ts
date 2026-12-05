@@ -553,6 +553,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       wake: id => c.wake(id),
       sleep: id => c.sleep(id),
       sleepBlocker: id => c.sleepBlocker(id),
+      wakeBlocker: id => c.wakeBlocker(id),
       note: (id, text) => c.note(id, text),
       notifyUser: boardNotify,
       chiefPower: () => s.getSetting('board:chiefPower') !== '0',

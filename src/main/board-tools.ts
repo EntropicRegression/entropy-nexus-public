@@ -17,6 +17,8 @@ export interface BoardToolDeps {
   sleep(agentId: string): Promise<void>;
   /** 這個節點現在能不能被總管休眠;不行時回傳原因。 */
   sleepBlocker(agentId: string): string | null;
+  /** 這個節點現在能不能被喚醒(轉移或終止中不行);不行時回傳原因。 */
+  wakeBlocker?(agentId: string): string | null;
   note(agentId: string, text: string): void;
   notifyUser(title: string, body: string): void;
   /** 設定:總管可以喚醒/休眠節點(預設開啟)。 */
@@ -44,7 +46,9 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
   const findProject = (key: string): BoardProject => {
     const k = key.toLowerCase();
     const p = projects.find(x => x.id.toLowerCase() === k) ?? projects.find(x => x.name.toLowerCase() === k);
-    if (!p) throw new Error(`白板上沒有專案「${key}」。可用的專案:${projects.map(x => `${x.name}(${x.id})`).join('、') || '(沒有)'}`);
+    // 其他節點只列出自己所屬的專案,不透露別的專案
+    const visible = chief ? projects : projects.filter(x => x.members.some(m => m.id === caller.id));
+    if (!p) throw new Error(`白板上沒有專案「${key}」。${visible.length ? `可用的專案:${visible.map(x => `${x.name}(${x.id})`).join('、')}` : ''}`);
     return p;
   };
   const findItem = (): BoardItem => {
@@ -94,7 +98,7 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
     }
     case 'reject': {
       chiefOnly();
-      const it = d.board.chiefReject(findItem().id, str(args, 'note', 'reason', 'text'), actor);
+      const it = await d.board.chiefReject(findItem().id, str(args, 'note', 'reason', 'text'), actor);
       return `已退回 ${label(it)},意見送回 ${it.assigneeName}。`;
     }
     case 'report': {
@@ -147,6 +151,8 @@ async function power(d: BoardToolDeps, caller: AgentInfo, chief: boolean, action
   if (a.id === caller.id) throw new Error('不能對自己使用。');
   if (action === 'wake') {
     if (a.state !== 'sleeping' && a.state !== 'lost') return `「${a.name}」沒有在休眠(目前:${a.state})。`;
+    const why = d.wakeBlocker?.(a.id);
+    if (why) throw new Error(`現在不能喚醒「${a.name}」:${why}`);
     await d.wake(a.id);
     d.note(a.id, `總管 ${caller.name} 喚醒了這個節點。`);
     return `已喚醒「${a.name}」(醒來後是待命,不會自己開始工作)。`;

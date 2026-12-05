@@ -122,7 +122,7 @@ export function blockedBy(item: BoardItem, all: readonly BoardItem[]): BoardItem
 export const isActive = (i: BoardItem) => !i.deleted && (i.status === 'assigned' || i.status === 'doing');
 
 /** 「等你處理」的筆數:待驗收、卡住、提議、總管建議。 */
-export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || !!i.suggestion);
+export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || (!!i.suggestion && i.status === 'todo'));
 
 /** 交給承辦節點的指令:項目內容加上回報方式。 */
 export function dispatchPrompt(item: BoardItem, opts: { reject?: string } = {}): string {
