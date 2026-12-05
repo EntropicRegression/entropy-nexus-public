@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { AdapterEvent, AgentInfo, AuditEntry, Backend, NexusEvent, QueuedPrompt, TaskInfo } from '../shared/types';
 import type { DispatchEntry, MemoryEntry } from '../shared/types';
 import type { QuotaBaseline, SpendRow } from '../shared/dashboard';
+import type { BoardItem } from '../shared/board';
 
 function parseJson<T>(v: unknown): T | null {
   if (typeof v !== 'string' || !v) return null;
@@ -55,6 +56,8 @@ export class Store {
         detail TEXT NOT NULL DEFAULT '',
         ok INTEGER NOT NULL
       );
+      -- 總任務白板的項目(docs/總任務白板規劃.md);刪除只標記,紀錄保留
+      CREATE TABLE IF NOT EXISTS board_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
       -- 總覽儀表:每天、每個後台、每個節點的花費累計
       CREATE TABLE IF NOT EXISTS spend_daily (
         date TEXT NOT NULL,
@@ -249,6 +252,18 @@ export class Store {
       agentId: r.agent_id as string,
       ts: Number(r.ts),
     }));
+  }
+
+  saveBoardItem(item: BoardItem): void {
+    this.db.prepare('INSERT INTO board_items (id, project_id, updated_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, updated_at = excluded.updated_at, data = excluded.data')
+      .run(item.id, item.projectId, item.updatedAt, JSON.stringify(item));
+  }
+
+  loadBoardItems(): BoardItem[] {
+    const rows = this.db.prepare('SELECT data FROM board_items ORDER BY updated_at').all() as Array<{ data: string }>;
+    const out: BoardItem[] = [];
+    for (const r of rows) { try { out.push(JSON.parse(r.data) as BoardItem); } catch { /* 存壞的略過 */ } }
+    return out;
   }
 
   saveTask(t: TaskInfo): void {

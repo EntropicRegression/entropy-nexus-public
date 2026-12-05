@@ -2,6 +2,7 @@
 
 import type { DashboardData } from './dashboard';
 import type { DecisionChoice, FlowRunView, FlowStartInput, FlowTemplateInfo, ProjectFlowConfig } from './flow';
+import type { BoardItem, BoardProject, BoardProjectSettings, BoardState, BoardStatus } from './board';
 
 export type Backend = 'claude' | 'codex' | 'antigravity';
 
@@ -105,7 +106,7 @@ export interface AgentInfo {
  * 指令是從哪裡送出的(語音播報用):desktop 是桌面畫面、remote 是手機或瀏覽器版、interop 是節點互相呼叫或會議、
  * autopilot 是假資料的自動運作。只有 desktop 發起的回合完成時會念出摘要。
  */
-export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow';
+export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board';
 
 /** source 是後來才加的;舊佇列沒有這個欄位,當成 desktop。 */
 export interface QueuedPrompt { id: string; text: string; images: string[]; createdAt: number; source?: SpeechSource; from?: TaskFrom }
@@ -117,6 +118,8 @@ export interface TaskFrom {
   project?: { id: string; name: string; git?: boolean };
   /** 協作流程的交辦(id 是 flow:<流程 id>):判例偵測不收、不算判例的參與節點。 */
   flow?: { runId: string; assignmentId: string; stepId: string };
+  /** 總任務白板的交辦(id 是 board):任務開工、結束時更新這個白板項目。 */
+  board?: { itemId: string };
 }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
@@ -461,6 +464,10 @@ export interface Update {
   dispatches?: DispatchEntry[];
   /** 單筆協作流程新增或更新。 */
   flow?: FlowRunView;
+  /** 總任務白板的單筆項目新增或更新(刪除時 deleted 為 true)。 */
+  board?: BoardItem;
+  /** 白板的專案清單(設定或成員有變時整份取代)。 */
+  boardProjects?: BoardProject[];
 }
 
 export interface CreateAgentInput {
@@ -860,5 +867,38 @@ export interface NexusApi {
   flowApprove(runId: string, cardId: string, opts?: { deny?: boolean; include?: string[]; message?: string }): Promise<FlowRunView>;
   /** 流程 late/ 底下的遲到回報檔案。 */
   flowLateFiles(runId: string): Promise<string[]>;
+  // ---- 總任務白板(只有桌面完整權限;docs/總任務白板規劃.md) ----
+  /** 白板上的所有項目(沒刪除的)與專案(設定、成員)。之後的變化經 onUpdate 的 board / boardProjects 推送。 */
+  boardState(): Promise<BoardState>;
+  /** 發布項目;assigneeId 有值時同時分派。 */
+  boardCreate(input: { projectId: string; title: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; assigneeId?: string }): Promise<BoardItem>;
+  /** 修改標題、說明、優先度、前置項目。 */
+  boardUpdate(id: string, patch: { title?: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[] }): Promise<BoardItem>;
+  /** 手動改狀態:todo(恢復待辦)、shelved(擱置)、done(直接完成)。 */
+  boardSetStatus(id: string, status: BoardStatus): Promise<BoardItem>;
+  /** 分派給節點:排進它的佇列,待命時自動送出。前置項目沒完成時會被拒絕。 */
+  boardAssign(id: string, agentId: string): Promise<BoardItem>;
+  /** 驗收:待驗收 → 完成。 */
+  boardAccept(id: string): Promise<BoardItem>;
+  /** 退回:意見送回承辦節點。 */
+  boardReject(id: string, note: string): Promise<BoardItem>;
+  /** 刪除(只標記,紀錄保留)。 */
+  boardRemove(id: string): Promise<void>;
+  /** 修改專案的白板設定(管理模式、暫停、上限、手動成員),回傳整份專案清單。 */
+  boardSetProject(projectId: string, patch: Partial<BoardProjectSettings>): Promise<BoardProject[]>;
+  /** 提議上白板(總管在使用者管理時、或其他節點提的項目)。 */
+  boardAcceptProposal(id: string): Promise<BoardItem>;
+  /** 婉拒提議(刪除,紀錄保留)。 */
+  boardDeclineProposal(id: string): Promise<void>;
+  /** 照總管的建議派出;agentId 有值時改派給那個節點。 */
+  boardDispatchSuggestion(id: string, agentId?: string): Promise<BoardItem>;
+  /** 略過總管的建議。 */
+  boardSkipSuggestion(id: string): Promise<BoardItem>;
+  /** 白板的全域選項:總管可不可以喚醒/休眠節點、通知總管是否因為超過每小時上限而停止。 */
+  boardOptions(): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
+  /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
+  boardSetOptions(patch: { chiefPower?: boolean; resumeNotify?: boolean }): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
+  /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
+  boardTest?(action: string, args?: Record<string, unknown>): Promise<unknown>;
   onUpdate(cb: (u: Update) => void): () => void;
 }

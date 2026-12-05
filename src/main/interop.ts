@@ -43,7 +43,7 @@ const MAX_DEPTH = 3;
 const MAX_PROMPT = 20000;
 const MAX_REPLY = 30000;
 export const INTEROP_SERVER = 'nexus';
-export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report'];
+export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power'];
 
 /** 轉接器啟動 CLI 時用來掛上工具的資訊。 */
 export interface InteropOptions {
@@ -300,6 +300,53 @@ const TOOL_DEFS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'board_view',
+    description: '看主控台的「總任務白板」:各專案的管理模式、成員(名稱與狀態)、同時進行數與上限,以及未完成的項目(#編號、狀態、承辦節點、最新回報)。總管看得到所有專案;其他節點只看得到自己所屬的專案。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: '選填:只看某個專案(名稱或專案 ID)。' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'board_act',
+    description: '在總任務白板上做事。action:create(新增項目;總管在共同管理的專案直接上白板,使用者管理或其他節點則是提議)、assign(總管分派;使用者管理時變成「總管建議」等使用者按派出)、update(總管修改內容或改成 shelved/todo,只限共同管理)、accept / reject(總管驗收或退回,只限共同管理)、report(承辦節點回報自己手上的項目:progress 補充進度、stuck 卡住、done 完成)、notify_user(總管用系統通知回報使用者,不會念出來)。項目用 item 指定白板編號(例如 "#12")。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'assign', 'update', 'accept', 'reject', 'report', 'notify_user'], description: '要做的事。' },
+        item: { type: 'string', description: '白板項目編號(例如 "#12" 或 "12");create 與 notify_user 不用。' },
+        project: { type: 'string', description: 'create 用:專案名稱或專案 ID(board_view 看得到)。' },
+        title: { type: 'string', description: 'create / update 用:標題。' },
+        body: { type: 'string', description: 'create / update 用:說明(要做什麼、怎樣算完成)。' },
+        priority: { type: 'string', enum: ['high', 'mid', 'low'], description: 'create / update 用:優先度。' },
+        depends_on: { type: 'array', items: { type: 'string' }, description: 'create 用:前置項目的編號。' },
+        node: { type: 'string', description: 'assign 用:要派給哪個節點(名稱或 id)。' },
+        reason: { type: 'string', description: 'assign 用:為什麼派給這個節點(會顯示給使用者看)。' },
+        status: { type: 'string', description: 'report 用:progress、stuck 或 done;update 用:shelved(擱置)或 todo(恢復待辦)。' },
+        note: { type: 'string', description: 'report / reject 用:回報內容或退回意見。' },
+        text: { type: 'string', description: 'notify_user 用:要回報使用者的內容(500 字內)。' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'node_power',
+    description: '只有總管可以用:喚醒休眠中的節點(醒來是待命,不會自己開始工作),或讓閒置的節點休眠(session 保留,之後可以再喚醒)。正在執行、有排隊指令、在開會或跑協作流程、在等授權的節點不能休眠;不能對自己使用。使用者可以關掉這個權限。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['wake', 'sleep'], description: 'wake 喚醒、sleep 休眠。' },
+        node: { type: 'string', description: '節點名稱或 id。' },
+      },
+      required: ['action', 'node'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export class Interop {
@@ -318,6 +365,8 @@ export class Interop {
   memoryDraft: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
   /** 協作流程的步驟回報(step_report);由 index.ts 接上 FlowService,只有承辦該交辦的節點能回報。 */
   stepReport: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
+  /** 總任務白板的工具(board_view、board_act、node_power);由 index.ts 接上 src/main/board-tools.ts。 */
+  boardTool: ((callerId: string, name: string, args: Record<string, unknown>) => Promise<string>) | null = null;
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'interop');
@@ -518,6 +567,10 @@ export class Interop {
         if (params?.name === 'memory_draft') {
           if (!this.memoryDraft) throw new Error('記憶草稿功能沒有啟用。');
           return text(await this.memoryDraft(callerId, args));
+        }
+        if (params?.name === 'board_view' || params?.name === 'board_act' || params?.name === 'node_power') {
+          if (!this.boardTool) throw new Error('白板功能沒有啟用。');
+          return text(await this.boardTool(callerId, params.name, args));
         }
         if (params?.name === 'step_report') {
           if (!this.stepReport) throw new Error('協作流程功能沒有啟用。');

@@ -37,6 +37,14 @@ import type { Store } from './store';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
+/** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
+export interface BoardHooks {
+  taskStarted(task: TaskInfo): void;
+  taskEnded(task: TaskInfo, summary: string | null): void;
+  queueCancelled(queuedId: string): void;
+  agentRemoved(agentId: string): void;
+}
+
 /** 執行中超過這段時間沒有任何事件就標成失聯;NEXUS_STALL_MS 可在測試時縮短。 */
 const STALL_MS = Number(process.env.NEXUS_STALL_MS) || 10 * 60 * 1000;
 const BUSY = new Set(['planning', 'working', 'awaiting']);
@@ -103,7 +111,9 @@ export class Core {
   private current = new Map<string, string>();
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
   private chiefStatsSent = { text: '', at: 0 };
-  private cases: { onTaskEnded(task: TaskInfo): unknown } | null = null;
+  private cases: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown } | null = null;
+  /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
+  private board: BoardHooks | null = null;
   /** 回憶錄(刪除節點前可以先請它寫一章);啟動時由 index.ts 接上草稿服務。 */
   private memoir: MemoirHook | null = null;
   /** 正在刪除流程中的節點(等回憶錄、工作總結)。 */
@@ -931,6 +941,7 @@ export class Core {
     if (!this.agents.get(id)?.sessionId) removeMedia(id);
     this.store.markRemoved(id);
     this.agents.delete(id);
+    try { this.board?.agentRemoved(id); } catch (e) { console.error('白板更新失敗', e); }
     if (this.chiefId === id) { this.chiefId = null; this.store.setSetting('chief', ''); this.recordChief(); this.broadcast({ chiefId: null }); }
     this.broadcast({ removedId: id });
     this.schedulePump();
@@ -1046,6 +1057,7 @@ export class Core {
 - 交辦之前,先用一句話說明你要交給誰、做什麼;判斷不出來、或指令聽起來不完整時,先問使用者,不要猜。
 - 除非使用者明確要你自己做,或沒有合適的節點,否則不要自己改檔案或執行指令。
 - 拿到結果後簡短回報重點(你的回覆會被念出來):做了什麼、結果如何、有沒有需要使用者決定的事。
+- 總任務白板:用 board_view 看各專案的項目、成員與管理模式;用 board_act 新增(create)、分派(assign,附 reason)、驗收(accept)、退回(reject)、修改(update)與回報使用者(notify_user)。使用者管理的專案你只能「建議」:create 會變成提議、assign 會變成「總管建議給 X」,等使用者按;共同管理的專案你和使用者權限相同,可以直接派出與驗收,但要守同時進行上限。白板有變化時主控台會通知你,請看情況派下一筆或回報使用者,沒事就簡短回覆;白板的事一律不用念出來。需要時可以用 node_power 喚醒休眠中的節點再派工作,或讓閒置的節點休眠(使用者可以關掉這個權限)。
 - 長期記憶:交辦前可以用 memory_search 查有沒有相關的專案知識、使用者偏好、節點側寫與已確認的判例(標「可能過時」的要先對照現況);搜尋只給摘要,真的要採用某則記憶時再用 memory_read 讀全文。只有你能用 memory_write 寫入:節點的特長(kind 為 node,title 填節點名稱)、專案知識、使用者偏好;只寫日後真的用得到、一兩句講得清楚的事,不要寫金鑰或密碼。節點特長的第一行必須是最重要的一句話(上面的節點清單只顯示特長的前 80 個字)。專案知識可以用 subtype 標 decision(決策)或 bookmark(書籤:還沒做完、要回來處理的事);新的記憶取代舊的時,用 supersedes 填舊檔的路徑。使用者在對話視窗按「儲存這段記憶」產生的草稿是未確認的,在使用者確認前你查不到,也不要去找。${stats ? `
 
 ${stats}` : ''}`;
@@ -1187,10 +1199,12 @@ ${text}
   cancelQueued(id: string, queuedId: string): void {
     const agent = this.agents.get(id);
     if (!agent) return;
+    const dropped = agent.queued.find(q => q.id === queuedId);
     agent.queued = agent.queued.filter(q => q.id !== queuedId);
     // 佇列清空就沒有暫停的意義了
     if (!agent.queued.length) agent.queuePaused = null;
     this.saveQueue(agent);
+    if (dropped?.from?.board) { try { this.board?.queueCancelled(queuedId); } catch (e) { console.error('白板更新失敗', e); } }
   }
 
   editQueued(id: string, queuedId: string, text: string): void {
@@ -1208,6 +1222,32 @@ ${text}
     agent.queuePaused = null;
     this.saveQueue(agent);
     this.schedulePump();
+  }
+
+  /**
+   * 總管能不能讓這個節點休眠(白板的 node_power):只能休眠「待命、沒有排隊、沒在開會或跑協作流程、沒有待授權或待回答」的節點;
+   * 不行時回傳原因。
+   */
+  sleepBlocker(id: string): string | null {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) return '找不到這個節點';
+    if (a.state === 'sleeping') return '已經在休眠';
+    if (a.terminal) return '在終端機模式';
+    if (BUSY.has(a.state) || this.starting.has(id)) return '正在執行';
+    if (a.pendingApproval || a.pendingQuestion) return '在等使用者授權或回答';
+    if (a.queued.length) return '還有排隊中的指令';
+    if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
+    if (this.flowHolding?.(id)) return '協作流程正在使用';
+    return null;
+  }
+
+  /** 總管能不能喚醒這個節點(轉移或終止中不行);不行時回傳原因。 */
+  wakeBlocker(id: string): string | null {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) return '找不到這個節點';
+    if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    return null;
   }
 
   async sleep(id: string): Promise<void> {
@@ -1585,7 +1625,9 @@ ${text}
   }
 
   /** 判例服務(長期記憶階段 3):任務完成時由它判斷要不要請節點寫判例。啟動時由 index.ts 接上。 */
-  attachCases(svc: { onTaskEnded(task: TaskInfo): unknown }): void { this.cases = svc; }
+  attachCases(svc: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown }): void { this.cases = svc; }
+  /** 總任務白板(docs/總任務白板規劃.md):啟動時由 index.ts 接上。 */
+  attachBoard(hooks: BoardHooks): void { this.board = hooks; }
   /** 回憶錄服務:刪除節點前選擇寫回憶錄時用。啟動時由 index.ts 接上。 */
   attachMemoir(hook: MemoirHook): void { this.memoir = hook; }
 
@@ -1735,6 +1777,10 @@ ${text}
       nodeId => canRebuildWorktree(this.store.loadRemovedAgents().find(r => r.agent.id === nodeId)?.agent.worktree));
   }
   agentById(id: string): AgentInfo | undefined { return this.agents.get(id); }
+  /** 面板上的所有節點(不建完整快照;白板算成員這類頻繁呼叫用)。 */
+  agentList(): AgentInfo[] { return [...this.agents.values()]; }
+  /** 目前的總管節點 id(沒有是 null)。 */
+  snapshotChiefId(): string | null { return this.chiefId; }
 
   /** 記錄任務寫成了哪份判例、或正在等節點撰寫。 */
   patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean }): void {
@@ -1917,6 +1963,7 @@ ${section}
     this.tasks.set(task.id, task);
     this.current.set(agent.id, task.id);
     this.pushTask(task);
+    if (task.from?.board) { try { this.board?.taskStarted(task); } catch (e) { console.error('白板更新失敗', e); } }
     return task;
   }
 
@@ -1985,6 +2032,9 @@ ${section}
     if (!keepCurrent) this.current.delete(agentId);
     this.interrupted.delete(agentId);
     this.pushTask(task);
+    if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
+    // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
+    if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }
     void this.captureEnd(task);
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }

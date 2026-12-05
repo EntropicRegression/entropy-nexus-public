@@ -93,13 +93,28 @@ export function suggestPrecedents(query: string, entries: MemoryEntry[], project
 
 /** 請求的提示詞開頭;假資料轉接器也靠它認出這是判例撰寫請求(見 fake.ts)。 */
 export const CASE_PROMPT_LEAD = '(主控台:判例撰寫請求。';
+/** 節點判斷不值得記成判例時的回覆。 */
+export const CASE_DECLINE = '不需要判例';
 
 export function formatCasePrompt(input: { taskId: string; title: string; reasons: string[]; source: CaseSource; precedents: Array<{ caseId: string; title: string }> }): string {
-  const why = input.source === '使用者標記' ? '使用者要求把它記成判例' : input.reasons.length ? `主控台判斷它是困難任務(${input.reasons.join('、')})` : '主控台判斷它值得記成判例';
-  const lines = [
-    `${CASE_PROMPT_LEAD}這不是使用者的新指令,請不要再修改任何檔案。)`,
-    `你剛完成的任務「${input.title}」(任務編號:${input.taskId}),${why}。請把這次的解法寫成一份判例,讓之後的你或其他節點遇到類似的問題時可以參考。`,
-    '請依下面的固定格式,用你自己的話寫出敘述的部分,寫完後呼叫 case_submit 工具(nexus 伺服器)提交一次。耗時、失敗次數、改過的檔案、commit、專案等客觀欄位由主控台自動填,你不必寫。參數:',
+  const manual = input.source === '使用者標記';
+  // 任務編號放在第一行:請求回合結束時,主控台從任務標題(只留前 200 字)認出是哪個任務的請求
+  const lines = [`${CASE_PROMPT_LEAD}任務編號:${input.taskId}。這不是使用者的新指令,請不要再修改任何檔案。)`];
+  if (manual) {
+    lines.push(
+      `你剛完成的任務「${input.title}」(任務編號:${input.taskId}),使用者要求把它記成判例。請把這次的解法寫成一份判例,讓之後的你或其他節點遇到類似的問題時可以參考。`,
+      '請依下面的固定格式,用你自己的話寫出敘述的部分,寫完後呼叫 case_submit 工具(nexus 伺服器)提交一次。耗時、失敗次數、改過的檔案、commit、專案等客觀欄位由主控台自動填,你不必寫。參數:',
+    );
+  } else {
+    // 自動偵測只是「可能值得記」(耗時長、失敗過、回合多不代表有可以重複利用的解法):由節點自己判斷要不要寫(2026-12-05 使用者裁示)
+    const why = input.reasons.length ? `(${input.reasons.join('、')})` : '';
+    lines.push(
+      `你剛完成的任務「${input.title}」(任務編號:${input.taskId}),主控台注意到它可能值得記成判例${why}。請你自己判斷:這次有沒有之後的你或其他節點遇到類似問題時值得參考的解法、彎路或教訓?`,
+      `- 沒有(例如只是單純耗時、來回確認需求、閒聊,沒有可以重複利用的做法):不要呼叫 case_submit,直接回覆「${CASE_DECLINE}」並用一句話說明理由。`,
+      '- 有:依下面的固定格式,用你自己的話寫出敘述的部分,寫完後呼叫 case_submit 工具(nexus 伺服器)提交一次。耗時、失敗次數、改過的檔案、commit、專案等客觀欄位由主控台自動填,你不必寫。參數:',
+    );
+  }
+  lines.push(
     `- task_id:${input.taskId}`,
     '- title(案由):一句話描述問題',
     '- keywords(關鍵字):3 到 6 個關鍵字(字串陣列)',
@@ -115,7 +130,7 @@ export function formatCasePrompt(input: { taskId: string; title: string; reasons
     '參數名稱一律用括號前的英文;內容用中文寫。',
     '你是這份判例的單一作者:由你一個人整理,並且寫清楚誰說了什麼(例如「使用者指出…」「我發現…」),不要把推測寫成別人的話。',
     '規則:只寫這個任務裡實際發生的事,不要美化成績;不要寫入金鑰、密碼、權杖等機密;每段控制在 800 字內。',
-  ];
+  );
   if (input.precedents.length) lines.push(`可能相關的既有判例(參照先例可從這裡挑):\n${input.precedents.map(p => `- [[${p.caseId}]] ${p.title}`).join('\n')}`);
   return lines.join('\n');
 }
@@ -254,6 +269,20 @@ export class CaseService {
     } catch (e) {
       return { requested: false, why: String((e as Error)?.message ?? e) };
     }
+  }
+
+  /**
+   * 判例請求的回合結束(core 在來源是 case 的任務結束時呼叫)。自動偵測的請求,節點沒有提交就表示它判斷不值得記:
+   * 清掉待撰寫的記號,任務卡不再顯示「撰寫中」。使用者標記的請求照舊保留(可以之後再按一次)。
+   */
+  requestEnded(requestTask: Pick<TaskInfo, 'title'>): void {
+    const id = /任務編號:([\w-]+)/.exec(requestTask.title)?.[1];
+    if (!id) return;
+    const pending = this.pendingAll()[id];
+    const task = this.d.task(id);
+    if (!pending || pending.source !== '自動偵測' || !task || task.caseId) return;
+    this.setPending(id, null);
+    this.d.patchTask(id, { casePending: false });
   }
 
   /** 使用者按「記下這個解法」:不受每日上限限制,任何已結束的任務都可以。回傳給使用者看的說明。 */

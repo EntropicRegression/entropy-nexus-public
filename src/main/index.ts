@@ -29,6 +29,10 @@ import { FlowService } from './flow/service';
 import { builtinTemplates } from './flow/builtin';
 import { projectOf } from './project';
 import { externalUrl } from '../shared/external-url';
+import { BoardService } from './board';
+import { ChiefNotifier } from './board-chief';
+import { boardTool } from './board-tools';
+import type { BoardProjectSettings, BoardStatus } from '../shared/board';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
 // 資料固定放在 %APPDATA%\entropy-nexus,開發模式與安裝版共用同一份;測試時可用 NEXUS_DATA_DIR 指到別處
@@ -51,6 +55,8 @@ let store: Store | null = null;
 let vault: MemoryVault | null = null;
 let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
+let boardSvc: BoardService | null = null;
+let chiefNotifier: ChiefNotifier | null = null;
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -160,6 +166,7 @@ type Methods = Record<string, (...args: any[]) => unknown>;
 /** source:這份方法表給誰用(桌面畫面或遠端),送出的指令記下來源,語音播報只念桌面發起的回合。 */
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
+  const board = () => { if (!boardSvc) throw new Error('白板還沒準備好'); return boardSvc; };
   return {
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
     snapshot: () => ({ ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }),
@@ -249,6 +256,43 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     flowManualReport: (runId: string, args: Record<string, unknown>) => flow().manualReport(String(runId), args && typeof args === 'object' ? args : {}),
     flowApprove: (runId: string, cardId: string, opts?: { deny?: boolean; include?: string[]; message?: string }) => flow().approve(String(runId), String(cardId), opts && typeof opts === 'object' ? opts : {}),
     flowLateFiles: (runId: string) => flow().lateFiles(String(runId)),
+    // 總任務白板:沒有列在 access.ts 的方法表,所以只有完整權限呼叫得到
+    boardState: () => board().state(),
+    boardCreate: (input: unknown) => board().create(input),
+    boardUpdate: (id: string, patch: unknown) => board().update(String(id ?? ''), patch),
+    boardSetStatus: (id: string, status: BoardStatus) => board().setStatus(String(id ?? ''), status),
+    boardAssign: (id: string, agentId: string) => board().assign(String(id ?? ''), String(agentId ?? '')),
+    boardAccept: (id: string) => board().accept(String(id ?? '')),
+    boardReject: (id: string, note: string) => board().reject(String(id ?? ''), String(note ?? '')),
+    boardRemove: (id: string) => board().remove(String(id ?? '')),
+    boardSetProject: (projectId: string, patch: Partial<BoardProjectSettings>) => board().setProject(String(projectId ?? ''), patch && typeof patch === 'object' ? patch : {}),
+    boardAcceptProposal: (id: string) => board().acceptProposal(String(id ?? '')),
+    boardDeclineProposal: (id: string) => board().declineProposal(String(id ?? '')),
+    boardDispatchSuggestion: (id: string, agentId?: string) => board().dispatchSuggestion(String(id ?? ''), typeof agentId === 'string' && agentId ? agentId : undefined),
+    boardSkipSuggestion: (id: string) => board().skipSuggestion(String(id ?? '')),
+    boardOptions: () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false }),
+    boardSetOptions: (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => {
+      const p = patch && typeof patch === 'object' ? patch : {};
+      if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
+      if (p.resumeNotify) chiefNotifier?.resume();
+      return { chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false };
+    },
+    // 【只給驗收測試用】假資料模式的總管不會呼叫 MCP 工具,驗收腳本(tests/board-ui2.e2e.js)用這個方法代替總管與節點操作白板。
+    // 只有設了 NEXUS_TEST_SCRIPT 的桌面畫面才有,遠端與一般執行都沒有。
+    ...(testMode && source === 'desktop' ? {
+      boardTest: async (action: string, args: Record<string, unknown> = {}) => {
+        const a = args && typeof args === 'object' ? args : {};
+        const actor = (kind: 'chief' | 'node') => ({ kind, id: String(a.actorId ?? ''), name: String(a.actorName ?? '') });
+        switch (action) {
+          case 'chiefCreate': return board().chiefCreate(a.input, actor('chief'));
+          case 'chiefAssign': return board().chiefAssign(String(a.id ?? ''), String(a.agentId ?? ''), String(a.reason ?? ''), actor('chief'));
+          case 'chiefAccept': return board().chiefAccept(String(a.id ?? ''), actor('chief'));
+          case 'nodePropose': return board().nodePropose(a.input, actor('node'));
+          case 'silenceNotify': if (chiefNotifier) chiefNotifier.silenced = true; return true;
+          default: throw new Error(`不認得的測試動作 ${action}`);
+        }
+      },
+    } : {}),
   };
 }
 
@@ -441,7 +485,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好
     const interop = new Interop(dir);
     interopRef = interop;
-    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); });
+    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); } });
     core.setMemoryVault(vault);
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
@@ -471,6 +515,49 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     });
     const caseSvc = cases;
     core.attachCases(caseSvc);
+    // 總任務白板:分派走節點的佇列,任務開工/結束時由 core 通知更新狀態
+    boardSvc = new BoardService({
+      load: () => s.loadBoardItems(),
+      save: item => s.saveBoardItem(item),
+      getSetting: k => s.getSetting(k),
+      setSetting: (k, val) => s.setSetting(k, val),
+      agents: () => c.agentList(),
+      knownProjects: () => c.knownProjects(),
+      projectOf: cwd => projectOf(cwd),
+      enqueue: (agentId, text, from) => c.enqueue(agentId, text, [], 'board', from),
+      cancelQueued: (agentId, queuedId) => c.cancelQueued(agentId, queuedId),
+      task: id => c.taskById(id),
+      queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
+      broadcast: u => { win?.webContents.send('nexus:update', u); },
+      changed: (prev, next) => chiefNotifier?.onChange(prev, next),
+    });
+    core.attachBoard(boardSvc);
+    // 白板的系統通知(總管回報使用者、通知暫停):白板一律不念,只用系統通知
+    const boardNotify = (title: string, body: string) => {
+      if (testMode && process.env.NEXUS_TEST_NOTIFY !== '1') { console.log(`[board-notify] ${title}:${body}`); return; }
+      win?.flashFrame(true);
+      if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+    };
+    const bsvc = boardSvc;
+    chiefNotifier = new ChiefNotifier({
+      chief: () => { const id = c.snapshotChiefId(); return id ? c.agentById(id) : undefined; },
+      settingsOf: id => bsvc.settingsOf(id),
+      enqueue: (agentId, text) => c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' }),
+      notifyUser: boardNotify,
+      ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
+    });
+    interop.boardTool = (callerId, name, args) => boardTool({
+      board: bsvc,
+      isChief: id => c.isChief(id),
+      agents: () => c.agentList(),
+      wake: id => c.wake(id),
+      sleep: id => c.sleep(id),
+      sleepBlocker: id => c.sleepBlocker(id),
+      wakeBlocker: id => c.wakeBlocker(id),
+      note: (id, text) => c.note(id, text),
+      notifyUser: boardNotify,
+      chiefPower: () => s.getSetting('board:chiefPower') !== '0',
+    }, callerId, name, args);
     interop.caseSubmit = (callerId, args) => caseSvc.submit(callerId, args);
     // 對話草稿:使用者在對話視窗按「儲存這段記憶」,請節點整理成草稿(未確認),節點用 memory_draft 提交
     drafts = new DraftService({
@@ -536,6 +623,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     interop.stepReport = (callerId, args) => flowSvc.submitReport(callerId, args);
     handleFileRequests(id => core?.agentCwd(id) ?? null);
     await core.init();
+    // 白板:上次關閉時還在進行或排隊的項目,依任務與佇列的實際狀態核對一次
+    boardSvc?.reconcile();
     // 節點都載入之後才讀回流程(執行中的改成暫停,取消上次留在佇列裡的交辦)
     flowSvc.init();
     // 記憶庫統計(.nexus-stats.json,給管理 app 讀):啟動時寫一次,之後有變動最多每 5 秒寫一次
