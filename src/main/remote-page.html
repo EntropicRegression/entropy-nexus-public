@@ -99,6 +99,8 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
 .cphase { text-align:center; margin:6px 0 18px; } .cphase .who { font-size:20px; font-weight:600; } .cphase .ph { margin-top:4px; font:600 13px var(--mono); letter-spacing:2px; color:var(--accent); }
 .cphase.waking .ph, .cphase.talking .ph { color:var(--warn); } .cphase.ending .ph, .cphase.ended .ph { color:var(--dim); }
 .cphase .dots::after { content:'…'; animation:blink 1.2s infinite; } @keyframes blink { 50% { opacity:.2; } }
+button.mic { width:100%; min-height:56px; font-size:16px; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; } button.mic.on { background:rgba(63,216,230,.28); box-shadow:0 0 0 3px rgba(63,216,230,.25); }
+.vrow { display:flex; align-items:center; gap:10px; } .vrow label.chk { margin:0; flex:1; }
 #callact { padding:10px 16px; border-top:1px solid var(--soft); display:flex; flex-direction:column; gap:8px; }
 /* 非完整權限的裝置:隱藏不能用的按鈕(真正的限制在伺服器) */
 .role-viewer #addbtn, .role-viewer #oldbtn, .role-operator #addbtn, .role-operator #oldbtn,
@@ -555,6 +557,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
   function callEnd(msg) {
     if (!call || call.ended) return;
     call.ended = true; call.phase = 'ended'; call.live = ''; call.approval = null;
+    voiceQuiet();
     if (msg) call.note = msg;
     callPoll(false); callSave(); renderCall(); render();
   }
@@ -576,11 +579,14 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
       if (r.reply) { c.reply = r.reply; c.live = ''; }
       if (c.note && c.note.startsWith('網路不穩')) c.note = '';
       renderCall();
+      // 回合結束、回覆完整了(phase 回到 ready)才念;串流中不念
+      if (c.phase === 'ready') maybeSpeak(c);
     } catch (e) { if (call === c && e.message !== 'unauthorized' && GONE.test(e.message)) callEnd('這通電話已經結束(可能在電腦上掛斷,或太久沒有回應)。'); }
   }
   function openCall() { stack = []; current = null; renderCall.key = ''; show('call'); renderCall(); }
   async function dial() {
     if (!chiefId) { toast('目前沒有設定總管', true); return; }
+    voice.hint = ''; voice.denied = '';
     const c = call = { callId: newCallId(), phase: 'dialing', said: '', reply: '', live: '', approval: null, ended: false, note: '', seq: 0 };
     // 先記下 callId:撥號的回應如果在路上掉了,重新整理後還能用 status 接回、或掛斷
     localStorage.setItem('nexus.call', c.callId);
@@ -622,6 +628,121 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     try { const r = await api('/api/call/hangup', { callId: c.callId }); if (call === c) callEnd(endNote(r)); }
     catch (e) { if (call !== c) return; if (GONE.test(e.message)) callEnd(''); else { toast(e.message, true); void callStatus(); } }
   }
+  // ---------- 通話語音(白板 #14):按住說話(瀏覽器語音辨識,zh-TW),總管回覆完成後用系統語音念出來
+  // 語音辨識要「安全連線」(https 或 localhost):Tailscale 的 http 位址上 Chrome、Safari 都不給麥克風,所以要退回打字並說明原因;
+  // 系統語音(speechSynthesis)不需要權限,http 也能用。主控台端的 API 不變。
+  const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const voice = { rec: null, released: false, countdown: null, speaking: false, spokenKey: '', denied: '', hint: '' };
+  const ttsOn = () => localStorage.getItem('nexus.callTts') !== '0';
+  const canTts = () => !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  /** 不能用語音輸入的原因;可以用時回傳空字串。 */
+  function micBlock() {
+    if (!SR()) return '這個瀏覽器不支援語音輸入(Firefox 不支援;請用 Chrome、Samsung Internet 或 iPhone 的 Safari),請用打字。';
+    if (!window.isSecureContext) return '語音輸入需要 https 連線:目前是 http 位址,瀏覽器不給麥克風,請先用打字。要用說的,在電腦上執行「tailscale serve --bg 47615」,再用手機開它顯示的 https://….ts.net 位址。';
+    return voice.denied;
+  }
+  function voiceHint(t) { voice.hint = t; const el = $('callvhint'); if (el) el.textContent = t; }
+  function cancelCountdown(msg) { if (voice.countdown) { clearInterval(voice.countdown); voice.countdown = null; if (msg !== undefined) voiceHint(msg); } }
+  /** 這通電話現在還能說話(倒數送出、辨識結束時都要再確認一次,可能已經掛斷或離開畫面)。 */
+  const canSpeakNow = c => !!c && call === c && !c.ended && c.phase === 'ready' && !c.said;
+  function micStart(ev) {
+    ev.preventDefault();
+    const Rec = SR();
+    const c = call;
+    if (!Rec || voice.rec || !canSpeakNow(c)) return;
+    cancelCountdown('');
+    voiceHint('');
+    const rec = new Rec();
+    rec.lang = 'zh-TW'; rec.interimResults = true; rec.continuous = true;
+    voice.rec = rec; voice.released = false; voice.error = false;
+    // 按下去之前文字框裡已經有的字(打的或上一次說的)保留,這次說的接在後面
+    const box0 = $('callcmd'), base = box0 ? box0.value.trim() : '';
+    rec.onresult = e => {
+      // Android 的 Chrome 有時每一段都是「到目前為止的全文」:新的一段包含前面的字就換掉,不重複接
+      let t = '';
+      for (let i = 0; i < e.results.length; i++) { const s = e.results[i][0].transcript; t = t && s.startsWith(t.trim()) ? s : t + s; }
+      const box = $('callcmd'); if (box) box.value = base ? base + ' ' + t.trim() : t.trim();
+    };
+    rec.onerror = e => {
+      voice.error = e.error !== 'no-speech' && e.error !== 'aborted';
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { voice.denied = '沒有拿到麥克風(沒有給權限,或瀏覽器在 http 連線下不給),請用打字。'; renderCall.key = ''; renderCall(); }
+      else if (e.error === 'no-speech') voiceHint('沒有聽到聲音,再按住說一次。');
+      else if (e.error !== 'aborted') voiceHint('語音辨識出錯(' + e.error + '),可以再試一次或改用打字。');
+    };
+    rec.onend = () => {
+      if (voice.rec !== rec) return;
+      voice.rec = null;
+      const btn = $('callmic'); if (btn) btn.classList.remove('on');
+      if (voice.error || !canSpeakNow(c)) return;
+      const box = $('callcmd'), text = box ? box.value.trim() : '';
+      if (!text) { if (!voice.hint || voice.hint.startsWith('聽你說')) voiceHint('沒有辨識到內容,再按住說一次。'); return; }
+      // 放開送出,或手指還按著但瀏覽器自己停了(Android 安靜幾秒就會停):先倒數 3 秒讓你看辨識結果,點文字框就停下來改
+      let n = 3;
+      voiceHint(`${n} 秒後送出(點文字框可以修改)`);
+      voice.countdown = setInterval(() => {
+        n--;
+        if (!canSpeakNow(c)) { cancelCountdown(''); return; }
+        if (n > 0) { voiceHint(`${n} 秒後送出(點文字框可以修改)`); return; }
+        cancelCountdown('');
+        void callSay();
+      }, 1000);
+    };
+    try { rec.start(); voiceHint('聽你說…放開就停止'); const btn = $('callmic'); if (btn) btn.classList.add('on'); }
+    catch (err) { voice.rec = null; voiceHint('沒辦法開始語音辨識:' + err.message); }
+  }
+  function micStop() {
+    if (!voice.rec) return;
+    voice.released = true;
+    try { voice.rec.stop(); } catch { /* 已經停了 */ }
+  }
+  /** 放開按鈕:停止辨識,順便在這次點擊裡解鎖系統語音(觸控的 pointerdown 不算使用者操作,pointerup 才算)。 */
+  function micUp() { unlockTts(); micStop(); }
+  /** 離開通話畫面、掛斷、送出時:停下辨識與倒數(辨識結束時不會再自動送出)。 */
+  function voiceQuiet() { cancelCountdown(''); if (voice.rec) { const r = voice.rec; voice.rec = null; try { r.abort ? r.abort() : r.stop(); } catch { /* 已經停了 */ } } }
+  // 念之前把 Markdown 記號拿掉:程式碼區塊略過、連結只念文字、網址不念
+  function speakable(text) {
+    return String(text)
+      .replace(/```[\s\S]*?```/g, '(程式碼略)')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/https?:\/\/\S+/g, '(網址)')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/[*_~|]/g, '')
+      .replace(/\n{2,}/g, '\n')
+      .trim();
+  }
+  // iPhone 的 Safari 要在點擊當下先念過一次,之後才能自動念;空字串可能被忽略,所以念一個空白、音量 0
+  function unlockTts() {
+    if (!canTts() || voice.unlocked || voice.speaking) return;
+    try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); voice.unlocked = true; } catch { /* 不支援就算了,下次點擊再試 */ }
+  }
+  function stopSpeak() {
+    voice.utter = null;
+    if (canTts()) { try { speechSynthesis.cancel(); } catch { /* 沒在念 */ } }
+    if (voice.speaking) { voice.speaking = false; renderCall.key = ''; renderCall(); }
+  }
+  const speakKey = c => c.callId + '|' + c.reply.length + '|' + c.reply.slice(0, 60);
+  /** 回覆完整之後念一次(同一通、同一段回覆只念一次);串流中不念。 */
+  function maybeSpeak(c) {
+    if (!c || !c.reply || !c.said || !ttsOn() || !canTts()) return;
+    const key = speakKey(c);
+    if (voice.spokenKey === key) return;
+    voice.spokenKey = key;
+    const text = speakable(c.reply);
+    if (!text) return;
+    const u = new SpeechSynthesisUtterance(text.slice(0, 4000));
+    u.lang = 'zh-TW';
+    const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
+    const v = vs.find(x => /zh[-_]TW/i.test(x.lang)) || vs.find(x => /^zh/i.test(x.lang));
+    if (v) { try { u.voice = v; } catch { /* 有些瀏覽器的聲音物件不能指定,用預設的 */ } }
+    // 只理會「目前這一則」的結束事件(cancel 前一則會晚一點送來它的 onend);留著參照,Chrome 才不會把它回收掉而不送 onend
+    const done = () => { if (voice.utter !== u) return; voice.utter = null; if (voice.speaking) { voice.speaking = false; renderCall.key = ''; renderCall(); } };
+    u.onend = done; u.onerror = done;
+    try { speechSynthesis.cancel(); voice.utter = u; speechSynthesis.speak(u); voice.speaking = true; renderCall.key = ''; renderCall(); }
+    catch { voice.utter = null; voice.speaking = false; }
+  }
+
   function renderCall() {
     if (!$('v-call').classList.contains('show')) return;
     const chief = agents[call && call.agentId || chiefId];
@@ -639,16 +760,24 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     const body = $('callbody'), atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
     if (body.innerHTML !== h) { body.innerHTML = h; if (atEnd) body.scrollTop = body.scrollHeight; }
     // 下方的按鈕與輸入框只在狀態真的改變時重畫(否則每個串流事件都會打斷打字與輸入法)
-    const key = [call.phase, !!call.said, call.ended, call.approval ? call.approval.requestId : ''].join('|');
+    const key = [call.phase, !!call.said, call.ended, call.approval ? call.approval.requestId : '', voice.speaking, ttsOn(), micBlock()].join('|');
     if (renderCall.key === key) return;
     renderCall.key = key;
     let a = '';
     const p = call.approval;
     if (p && !call.ended) a += '<div class="box"><b>總管需要你的授權</b><div class="what">' + esc(p.tool) + ' · ' + esc(p.summary) + '</div><div class="row"><button class="warn" data-cdec="allow">允許</button><button class="bad" data-cdec="deny">拒絕</button></div></div>';
+    // 念出回覆:開關(記在這支手機上)與念到一半的「停止」
+    a += canTts()
+      ? '<div class="vrow"><label class="chk"><input type="checkbox" id="calltts"' + (ttsOn() ? ' checked' : '') + '> 念出總管的回覆</label>' + (voice.speaking ? '<button class="sm warn" id="callstop">■ 停止念</button>' : '') + '</div>'
+      : '<div class="hint">這個瀏覽器不能念出回覆,只能看文字。</div>';
     if (call.ended) a += '<button class="pri" id="callclose">回到節點</button>';
     else {
       const canSay = call.phase === 'ready' && !call.said;
-      if (canSay) a += '<div class="send"><textarea id="callcmd" rows="2" placeholder="對總管說…(一通電話說一段)"></textarea><button class="pri" id="callsay">送出</button></div>';
+      if (canSay) {
+        const why = micBlock();
+        a += why ? '<div class="hint w" id="callvwhy">' + esc(why) + '</div>' : '<button class="pri mic" id="callmic">🎤 按住說話</button><div class="hint" id="callvhint">' + esc(voice.hint) + '</div>';
+        a += '<div class="send"><textarea id="callcmd" rows="2" placeholder="' + (why ? '對總管說…(一通電話說一段)' : '說完會出現在這裡,可以修改;也可以直接打字') + '"></textarea><button class="pri" id="callsay">送出</button></div>';
+      }
       else if (call.phase === 'ready' && call.said) a += '<div class="hint">第一階段一通電話說一段;要再交代別的事,掛斷後再撥。</div>';
       a += '<button class="bad" id="callhang"' + (call.phase === 'ending' || call.phase === 'dialing' ? ' disabled' : '') + '>掛斷</button>';
     }
@@ -656,12 +785,24 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     $('callact').innerHTML = a;
     if ($('callcmd')) $('callcmd').value = draft;
     const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
-    on('callsay', () => void callSay());
-    on('callhang', () => void hangup());
-    on('callclose', () => { call = null; showTab('nodes'); });
+    on('callsay', () => { voiceQuiet(); unlockTts(); void callSay(); });
+    on('callhang', () => { voiceQuiet(); stopSpeak(); void hangup(); });
+    on('callstop', () => stopSpeak());
+    if ($('calltts')) $('calltts').onchange = () => { localStorage.setItem('nexus.callTts', $('calltts').checked ? '1' : '0'); if (!$('calltts').checked) stopSpeak(); else unlockTts(); renderCall.key = ''; renderCall(); };
+    if ($('callmic')) {
+      const m = $('callmic');
+      m.addEventListener('pointerdown', micStart);
+      m.addEventListener('pointerup', micUp);
+      for (const t of ['pointercancel', 'pointerleave']) m.addEventListener(t, micStop);
+      m.addEventListener('contextmenu', e => e.preventDefault());
+    }
+    // 看到辨識結果想修改:點文字框就停下倒數
+    if ($('callcmd')) for (const t of ['focus', 'input']) $('callcmd').addEventListener(t, () => cancelCountdown(voice.countdown ? '改好後按「送出」。' : undefined));
+    on('callclose', () => { stopSpeak(); call = null; showTab('nodes'); });
     $('callact').querySelectorAll('[data-cdec]').forEach(b => { b.onclick = async () => { const c = call; if (!c || !p) return; const r = await run('/api/approve', { id: c.agentId || chiefId, requestId: p.requestId, decision: b.dataset.cdec }); if (r && call === c && c.approval && c.approval.requestId === p.requestId) { c.approval = null; renderCall(); } }; });
   }
-  $('callback').onclick = () => showTab('nodes');
+  // 離開通話畫面:停下辨識與倒數(通話不掛斷,節點清單的卡片可以回來;念到一半的回覆繼續念)
+  $('callback').onclick = () => { voiceQuiet(); showTab('nodes'); };
   // 主控台推送的通話狀態(只推給看得到總管的裝置);被電腦強制掛斷或逾時,這裡會收到 null
   function applyCall(u) {
     if (u.chiefId !== undefined) chiefId = u.chiefId;
@@ -692,6 +833,8 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
       // 重新整理前這通已經結束:不接回,只清掉
       if (r.phase === 'ended') { call = null; localStorage.removeItem('nexus.call'); render(); return; }
       c.phase = r.phase; c.reply = r.reply || ''; c.approval = r.pendingApproval; c.said = r.said || ''; if (r.agentId) c.agentId = r.agentId;
+      // 重新整理前已經有的回覆不再念一次(可能念過了;要聽可以再撥)
+      if (c.reply) voice.spokenKey = speakKey(c);
       callPoll(true); render();
     } catch (e) {
       if (call !== c) return;
