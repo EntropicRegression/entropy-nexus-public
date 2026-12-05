@@ -103,6 +103,30 @@ interface CallHold {
 - 另一個節點的審查(白板 #7,`docs/審查/Nexus通話-手機端審查.md`)提出的實機測試清單留給白板 #5。
 - 主控台端補上:`/api/state` 帶 `chiefId`、`deviceId` 與 `call`(看得到總管才給);即時更新的 `chiefId` 也經 `filterUpdate` 過濾後送出。
 
+### 8. 通話語音(白板 #14,`src/main/remote-page.html`)
+
+**按住說話**:可以說話時多一個「🎤 按住說話」。按住開始瀏覽器內建的語音辨識(Web Speech API,`zh-TW`、即時結果),辨識到的字即時出現在文字框;放開後倒數 3 秒自動送出,倒數中點文字框或打字就停下來,改好按「送出」。
+
+**不能用時退回打字**,畫面寫出原因:
+
+- 瀏覽器沒有語音辨識(例如 Firefox):請換 Chrome、Samsung Internet 或 iPhone 的 Safari。
+- **不是安全連線**:語音辨識要麥克風,瀏覽器只在 https(或 localhost)給麥克風。Tailscale 的 `http://100.x.x.x:47615` 不算安全連線,Chrome、Samsung Internet、Safari 都會拒絕(辨識回 `not-allowed`)。要用說的,在電腦上執行 `tailscale serve --bg 47615`(tailnet 要開 HTTPS 憑證與 MagicDNS,新的 tailnet 預設開啟),再用手機開它顯示的 `https://<電腦名稱>.<tailnet>.ts.net` 位址並重新配對;主控台本來就接受 `*.ts.net` 的主機名稱。
+- 使用者沒有給麥克風權限。
+
+**念出回覆**:總管的回覆完整之後(phase 回到 ready、status 帶回完整回覆)用手機的系統語音(`speechSynthesis`,`zh-TW`)念出來;串流中不念。程式碼區塊念成「程式碼略」、網址不念、Markdown 記號拿掉。開關記在這支手機上(預設開),念的時候有「■ 停止念」;掛斷或回到節點時停下。重新整理接回的通話不再念一次已經有的回覆。iPhone 的 Safari 要在點擊當下先念過一次才能自動念,所以按住說話、送出、打開開關時會先「解鎖」(念一段空字串)。系統語音不需要權限,http 也能用。
+
+**瀏覽器支援**(語音辨識依 caniuse / MDN 的相容性資料;實機還沒測):
+
+| 瀏覽器 | 語音輸入 | 念出回覆 |
+|---|---|---|
+| Android Chrome | 支援,但只在 https | 支援 |
+| Samsung Internet | 支援,但只在 https | 支援 |
+| iPhone Safari(iOS 14.5 以上) | 支援,但只在 https | 支援(第一次要在點擊後) |
+| Android Firefox | 不支援(退回打字) | 支援 |
+| 原生 App(entropy-nexus-mobile) | 這一步沒做 | 這一步沒做 |
+
+驗收:`tests/call-phone.sh` 把語音 API 換成假的物件,檢查按住開始辨識(zh-TW)、文字框即時顯示、放開倒數後送出、串流中不念、完整後念出(zh-TW)、停止念、開關記住、不支援時退回打字並說明原因。
+
 ## 測試(只做直接相關的)
 
 - `tests/call-hold.test.mjs`:預約條件、去重、同一時間只能一通、掛斷後釋放、逾時、睡眠喚醒的 phase 轉換。
