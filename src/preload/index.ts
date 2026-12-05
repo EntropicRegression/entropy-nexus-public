@@ -103,6 +103,8 @@ const api: NexusApi = {
   boardSkipSuggestion: id => ipcRenderer.invoke('nexus:boardSkipSuggestion', id),
   boardOptions: () => ipcRenderer.invoke('nexus:boardOptions'),
   boardSetOptions: patch => ipcRenderer.invoke('nexus:boardSetOptions', patch),
+  // 【只給驗收測試用】主行程只在 NEXUS_TEST_SCRIPT 模式註冊這個方法,平常呼叫會失敗
+  boardTest: (action, args) => ipcRenderer.invoke('nexus:boardTest', action, args),
   canReveal: (agentId, text) => ipcRenderer.invoke('nexus:canReveal', agentId, text),
   revealPath: (agentId, text) => ipcRenderer.invoke('nexus:revealPath', agentId, text),
   voiceStatus: () => ipcRenderer.invoke('nexus:voiceStatus'),

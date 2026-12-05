@@ -898,5 +898,7 @@ export interface NexusApi {
   boardOptions(): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
   /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
   boardSetOptions(patch: { chiefPower?: boolean; resumeNotify?: boolean }): Promise<{ chiefPower: boolean; notifySilenced: boolean }>;
+  /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
+  boardTest?(action: string, args?: Record<string, unknown>): Promise<unknown>;
   onUpdate(cb: (u: Update) => void): () => void;
 }

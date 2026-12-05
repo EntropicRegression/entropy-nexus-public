@@ -277,6 +277,22 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
       if (p.resumeNotify) chiefNotifier?.resume();
       return { chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false };
     },
+    // 【只給驗收測試用】假資料模式的總管不會呼叫 MCP 工具,驗收腳本(tests/board-ui2.e2e.js)用這個方法代替總管與節點操作白板。
+    // 只有設了 NEXUS_TEST_SCRIPT 的桌面畫面才有,遠端與一般執行都沒有。
+    ...(testMode && source === 'desktop' ? {
+      boardTest: async (action: string, args: Record<string, unknown> = {}) => {
+        const a = args && typeof args === 'object' ? args : {};
+        const actor = (kind: 'chief' | 'node') => ({ kind, id: String(a.actorId ?? ''), name: String(a.actorName ?? '') });
+        switch (action) {
+          case 'chiefCreate': return board().chiefCreate(a.input, actor('chief'));
+          case 'chiefAssign': return board().chiefAssign(String(a.id ?? ''), String(a.agentId ?? ''), String(a.reason ?? ''), actor('chief'));
+          case 'chiefAccept': return board().chiefAccept(String(a.id ?? ''), actor('chief'));
+          case 'nodePropose': return board().nodePropose(a.input, actor('node'));
+          case 'silenceNotify': if (chiefNotifier) chiefNotifier.silenced = true; return true;
+          default: throw new Error(`不認得的測試動作 ${action}`);
+        }
+      },
+    } : {}),
   };
 }
 

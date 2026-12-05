@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { BACKEND_LABEL, STATE_LABEL, type AgentInfo } from '../../shared/types';
 import {
   BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, needsUser, sortItems,
-  type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardState, type BoardStatus,
+  type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../../shared/board';
 import { BACKEND_COLOR, hex } from './theme';
 import './taskboard.css';
 
 /**
- * 總任務白板的畫面(第一階段:使用者手動指派;docs/總任務白板設計.md)。
+ * 總任務白板的畫面(docs/總任務白板設計.md)。第一階段:使用者手動指派;第二階段:總管接手 ——
+ * 專案標題列的管理模式、暫停、進行上限與成員,提議卡(虛線橘框)、總管建議卡(派出/換人/略過)、總管派/總管驗小標,
+ * 以及大白板工具列的全域選項(總管可以喚醒/休眠節點、通知總管被暫停時恢復)。
  * - 右側欄「白板」分頁:精簡的直向清單(BoardSide)。
  * - 展開的大白板:蓋住左側主面板,每個專案一區,4 個主欄加上可收合的「完成」(BoardFull)。
  * - 詳情抽屜與新增項目抽屜(BoardDrawer)。
@@ -23,7 +25,7 @@ export type BoardDrawerState = { kind: 'detail'; id: string } | { kind: 'new'; p
 
 export interface BoardCtl {
   state: BoardState | null;
-  /** 等你處理的筆數(待驗收、卡住)。 */
+  /** 等你處理的筆數(待驗收、卡住、提議、總管建議)。 */
   pending: number;
   drawer: BoardDrawerState | null;
   setDrawer: (d: BoardDrawerState | null) => void;
@@ -94,11 +96,24 @@ const PRIO_MARK: Record<BoardPriority, string> = { high: '▲', mid: '●', low:
 
 /** 承辦節點顯示的狀態文字(已指派時是「排隊中」)。 */
 function statusText(item: BoardItem): string {
+  if (item.proposal) return '提議';
+  if (item.suggestion) return '總管建議待派出';
   return item.status === 'assigned' ? '已指派 · 排隊中' : BOARD_STATUS_LABEL[item.status];
 }
 
+/** 誰的名字(紀錄裡的人):使用者、總管、節點。 */
+const whoName = (a: BoardActor) => (a.kind === 'user' ? '使用者' : a.name || (a.kind === 'chief' ? '總管' : '節點'));
+
+/** 總管派/總管驗的小標:最近一次分派(已指派、進行中)或驗收(完成)是總管做的。 */
+function chiefTag(item: BoardItem): string {
+  const last = (kind: string) => [...item.log].reverse().find(l => l.kind === kind);
+  if ((item.status === 'assigned' || item.status === 'doing') && last('assigned')?.actor.kind === 'chief') return '總管派';
+  if (item.status === 'done' && last('accepted')?.actor.kind === 'chief') return '總管驗';
+  return '';
+}
+
 /** 可以由使用者指派(或改派)的狀態:src/main/board.ts 的 assign 不接受完成與進行中。 */
-const canAssign = (i: BoardItem) => i.status === 'todo' || i.status === 'stuck' || i.status === 'assigned' || i.status === 'shelved';
+const canAssign = (i: BoardItem) => !i.proposal && (i.status === 'todo' || i.status === 'stuck' || i.status === 'assigned' || i.status === 'shelved');
 
 /** 六角形頭像:外框是後台色,右下角圓點是即時狀態。 */
 export function Hex({ name, backend, state, size = 22, title }: { name: string; backend?: string; state?: string; size?: number; title?: string }) {
@@ -112,13 +127,13 @@ export function Hex({ name, backend, state, size = 22, title }: { name: string; 
 }
 
 /** 指派的選單(原地展開):專案成員在前,其他最上層節點在後。 */
-function AssignPicker({ item, project, agents, onDone }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onDone: (err?: string) => void }) {
+function AssignPicker({ item, project, agents, onDone, onPick }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onDone: (err?: string) => void; onPick?: (agentId: string) => Promise<unknown> }) {
   const tops = agents.filter(a => !a.parentId);
   const memberIds = new Set(project?.members.map(m => m.id) ?? []);
   const members = tops.filter(a => memberIds.has(a.id));
   const others = tops.filter(a => !memberIds.has(a.id)).sort((a, b) => a.name.localeCompare(b.name));
   const pick = async (id: string) => {
-    try { await window.nexus.boardAssign(item.id, id); onDone(); } catch (e) { onDone(errText(e)); }
+    try { await (onPick ? onPick(id) : window.nexus.boardAssign(item.id, id)); onDone(); } catch (e) { onDone(errText(e)); }
   };
   const row = (a: AgentInfo) => (
     <button key={a.id} className={`bd-pick-row ${a.id === item.assigneeId ? 'on' : ''}`} onClick={e => { e.stopPropagation(); void pick(a.id); }} title={`排進「${a.name}」的佇列(待命時自動送出)`}>
@@ -164,21 +179,47 @@ function RejectBox({ item, onDone }: { item: BoardItem; onDone: (err?: string) =
   );
 }
 
+/** 提議的標示:「⬢ X 提議」。 */
+function ProposalBy({ item, agents }: { item: BoardItem; agents: AgentInfo[] }) {
+  if (!item.proposal) return null;
+  const by = item.proposal.by, a = by.id ? agents.find(x => x.id === by.id) : undefined;
+  return <div className="bd-proposal-by"><Hex name={whoName(by)} backend={a?.backend} state={a?.state} size={18} /><span>{whoName(by)}{by.kind === 'chief' ? '(總管)' : ''} 提議</span></div>;
+}
+
+/** 總管建議的內框:「⬢ 總管 建議 → ⬢ X(狀態)」與理由。 */
+function SuggestBox({ item, agents }: { item: BoardItem; agents: AgentInfo[] }) {
+  const sg = item.suggestion;
+  if (!sg) return null;
+  const chief = sg.by.id ? agents.find(x => x.id === sg.by.id) : undefined, to = agents.find(x => x.id === sg.agentId);
+  return (
+    <div className="bd-suggest">
+      <div className="bd-suggest-line">
+        <Hex name={whoName(sg.by)} backend={chief?.backend} state={chief?.state} size={18} /><span className="bd-suggest-who">{whoName(sg.by)}</span><span className="bd-suggest-arrow">建議 →</span>
+        <Hex name={sg.agentName} backend={to?.backend} state={to?.state} size={18} /><span className="bd-suggest-who">{sg.agentName}</span>
+        <span className={`bd-suggest-state s-${to?.state ?? 'gone'}`}>({to ? STATE_LABEL[to.state] : '已不在面板上'})</span>
+      </div>
+      {sg.reason && <div className="bd-suggest-reason">理由:{sg.reason}</div>}
+    </div>
+  );
+}
+
 /** 白板卡片:左側 3px 狀態色條;依狀態提供指派、驗收、退回等動作。點空白處打開詳情。 */
 function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = false }: {
   item: BoardItem; all: BoardItem[]; project?: BoardProject; agents: AgentInfo[]; now: number; ctl: BoardCtl; onOpenAgent: (id: string) => void; compact?: boolean;
 }) {
-  const [mode, setMode] = useState<'' | 'assign' | 'reject'>('');
+  const [mode, setMode] = useState<'' | 'assign' | 'reassign' | 'reject'>('');
   const [err, setErr] = useState('');
   const blocked = blockedBy(item, all);
   const assignee = item.assigneeId ? agents.find(a => a.id === item.assigneeId) : undefined;
   const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } };
   const done = (e?: string) => { setMode(''); setErr(e ?? ''); };
+  const tag = chiefTag(item);
+  const special = item.proposal ? 'proposal' : item.suggestion ? 'suggest' : '';
   const stop = (fn: () => void) => (e: { stopPropagation(): void }) => { e.stopPropagation(); fn(); };
   const report = item.lastReport && (item.status === 'review' ? `回報:${item.lastReport}` : item.status === 'stuck' ? `卡住原因:${item.lastReport}` : item.lastReport);
   const live = item.status === 'doing' && assignee?.detail ? `目前:${assignee.detail}` : '';
   return (
-    <div className={`bd-card st-${item.status} ${compact ? 'compact' : ''} ${ctl.drawer?.kind === 'detail' && ctl.drawer.id === item.id ? 'on' : ''}`} data-item={item.id} role="button" tabIndex={0}
+    <div className={`bd-card st-${item.status} ${special} ${compact ? 'compact' : ''} ${ctl.drawer?.kind === 'detail' && ctl.drawer.id === item.id ? 'on' : ''}`} data-item={item.id} role="button" tabIndex={0}
       onClick={() => ctl.setDrawer({ kind: 'detail', id: item.id })}
       onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) ctl.setDrawer({ kind: 'detail', id: item.id }); }}
       title="打開詳情">
@@ -187,9 +228,12 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
         <span className="bd-status">{statusText(item)}</span>
         <span className="bd-seq">#{item.seq}</span>
         {blocked.length > 0 && <span className="bd-lock" title={`要先完成:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`}>🔒 等 {blocked.map(b => `#${b.seq}`).join(' ')}</span>}
+        {tag && <span className="bd-chief-tag" title={tag === '總管派' ? '這次是總管派出的' : '這次是總管驗收的(可以在詳情裡退回重做)'}>{tag}</span>}
         <span className="bd-time">{ago(item.updatedAt, now)}</span>
       </div>
       <div className="bd-title">{item.title}</div>
+      <ProposalBy item={item} agents={agents} />
+      <SuggestBox item={item} agents={agents} />
       {item.assigneeId && (
         <div className="bd-who">
           <Hex name={item.assigneeName} backend={assignee?.backend} state={assignee?.state} size={compact ? 18 : 20} />
@@ -198,7 +242,20 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
         </div>
       )}
       {(live || report) && <div className="bd-report">{live || report}</div>}
-      {mode === '' && (
+      {mode === '' && special && (
+        <div className="bd-actions">
+          {item.proposal && <>
+            <button className="bd-go" onClick={stop(() => void run(() => window.nexus.boardAcceptProposal(item.id)))} title="接受提議,正式放上白板(成為待辦)">✓ 上白板</button>
+            <button className="bd-no" onClick={stop(() => void run(() => window.nexus.boardDeclineProposal(item.id)))} title="婉拒這個提議(從白板移除,紀錄保留)">✕ 婉拒</button>
+          </>}
+          {!item.proposal && item.suggestion && <>
+            <button className="bd-go" disabled={blocked.length > 0} onClick={stop(() => void run(() => window.nexus.boardDispatchSuggestion(item.id)))} title={`照總管的建議派給 ${item.suggestion.agentName}`}>▶ 派出</button>
+            <button className="bd-assign" onClick={stop(() => setMode('reassign'))} title="改派給別的節點(直接派出)">換人 ▾</button>
+            <button onClick={stop(() => void run(() => window.nexus.boardSkipSuggestion(item.id)))} title="不採用這次建議,留在待辦">略過</button>
+          </>}
+        </div>
+      )}
+      {mode === '' && !special && (
         <div className="bd-actions">
           {item.status === 'review' && <>
             <button className="bd-ok" onClick={stop(() => void run(() => window.nexus.boardAccept(item.id)))} title="結果符合要求:移到完成">✓ 驗收</button>
@@ -215,8 +272,8 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
           {item.status === 'shelved' && <button onClick={stop(() => void run(() => window.nexus.boardSetStatus(item.id, 'todo')))} title="恢復成待辦">恢復待辦</button>}
         </div>
       )}
-      {mode === 'assign' && <>
-        <AssignPicker item={item} project={project} agents={agents} onDone={done} />
+      {(mode === 'assign' || mode === 'reassign') && <>
+        <AssignPicker item={item} project={project} agents={agents} onDone={done} onPick={mode === 'reassign' ? id => window.nexus.boardDispatchSuggestion(item.id, id) : undefined} />
         <div className="bd-actions"><button onClick={stop(() => setMode(''))}>取消</button></div>
       </>}
       {mode === 'reject' && <RejectBox item={item} onDone={done} />}
@@ -227,6 +284,7 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
 
 /** 右側欄清單裡同一個專案內的順序:等你處理的在前,其次進行中、已指派、待辦。 */
 const SIDE_RANK: Record<BoardStatus, number> = { review: 0, stuck: 0, doing: 1, assigned: 2, todo: 3, shelved: 4, done: 5 };
+const sideRank = (i: BoardItem) => (i.proposal || i.suggestion ? 0 : SIDE_RANK[i.status]);
 
 /** 右側欄「白板」分頁的內容(分頁列由外面傳進來)。 */
 export function BoardSide({ ctl, agents, tabs, onExpand, onOpenAgent }: { ctl: BoardCtl; agents: AgentInfo[]; tabs: ReactNode; onExpand: () => void; onOpenAgent: (id: string) => void }) {
@@ -240,7 +298,7 @@ export function BoardSide({ ctl, agents, tabs, onExpand, onOpenAgent }: { ctl: B
     const ids = [...new Set(shown.map(i => i.projectId))];
     return ids.map(id => ({
       id, name: projects.find(p => p.id === id)?.name ?? shown.find(i => i.projectId === id)!.projectName, project: projects.find(p => p.id === id),
-      items: sortItems(shown.filter(i => i.projectId === id)).sort((a, b) => SIDE_RANK[a.status] - SIDE_RANK[b.status]),
+      items: sortItems(shown.filter(i => i.projectId === id)).sort((a, b) => sideRank(a) - sideRank(b)),
     })).sort((a, b) => a.name.localeCompare(b.name));
   }, [shown, projects]);
   const rest = items.length - open.length;
@@ -280,9 +338,10 @@ export function BoardSide({ ctl, agents, tabs, onExpand, onOpenAgent }: { ctl: B
 }
 
 /** 展開大白板的 4 個主欄;卡住置頂在進行中。 */
-const COLUMNS: Array<{ key: string; label: string; en: string; match: (i: BoardItem) => boolean }> = [
-  { key: 'todo', label: '待辦', en: 'TODO', match: i => i.status === 'todo' },
-  { key: 'assigned', label: '已指派', en: 'QUEUED', match: i => i.status === 'assigned' },
+/** 提議置頂在待辦;總管建議(狀態還是待辦)移到已指派欄並置頂。 */
+const COLUMNS: Array<{ key: string; label: string; en: string; match: (i: BoardItem) => boolean; pin?: (i: BoardItem) => boolean }> = [
+  { key: 'todo', label: '待辦', en: 'TODO', match: i => i.status === 'todo' && !(i.suggestion && !i.proposal), pin: i => !!i.proposal },
+  { key: 'assigned', label: '已指派', en: 'QUEUED', match: i => i.status === 'assigned' || (i.status === 'todo' && !!i.suggestion && !i.proposal), pin: i => !!i.suggestion },
   { key: 'doing', label: '進行中', en: 'ACTIVE', match: i => i.status === 'doing' || i.status === 'stuck' },
   { key: 'review', label: '待驗收', en: 'REVIEW', match: i => i.status === 'review' },
 ];
@@ -294,6 +353,11 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
   const [doneOpen, setDoneOpen] = useState(false);
   const [doneAll, setDoneAll] = useState(false);
   const [shelfOpen, setShelfOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [err, setErr] = useState('');
+  const setProject = (patch: Partial<BoardProjectSettings>) => { setErr(''); window.nexus.boardSetProject(project.id, patch).catch(e => setErr(errText(e))); };
+  const active = items.filter(i => i.status === 'assigned' || i.status === 'doing').length;
+  const full = active >= project.limit;
   const live = onlyPending ? items.filter(needsUser) : items;
   const done = items.filter(i => i.status === 'done').sort((a, b) => b.updatedAt - a.updatedAt);
   const shelved = items.filter(i => i.status === 'shelved');
@@ -301,27 +365,41 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
   const count = (s: BoardStatus) => items.filter(i => i.status === s).length;
   const card = (i: BoardItem) => <Card key={i.id} item={i} all={all} project={project} agents={agents} now={ctl.now} ctl={ctl} onOpenAgent={onOpenAgent} />;
   return (
-    <section className={`bd-proj ${folded ? 'folded' : ''}`} data-project={project.id}>
+    <section className={`bd-proj ${folded ? 'folded' : ''} ${project.paused ? 'paused' : ''}`} data-project={project.id}>
       <header className="bd-proj-head">
         <button className="ghost bd-fold" onClick={() => setFolded(v => !v)} title={folded ? '展開這個專案' : '收合這個專案'} aria-expanded={!folded}>{folded ? '▸' : '▾'}</button>
         <span className="bd-proj-title" title={project.id}>{project.name}</span>
         {stuck > 0 && <span className="bd-pill bad">卡住 {stuck}</span>}
         {folded && <span className="bd-proj-sum">待辦 {count('todo')} · 已指派 {count('assigned')} · 進行 {count('doing')} · 驗收 {count('review')}</span>}
+        <span className={`bd-pill load ${full ? 'full' : ''}`} title={`同時進行(已指派 + 進行中)${active} 項,上限 ${project.limit}${full ? ':已滿,總管不會再派新的' : ''}`}>進行 {active}/{project.limit}</span>
         <span className="bd-proj-members">
           {project.members.map(m => {
             const a = agents.find(x => x.id === m.id);
             return <Hex key={m.id} name={m.name} backend={m.backend} state={a?.state ?? m.state} size={24} title={`${m.name}|${BACKEND_LABEL[m.backend as keyof typeof BACKEND_LABEL] ?? m.backend}|${STATE_LABEL[(a?.state ?? m.state) as keyof typeof STATE_LABEL] ?? m.state}|${m.source === 'auto' ? '工作目錄自動納入' : '手動加入'}`} />;
           })}
+          <button className={`bd-members-btn ${membersOpen ? 'on' : ''}`} onClick={() => setMembersOpen(v => !v)} title="管理專案成員(總管只會在成員裡挑人)" aria-expanded={membersOpen}>+</button>
         </span>
-        {/* 右邊保留給第二階段的管理模式切換、暫停開關與進行上限 */}
         <span className="spacer" />
+        <span className="bd-mode" role="group" aria-label="管理模式">
+          <button className={`m-user ${project.mode === 'user' ? 'on' : ''}`} onClick={() => { if (project.mode !== 'user') setProject({ mode: 'user' }); }} title="使用者管理:總管只提建議(提議、建議派給誰),新增、派出、驗收由你按">使用者管理</button>
+          <button className={`m-shared ${project.mode === 'shared' ? 'on' : ''}`} onClick={() => { if (project.mode !== 'shared') setProject({ mode: 'shared' }); }} title="共同管理:總管和你權限相同,可以直接新增、派出、驗收(你隨時可以推翻)">共同管理</button>
+        </span>
+        <button className={`bd-pause ${project.paused ? 'on' : ''}`} onClick={() => setProject(project.paused ? { paused: false } : { paused: true, pauseReason: '' })} title={project.paused ? '恢復運作' : '暫停這個專案的白板:總管不分派、不收到通知'}>{project.paused ? '▶ 已暫停' : '⏸ 暫停'}</button>
         <button className="bd-add" onClick={() => ctl.setDrawer({ kind: 'new', projectId: project.id })} title={`在「${project.name}」新增項目`}>+ 新增</button>
       </header>
+      {project.paused && (
+        <div className={`bd-banner ${project.pauseReason ? 'auto' : ''}`}>
+          <span>{project.pauseReason ? `⚠ 已自動暫停:${project.pauseReason},請確認後恢復` : '⏸ 本專案白板已暫停(不分派、不通知總管)'}</span>
+          <button onClick={() => setProject({ paused: false })}>恢復運作</button>
+        </div>
+      )}
+      {membersOpen && <MembersPanel project={project} agents={agents} onSet={setProject} onClose={() => setMembersOpen(false)} />}
+      {err && <div className="bd-err bd-proj-err">{err}</div>}
       {!folded && (
         <>
           <div className={`bd-cols ${doneOpen ? 'done-open' : ''}`}>
             {COLUMNS.map(c => {
-              const list = sortItems(live.filter(c.match));
+              const list = sortItems(live.filter(c.match)).sort((a, b) => Number(!!c.pin?.(b)) - Number(!!c.pin?.(a)));
               return (
                 <div key={c.key} className={`bd-col c-${c.key}`} data-col={c.key}>
                   <div className="bd-col-head"><span>{c.label}</span><em>{c.en}</em><b>{list.length}</b></div>
@@ -357,9 +435,50 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
   );
 }
 
+/**
+ * 專案成員管理(原地展開在標題列下方):列出面板上所有最上層節點。
+ * 工作目錄自動納入的標「自動」,取消勾選就記進移出名單;其他節點勾選就手動加入。
+ */
+function MembersPanel({ project, agents, onSet, onClose }: { project: BoardProject; agents: AgentInfo[]; onSet: (p: Partial<BoardProjectSettings>) => void; onClose: () => void }) {
+  const tops = agents.filter(a => !a.parentId).sort((a, b) => a.name.localeCompare(b.name));
+  const toggle = (a: AgentInfo) => {
+    const member = project.members.find(m => m.id === a.id);
+    const auto = member?.source === 'auto' || project.removeMembers.includes(a.id);
+    const on = !!member;
+    if (auto) onSet({ removeMembers: on ? [...project.removeMembers, a.id] : project.removeMembers.filter(x => x !== a.id), addMembers: project.addMembers.filter(x => x !== a.id) });
+    else onSet({ addMembers: on ? project.addMembers.filter(x => x !== a.id) : [...project.addMembers, a.id] });
+  };
+  return (
+    <div className="bd-members">
+      <div className="bd-members-head"><b>專案成員</b><span className="bd-note">總管只會在成員裡挑人;自動 = 工作目錄在這個專案裡</span><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉成員管理">✕</button></div>
+      <div className="bd-members-list">
+        {tops.map(a => {
+          const member = project.members.find(m => m.id === a.id);
+          const auto = member?.source === 'auto' || project.removeMembers.includes(a.id);
+          return (
+            <label key={a.id} className={`bd-member ${member ? 'on' : ''}`} data-agent={a.id}>
+              <input type="checkbox" checked={!!member} onChange={() => toggle(a)} />
+              <Hex name={a.name} backend={a.backend} state={a.state} size={18} />
+              <span className="bd-member-name">{a.name}</span>
+              {auto && <em>自動</em>}
+              <span className={`bd-pick-state s-${a.state}`}>{STATE_LABEL[a.state]}</span>
+            </label>
+          );
+        })}
+        {tops.length === 0 && <span className="bd-note">面板上還沒有節點</span>}
+      </div>
+    </div>
+  );
+}
+
 /** 展開的大白板:蓋住左側主面板,保留頂部列、右側欄與底部紀錄。 */
 export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl; agents: AgentInfo[]; onClose: () => void; onOpenAgent: (id: string) => void }) {
   const [onlyPending, setOnlyPending] = useState(false);
+  // 全域選項:打開大白板時讀一次(主行程不推送,改了以回傳值為準)
+  const [opts, setOpts] = useState<{ chiefPower: boolean; notifySilenced: boolean } | null>(null);
+  const [optErr, setOptErr] = useState('');
+  useEffect(() => { void window.nexus.boardOptions().then(setOpts).catch(() => {}); }, []);
+  const setOptions = (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   const projects = allProjects(ctl.state);
   // 有項目的專案排前面,沒有項目的(只是節點的工作目錄)排後面、預設收合
@@ -369,8 +488,17 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     <div className="bd-full" role="region" aria-label="總任務白板">
       <div className="bd-toolbar">
         <span className="bd-full-title">總任務白板 <em>BOARD</em></span>
-        <button className={`bd-toggle ${onlyPending ? 'on' : ''}`} onClick={() => setOnlyPending(v => !v)} title="只顯示待驗收與卡住的項目">只看待處理{ctl.pending ? ` ${ctl.pending}` : ''}</button>
+        <button className={`bd-toggle ${onlyPending ? 'on' : ''}`} onClick={() => setOnlyPending(v => !v)} title="只顯示等你處理的項目(提議、總管建議、待驗收、卡住)">只看待處理{ctl.pending ? ` ${ctl.pending}` : ''}</button>
         <span className="spacer" />
+        {opts?.notifySilenced && (
+          <span className="bd-silenced">通知總管已暫停(一小時內超過上限)<button onClick={() => setOptions({ resumeNotify: true })}>恢復通知總管</button></span>
+        )}
+        {opts && (
+          <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
+            <input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點
+          </label>
+        )}
+        {optErr && <span className="bd-err">{optErr}</span>}
         <button className="bd-add" onClick={() => ctl.setDrawer({ kind: 'new' })} title="新增白板項目">+ 新增</button>
         <button className="ghost bd-close" onClick={onClose} title="收合大白板(Esc)" aria-label="收合大白板">✕</button>
       </div>
@@ -445,7 +573,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
   const [title, setTitle] = useState(item.title);
   const [body, setBody] = useState(item.body);
   const [err, setErr] = useState('');
-  const [mode, setMode] = useState<'' | 'assign' | 'reject'>('');
+  const [mode, setMode] = useState<'' | 'assign' | 'reassign' | 'reject'>('');
   const [confirmDel, setConfirmDel] = useState(false);
   const project = state.projects.find(p => p.id === item.projectId);
   const assignee = item.assigneeId ? agents.find(a => a.id === item.assigneeId) : undefined;
@@ -456,7 +584,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
   const save = () => { if (dirty) void run(() => window.nexus.boardUpdate(item.id, { title, body })); };
   const doing = item.status === 'doing';
   return (
-    <aside className={`bd-drawer st-${item.status}`} role="dialog" aria-label={`白板項目 #${item.seq}`}>
+    <aside className={`bd-drawer st-${item.status} ${item.proposal ? 'proposal' : item.suggestion ? 'suggest' : ''}`} role="dialog" aria-label={`白板項目 #${item.seq}`}>
       <div className="bd-drawer-head">
         <span className="bd-seq">#{item.seq}</span>
         <span className="bd-status">{statusText(item)}</span>
@@ -465,6 +593,24 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
         <button className="ghost" onClick={() => ctl.setDrawer(null)} aria-label="關閉">✕</button>
       </div>
       <div className="bd-drawer-body">
+        {(item.proposal || item.suggestion) && (
+          <div className="bd-drawer-pending">
+            <ProposalBy item={item} agents={agents} />
+            {!item.proposal && <SuggestBox item={item} agents={agents} />}
+            <div className="bd-actions">
+              {item.proposal && <>
+                <button className="bd-go" onClick={() => void run(() => window.nexus.boardAcceptProposal(item.id))}>✓ 上白板</button>
+                <button className="bd-no" onClick={() => void run(async () => { await window.nexus.boardDeclineProposal(item.id); ctl.setDrawer(null); })}>✕ 婉拒</button>
+              </>}
+              {!item.proposal && item.suggestion && <>
+                <button className="bd-go" disabled={blocked.length > 0} onClick={() => void run(() => window.nexus.boardDispatchSuggestion(item.id))}>▶ 派出</button>
+                <button className="bd-assign" onClick={() => setMode('reassign')}>換人 ▾</button>
+                <button onClick={() => void run(() => window.nexus.boardSkipSuggestion(item.id))}>略過</button>
+              </>}
+            </div>
+            {mode === 'reassign' && <><AssignPicker item={item} project={project} agents={agents} onPick={id => window.nexus.boardDispatchSuggestion(item.id, id)} onDone={e => { setMode(''); setErr(e ?? ''); }} /><div className="bd-actions"><button onClick={() => setMode('')}>取消</button></div></>}
+          </div>
+        )}
         <label className="bd-field">標題
           <input value={title} onChange={e => setTitle(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } }} maxLength={120} />
         </label>
@@ -503,7 +649,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
           ? <button className="ghost bd-del" onClick={() => void run(async () => { await window.nexus.boardRemove(item.id); ctl.setDrawer(null); })}>再按一次確認刪除</button>
           : <button className="ghost bd-del" disabled={doing} onClick={() => setConfirmDel(true)} title={doing ? '進行中的項目要先在節點的對話中斷' : '刪除(紀錄保留)'}>刪除</button>}
         <span className="spacer" />
-        {item.status !== 'done' && item.status !== 'review' && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'done'))} title="不經驗收,直接標成完成">標成完成</button>}
+        {item.status !== 'done' && item.status !== 'review' && !item.proposal && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'done'))} title="不經驗收,直接標成完成">標成完成</button>}
         {item.status === 'review' && <button className="bd-ok" onClick={() => void run(() => window.nexus.boardAccept(item.id))}>✓ 驗收</button>}
         {(item.status === 'review' || item.status === 'done') && item.assigneeId && mode !== 'reject' && <button className="bd-no" onClick={() => setMode('reject')}>{item.status === 'done' ? '✕ 退回重做' : '✕ 退回'}</button>}
       </div>
@@ -581,7 +727,7 @@ export function SideTabs({ tab, onTab, taskCount, pending }: { tab: 'tasks' | 'b
   return (
     <span className="bd-tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'tasks'} className={tab === 'tasks' ? 'on' : ''} onClick={() => onTab('tasks')} title="主控台的任務(每句指令一筆)">任務{taskCount ? <em>{taskCount}</em> : null}</button>
-      <button role="tab" aria-selected={tab === 'board'} className={`bd-tab-board ${tab === 'board' ? 'on' : ''}`} onClick={() => onTab('board')} title={pending ? `總任務白板:${pending} 項等你處理(待驗收、卡住)` : '總任務白板'}>白板{pending ? <b className="bd-badge">●{pending}</b> : null}</button>
+      <button role="tab" aria-selected={tab === 'board'} className={`bd-tab-board ${tab === 'board' ? 'on' : ''}`} onClick={() => onTab('board')} title={pending ? `總任務白板:${pending} 項等你處理(提議、總管建議、待驗收、卡住)` : '總任務白板'}>白板{pending ? <b className="bd-badge">●{pending}</b> : null}</button>
     </span>
   );
 }

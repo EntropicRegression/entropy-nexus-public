@@ -211,3 +211,65 @@ button.bd-add { padding: 2px 10px; font-size: 12px; color: var(--accent); border
 @media (prefers-reduced-motion: reduce) {
   .bd-full, .bd-drawer { animation: none; }
 }
+
+/* ---- 第二階段:總管接手 ---- */
+/* 提議:1px 橘色虛線外框,一眼分出「還沒正式上白板」 */
+.bd-card.proposal { border: 1px dashed rgba(245, 158, 11, 0.75); border-left: 3px dashed var(--bd-review); background: rgba(245, 158, 11, 0.04); }
+.bd-card.proposal .bd-status, .bd-card.suggest .bd-status { color: var(--bd-review); }
+/* 總管建議:橘色左條(等你按派出) */
+.bd-card.suggest { border-left-color: var(--bd-review); background: linear-gradient(90deg, rgba(245, 158, 11, 0.07), var(--bd-card) 60%); }
+.bd-proposal-by { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #fcd34d; }
+.bd-suggest { display: flex; flex-direction: column; gap: 3px; padding: 5px 7px; border: 1px solid rgba(245, 158, 11, 0.4); background: rgba(6, 12, 20, 0.6); }
+.bd-suggest-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11.5px; min-width: 0; }
+.bd-suggest-who { color: var(--text); white-space: nowrap; }
+.bd-suggest-arrow { color: var(--bd-review); font: 600 11px var(--mono); white-space: nowrap; }
+.bd-suggest-state { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
+.bd-suggest-state.s-working, .bd-suggest-state.s-planning { color: var(--accent); }
+.bd-suggest-state.s-awaiting { color: var(--warn); }
+.bd-suggest-state.s-error, .bd-suggest-state.s-lost, .bd-suggest-state.s-gone { color: var(--bad); }
+.bd-suggest-reason { font-size: 11px; line-height: 1.45; color: #a9c6cf; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+button.bd-go { color: var(--accent); border-color: var(--accent); background: rgba(63, 216, 230, 0.1); }
+button.bd-go:hover { background: rgba(63, 216, 230, 0.2); }
+.bd-chief-tag { flex: none; padding: 0 5px; font: 10.5px var(--mono); line-height: 15px; color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.08); }
+.bd-drawer.proposal, .bd-drawer.suggest { border-top-color: var(--bd-review); }
+.bd-drawer-pending { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.04); }
+
+/* 專案標題列:進行上限、成員 [+]、管理模式、暫停 */
+.bd-proj-head { flex-wrap: wrap; row-gap: 6px; }
+.bd-pill.load { color: #94a3b8; border-color: rgba(100, 116, 139, 0.6); }
+.bd-pill.load.full { color: var(--bd-review); border-color: rgba(245, 158, 11, 0.7); background: rgba(245, 158, 11, 0.1); }
+.bd-proj-members { align-items: center; }
+.bd-proj-members:empty { display: inline-flex; }
+button.bd-members-btn { width: 22px; height: 22px; padding: 0; font: 600 13px var(--mono); line-height: 20px; color: var(--dim); background: none; border: 1px dashed var(--line); }
+button.bd-members-btn:hover, button.bd-members-btn.on { color: var(--accent); border-style: solid; }
+.bd-mode { display: inline-flex; flex: none; }
+.bd-mode button { padding: 2px 10px; font-size: 12px; color: var(--dim); background: none; border: 1px solid var(--line-soft); border-radius: 0; }
+.bd-mode button + button { border-left: none; }
+.bd-mode button.m-user.on { color: var(--accent); border-color: var(--accent); background: rgba(34, 211, 238, 0.1); }
+.bd-mode button.m-shared.on { color: var(--bd-done); border-color: var(--bd-done); background: rgba(34, 197, 94, 0.1); }
+button.bd-pause { flex: none; padding: 2px 10px; font-size: 12px; color: var(--dim); background: none; border: 1px solid var(--line-soft); }
+button.bd-pause.on { color: #fb923c; border-color: rgba(251, 146, 60, 0.75); background: rgba(251, 146, 60, 0.1); }
+.bd-proj.paused { border-color: rgba(100, 116, 139, 0.5); }
+.bd-proj.paused .bd-cols, .bd-proj.paused .bd-shelf { opacity: 0.6; }
+.bd-banner { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 3px 14px; font-size: 12px; color: #fdba74; background: rgba(251, 146, 60, 0.08); border-bottom: 1px solid rgba(251, 146, 60, 0.35); }
+.bd-banner.auto { color: #fca5a5; background: rgba(239, 68, 68, 0.1); border-bottom-color: rgba(239, 68, 68, 0.45); }
+.bd-banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bd-banner button { flex: none; padding: 1px 10px; font-size: 11.5px; color: var(--accent); border-color: var(--line); }
+.bd-proj-err { margin: 6px 12px 0; }
+.bd-members { padding: 8px 14px 10px; border-bottom: 1px solid var(--line-soft); background: rgba(6, 12, 20, 0.6); }
+.bd-members-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.bd-members-head b { font: 600 12px var(--mono); letter-spacing: 1px; color: var(--accent); }
+.bd-members-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 10px; }
+.bd-member { display: flex; align-items: center; gap: 6px; padding: 3px 6px; font-size: 12px; border: 1px solid transparent; cursor: pointer; }
+.bd-member:hover { background: rgba(63, 216, 230, 0.06); }
+.bd-member.on { border-color: var(--line-soft); }
+.bd-member input { accent-color: var(--accent); margin: 0; }
+.bd-member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-member em { font-style: normal; font: 10.5px var(--mono); color: var(--bd-done); border: 1px solid rgba(34, 197, 94, 0.45); padding: 0 4px; }
+
+/* 大白板工具列的全域選項 */
+.bd-option { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+.bd-option input { accent-color: var(--bd-done); margin: 0; }
+.bd-silenced { display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px 2px 10px; font-size: 12px; color: var(--bd-review); border: 1px solid rgba(245, 158, 11, 0.6); background: rgba(245, 158, 11, 0.08); white-space: nowrap; }
+.bd-silenced button { padding: 1px 8px; font-size: 11.5px; color: var(--bd-review); border-color: rgba(245, 158, 11, 0.6); }
+.bd-toolbar .bd-err { padding: 2px 8px; }

@@ -1,0 +1,201 @@
+// 驗收:總任務白板第二階段的畫面(假資料模式,由 tests/board-ui2.sh 啟動)。
+// 假資料的總管不會呼叫 MCP 工具,總管與節點的操作改用只在測試模式才有的 window.nexus.boardTest(src/main/index.ts)。
+// - 提議卡:虛線橘框、置頂在待辦、「X 提議」,「✓ 上白板」「✕ 婉拒」;詳情抽屜也有。
+// - 總管建議卡:排在已指派欄頂端,「總管 建議 → X」與理由,「▶ 派出」「換人 ▾」「略過」。
+// - 專案標題列:管理模式切換、暫停與橫幅(手動、自動暫停原因)、進行 n/上限、成員 [+] 的加入與移出。
+// - 總管派/總管驗小標;大白板工具列的「總管可以喚醒/休眠節點」與「恢復通知總管」。
+(async () => {
+  const log = (...a) => console.log('[test]', ...a);
+  let bad = 0;
+  const ok = (cond, what, extra = '') => { if (!cond) bad++; log(cond ? '通過' : '不符', what + (cond || !extra ? '' : ` → ${String(extra).slice(0, 300)}`)); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (what, fn, timeout = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(150); } throw new Error(`等不到:${what}`); };
+  // 先等開啟動畫(大白板、抽屜約 0.2 秒)跑完再截圖
+  const shot = async name => { await wait(400); document.title = `SHOT:${name}`; await wait(900); document.title = 'Entropy Nexus'; await wait(100); };
+  const btn = (root, text) => root && [...root.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text));
+  const st = () => window.nexus.boardState();
+  const item = async id => (await st()).items.find(i => i.id === id);
+  const proj = async id => (await st()).projects.find(p => p.id === id);
+  const T = window.nexus.boardTest;
+  try {
+    ok(typeof T === 'function', '測試模式有 boardTest');
+    await window.nexus.setAutopilot(false);
+    const cwd = window.__TEST_CWD__;
+    const mk = (name, dir, backend = 'claude') => window.nexus.createAgent({ name, character: '', model: '', backend, cwd: `${cwd}\\${dir}`, permissionMode: 'auto' });
+    const H = await mk('Hestia', 'command'), A = await mk('Imare', 'anima'), B = await mk('Hagemi', 'anima', 'codex'), C = await mk('Calliope', 'nexus-ui', 'antigravity');
+    await until('節點待命', async () => (await window.nexus.getSnapshot()).agents.filter(x => x.state === 'idle').length >= 4);
+    const s0 = await until('專案', async () => { const s = await st(); return s.projects.some(p => p.name === 'anima') && s.projects.some(p => p.name === 'nexus-ui') ? s : null; });
+    const pA = s0.projects.find(p => p.name === 'anima');
+    const chief = { actorId: H.id, actorName: 'Hestia' };
+
+    // 使用者管理(預設):總管新增 → 提議;節點提議;總管分派 → 建議
+    const P1 = await T('chiefCreate', { ...chief, input: { projectId: pA.id, title: '補上匯出失敗的錯誤提示', priority: 'high' } });
+    const P2 = await T('nodePropose', { actorId: A.id, actorName: 'Imare', input: { projectId: pA.id, title: '把舊的拆層腳本改成可重用的模組' } });
+    ok(!!P1.proposal && !!P2.proposal, '使用者管理時總管新增與節點提議都是提議');
+    const S1 = await window.nexus.boardCreate({ projectId: pA.id, title: '補完立繪遮罩邊緣羽化修正', body: '〔測試執行:90000〕' });
+    const S2 = await window.nexus.boardCreate({ projectId: pA.id, title: '實作眨眼與嘴型權重曲線', body: '〔測試執行:90000〕', priority: 'low' });
+    const S3 = await window.nexus.boardCreate({ projectId: pA.id, title: '整理參數命名' });
+    await T('chiefAssign', { ...chief, id: S1.id, agentId: A.id, reason: 'Imare 剛完成上一輪,而且熟悉遮罩這塊' });
+    await T('chiefAssign', { ...chief, id: S2.id, agentId: A.id, reason: '同一個模組' });
+    await T('chiefAssign', { ...chief, id: S3.id, agentId: B.id, reason: '' });
+    ok((await item(S1.id)).suggestion?.agentId === A.id && (await item(S1.id)).status === 'todo', '使用者管理時總管分派變成建議(狀態仍是待辦)');
+
+    // 右側欄「待處理」:提議與建議都在,附主要按鈕
+    const tab = await until('白板分頁', async () => document.querySelector('.bd-tab-board'));
+    ok(/白板●5/.test(tab.textContent.replace(/\s/g, '')), '等你處理的筆數包含提議與建議(5)', tab.textContent);
+    tab.click();
+    await until('白板清單', async () => document.querySelector('.bd-side'));
+    btn(document.querySelector('.bd-filter'), '待處理').click();
+    await wait(300);
+    const side = id => document.querySelector(`.bd-side [data-item="${id}"]`);
+    ok(!!btn(side(P1.id), '✓ 上白板') && !!btn(side(P2.id), '✕ 婉拒') && !!btn(side(S1.id), '▶ 派出') && !!btn(side(S3.id), '略過'), '待處理清單列出提議與建議,附主要按鈕');
+    ok(!btn(side(P1.id), '指派'), '提議不能指派(沒有指派按鈕)');
+    await shot('board2-side');
+
+    // 大白板:提議置頂在待辦、建議在已指派欄頂端
+    btn(document.querySelector('.bd-side .tasks-title'), '⤢').click();
+    const full = await until('大白板', async () => document.querySelector('.bd-full'));
+    const sec = () => full.querySelector(`[data-project="${CSS.escape(pA.id)}"]`);
+    const colOf = id => full.querySelector(`[data-item="${id}"]`)?.closest('[data-col]')?.getAttribute('data-col');
+    const firstIn = col => sec().querySelector(`[data-col="${col}"] .bd-card`)?.getAttribute('data-item');
+    ok(colOf(P1.id) === 'todo' && colOf(P2.id) === 'todo' && [P1.id, P2.id].includes(firstIn('todo')), '提議置頂在待辦', JSON.stringify({ p1: colOf(P1.id), first: firstIn('todo') }));
+    ok(colOf(S1.id) === 'assigned' && colOf(S3.id) === 'assigned', '總管建議移到已指派欄', JSON.stringify({ s1: colOf(S1.id), s3: colOf(S3.id) }));
+    const p1c = full.querySelector(`[data-item="${P1.id}"]`);
+    ok(p1c.classList.contains('proposal') && getComputedStyle(p1c).borderTopStyle === 'dashed' && p1c.querySelector('.bd-proposal-by')?.textContent.includes('Hestia'), '提議卡:虛線框、標示 Hestia 提議', p1c.textContent);
+    const s1c = full.querySelector(`[data-item="${S1.id}"]`);
+    const sg = s1c.querySelector('.bd-suggest')?.textContent ?? '';
+    ok(sg.includes('Hestia') && sg.includes('建議 →') && sg.includes('Imare') && sg.includes('待命') && sg.includes('熟悉遮罩'), '建議卡:總管 建議 → 承辦(狀態)與理由', sg);
+    await shot('board2-full');
+
+    // 提議:上白板、婉拒
+    btn(p1c, '✓ 上白板').click();
+    await until('P1 上白板', async () => { const x = await item(P1.id); return x && !x.proposal; }, 5000);
+    btn(full.querySelector(`[data-item="${P2.id}"]`), '✕ 婉拒').click();
+    await until('P2 婉拒', async () => !(await item(P2.id)), 5000);
+    await wait(300);
+    ok(colOf(P1.id) === 'todo' && !full.querySelector(`[data-item="${P1.id}"]`).classList.contains('proposal') && !full.querySelector(`[data-item="${P2.id}"]`), '上白板後變成一般待辦卡;婉拒後從白板消失');
+
+    // 建議:派出、換人、略過
+    btn(full.querySelector(`[data-item="${S1.id}"]`), '▶ 派出').click();
+    await until('S1 派給 Imare', async () => { const x = await item(S1.id); return x.assigneeId === A.id && !x.suggestion && (x.status === 'assigned' || x.status === 'doing'); }, 5000);
+    ok(true, '「▶ 派出」照建議派給 Imare');
+    const s2c = full.querySelector(`[data-item="${S2.id}"]`);
+    btn(s2c, '換人').click();
+    const pick = await until('換人選單', async () => s2c.querySelector('.bd-pick'));
+    [...pick.querySelectorAll('.bd-pick-row')].find(r => r.textContent.includes('Hagemi')).click();
+    await until('S2 改派 Hagemi', async () => { const x = await item(S2.id); return x.assigneeId === B.id && !x.suggestion; }, 5000);
+    ok(true, '「換人 ▾」改派給 Hagemi');
+    btn(full.querySelector(`[data-item="${S3.id}"]`), '略過').click();
+    await until('S3 略過', async () => { const x = await item(S3.id); return x && !x.suggestion && x.status === 'todo'; }, 5000);
+    await wait(300);
+    ok(colOf(S3.id) === 'todo', '「略過」後回到待辦欄');
+    ok(!full.querySelector(`[data-item="${S1.id}"] .bd-chief-tag`), '使用者按派出的卡片沒有「總管派」');
+
+    // 進行 n/上限:S1、S2 都在跑 → 2/4;上限改 2 → 已滿(橘)
+    await until('兩項進行中', async () => (await st()).items.filter(i => i.projectId === pA.id && (i.status === 'assigned' || i.status === 'doing')).length === 2, 10000);
+    await wait(300);
+    const load = () => sec().querySelector('.bd-pill.load');
+    ok(load()?.textContent === '進行 2/4' && !load().classList.contains('full'), '進行上限徽章 2/4', load()?.textContent);
+    await window.nexus.boardSetProject(pA.id, { limit: 2 });
+    await until('上限 2', async () => load()?.textContent === '進行 2/2', 5000);
+    ok(load().classList.contains('full'), '達到上限時徽章變橘');
+    await window.nexus.boardSetProject(pA.id, { limit: 4 });
+
+    // 管理模式:切到共同管理
+    btn(sec().querySelector('.bd-mode'), '共同管理').click();
+    await until('共同管理', async () => (await proj(pA.id)).mode === 'shared', 5000);
+    await wait(200);
+    ok(sec().querySelector('.bd-mode .m-shared').classList.contains('on') && !sec().querySelector('.bd-mode .m-user').classList.contains('on'), '管理模式切到共同管理(綠)');
+    // 共同管理:總管直接派 → 總管派;做完後總管驗收 → 總管驗
+    const K = await window.nexus.boardCreate({ projectId: pA.id, title: '修正匯出 PSD 圖層順序錯位', body: '〔測試執行:1500〕' });
+    await T('chiefAssign', { ...chief, id: K.id, agentId: C.id, reason: 'Calliope 有空' });
+    const tagged = await until('總管派小標', async () => full.querySelector(`[data-item="${K.id}"] .bd-chief-tag`), 5000).catch(() => null);
+    ok(tagged?.textContent === '總管派', '共同管理時總管直接派出,卡片有「總管派」');
+    await shot('board2-shared');
+    await until('K 待驗收', async () => (await item(K.id)).status === 'review', 30000);
+    await T('chiefAccept', { ...chief, id: K.id });
+    await until('K 完成', async () => (await item(K.id)).status === 'done', 5000);
+    sec().querySelector('.bd-col-strip')?.click();
+    const doneTag = await until('總管驗小標', async () => sec().querySelector(`[data-col="done"] [data-item="${K.id}"] .bd-chief-tag`), 5000).catch(() => null);
+    ok(doneTag?.textContent === '總管驗', '總管驗收的完成卡有「總管驗」');
+    btn(sec().querySelector('.bd-mode'), '使用者管理').click();
+    await until('使用者管理', async () => (await proj(pA.id)).mode === 'user', 5000);
+
+    // 暫停:手動 → 橫幅 → 恢復運作
+    btn(sec().querySelector('.bd-proj-head'), '⏸ 暫停').click();
+    const banner = await until('暫停橫幅', async () => sec().querySelector('.bd-banner'), 5000);
+    ok(banner.textContent.includes('本專案白板已暫停') && !banner.classList.contains('auto') && !!btn(sec().querySelector('.bd-proj-head'), '▶ 已暫停'), '手動暫停:橫幅與「▶ 已暫停」');
+    await shot('board2-paused');
+    btn(banner, '恢復運作').click();
+    await until('恢復', async () => !sec().querySelector('.bd-banner') && !(await proj(pA.id)).paused, 5000);
+    ok(true, '「恢復運作」解除暫停');
+    // 自動暫停(防呆):顯示原因
+    await window.nexus.boardSetProject(pA.id, { paused: true, pauseReason: `項目 #${S3.seq}「整理參數命名」已經派過 3 次` });
+    const auto = await until('自動暫停橫幅', async () => sec().querySelector('.bd-banner.auto'), 5000);
+    ok(auto.textContent.includes('已自動暫停') && auto.textContent.includes('已經派過 3 次'), '自動暫停橫幅寫出原因', auto.textContent);
+    await shot('board2-autopause');
+    btn(auto, '恢復運作').click();
+    await until('恢復', async () => !(await proj(pA.id)).paused, 5000);
+
+    // 成員 [+]:Imare 是自動成員,取消就移出;Hestia 不是成員,勾選就加入
+    sec().querySelector('.bd-members-btn').click();
+    const panel = await until('成員面板', async () => sec().querySelector('.bd-members'), 5000);
+    const row = id => panel.querySelector(`[data-agent="${id}"]`);
+    ok(row(A.id)?.querySelector('em')?.textContent === '自動' && row(A.id).querySelector('input').checked && !row(H.id).querySelector('input').checked && !row(H.id).querySelector('em'), '成員面板:自動成員已勾選並標「自動」,其他節點未勾選');
+    row(H.id).querySelector('input').click();
+    await until('Hestia 加入', async () => { const p = await proj(pA.id); return p.addMembers.includes(H.id) && p.members.some(m => m.id === H.id && m.source === 'manual'); }, 5000);
+    row(A.id).querySelector('input').click();
+    await until('Imare 移出', async () => { const p = await proj(pA.id); return p.removeMembers.includes(A.id) && !p.members.some(m => m.id === A.id); }, 5000);
+    await wait(300);
+    ok(sec().querySelectorAll('.bd-proj-members .bd-hex').length === 2 && !!row(A.id).querySelector('em') && !row(A.id).querySelector('input').checked, '手動加入 Hestia、移出 Imare(仍標「自動」可以再勾回)');
+    await shot('board2-members');
+    row(A.id).querySelector('input').click();
+    await until('Imare 回來', async () => { const p = await proj(pA.id); return !p.removeMembers.includes(A.id) && p.members.some(m => m.id === A.id); }, 5000);
+    ok(true, '再勾回自動成員');
+    btn(panel, '✕').click();
+
+    // 全域選項
+    const optBox = await until('總管權限選項', async () => full.querySelector('.bd-option input'), 5000);
+    ok(optBox.checked === true, '「總管可以喚醒/休眠節點」預設開啟');
+    optBox.click();
+    await until('關閉總管權限', async () => (await window.nexus.boardOptions()).chiefPower === false, 5000);
+    await until('勾選框跟著取消', async () => full.querySelector('.bd-option input')?.checked === false, 5000);
+    ok(true, '關閉「總管可以喚醒/休眠節點」');
+    full.querySelector('.bd-option input').click();
+    await until('開啟總管權限', async () => (await window.nexus.boardOptions()).chiefPower === true, 5000);
+    await T('silenceNotify', {});
+    btn(full.querySelector('.bd-toolbar'), '✕').click();
+    await wait(200);
+    document.querySelector('.bd-top').click();
+    const notice = await until('通知總管已暫停', async () => document.querySelector('.bd-full .bd-silenced'), 5000);
+    ok(notice.textContent.includes('通知總管已暫停'), '重新打開大白板時讀到「通知總管已暫停」');
+    await shot('board2-options');
+    btn(notice, '恢復通知總管').click();
+    await until('恢復通知', async () => !document.querySelector('.bd-full .bd-silenced') && !(await window.nexus.boardOptions()).notifySilenced, 5000);
+    ok(true, '「恢復通知總管」');
+
+    // 詳情抽屜:提議與建議的按鈕
+    const P3 = await T('chiefCreate', { ...chief, input: { projectId: pA.id, title: '匯出時顯示進度條', body: '大檔案匯出要看得到進度。' } });
+    const pc = await until('P3 卡片', async () => document.querySelector(`.bd-full [data-item="${P3.id}"]`), 5000);
+    pc.click();
+    const dr = await until('詳情抽屜', async () => document.querySelector('.bd-drawer.proposal'), 5000);
+    ok(!!btn(dr.querySelector('.bd-drawer-pending'), '✓ 上白板') && !!btn(dr.querySelector('.bd-drawer-pending'), '✕ 婉拒') && !btn(dr, '指派') && !btn(dr, '標成完成'), '提議的詳情:上白板、婉拒,沒有指派與標成完成');
+    await shot('board2-detail-proposal');
+    btn(dr.querySelector('.bd-drawer-pending'), '✓ 上白板').click();
+    await until('P3 上白板', async () => !(await item(P3.id)).proposal, 5000);
+    await T('chiefAssign', { ...chief, id: P3.id, agentId: B.id, reason: 'Hagemi 熟悉匯出流程' });
+    const dr2 = await until('建議的詳情', async () => document.querySelector('.bd-drawer.suggest'), 5000);
+    ok(dr2.querySelector('.bd-suggest')?.textContent.includes('Hagemi') && !!btn(dr2, '▶ 派出') && !!btn(dr2, '略過'), '建議的詳情:建議內容與派出、略過', dr2.textContent);
+    await shot('board2-detail-suggest');
+    btn(dr2, '略過').click();
+    await until('P3 略過', async () => !(await item(P3.id)).suggestion, 5000);
+
+    await window.nexus.interrupt(A.id).catch(() => {});
+    await window.nexus.interrupt(B.id).catch(() => {});
+    log(bad ? `有 ${bad} 項不符` : '全部通過');
+  } catch (err) {
+    log('失敗', err.stack ?? err.message);
+  }
+  await wait(300);
+  document.title = 'QUIT';
+})();
