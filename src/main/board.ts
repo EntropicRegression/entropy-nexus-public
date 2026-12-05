@@ -107,6 +107,23 @@ export class BoardService {
     return { items: this.list(), projects: await this.projects() };
   }
 
+  private agentSig = '';
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * 節點有變化(新增、刪除、改名、換工作目錄、狀態)時由 index.ts 呼叫:成員或狀態真的變了才在 1.5 秒後推送一次專案清單,
+   * 狀態更新很頻繁,合併成一次。
+   */
+  agentsChanged(): void {
+    const sig = this.d.agents().filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}|${a.name}|${a.state}|${a.character}`).sort().join(';');
+    if (sig === this.agentSig) return;
+    this.agentSig = sig;
+    if (this.refreshTimer) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      void this.projects().then(projects => this.d.broadcast({ boardProjects: projects })).catch(() => { /* 下次再推 */ });
+    }, 1500);
+  }
+
   /** 修改專案的白板設定(管理模式、暫停、上限、手動成員)。 */
   async setProject(projectId: string, patch: Partial<BoardProjectSettings>): Promise<BoardProject[]> {
     if (!projectId) throw new Error('沒有指定專案');
