@@ -30,8 +30,11 @@
 
     // 使用者管理(預設):總管新增 → 提議;節點提議;總管分派 → 建議
     const P1 = await T('chiefCreate', { ...chief, input: { projectId: pA.id, title: '補上匯出失敗的錯誤提示', priority: 'high' } });
-    const P2 = await T('nodePropose', { actorId: A.id, actorName: 'Imare', input: { projectId: pA.id, title: '把舊的拆層腳本改成可重用的模組' } });
-    ok(!!P1.proposal && !!P2.proposal, '使用者管理時總管新增與節點提議都是提議');
+    const P2 = await T('chiefCreate', { ...chief, input: { projectId: pA.id, title: '把舊的拆層腳本改成可重用的模組' } });
+    ok(!!P1.proposal && !!P2.proposal, '使用者管理時總管新增的是提議');
+    // 一般節點發布:兩種模式都直接上白板(不是提議)
+    const N1 = await T('nodeCreate', { actorId: A.id, actorName: 'Imare', input: { projectId: pA.id, title: '節點自己發布的待辦' } });
+    ok(!N1.proposal && N1.status === 'todo' && N1.createdBy?.name === 'Imare', '一般節點發布的待辦直接上白板', JSON.stringify({ proposal: N1.proposal, status: N1.status }));
     const S1 = await window.nexus.boardCreate({ projectId: pA.id, title: '補完立繪遮罩邊緣羽化修正', body: '〔測試執行:90000〕' });
     const S2 = await window.nexus.boardCreate({ projectId: pA.id, title: '實作眨眼與嘴型權重曲線', body: '〔測試執行:90000〕', priority: 'low' });
     const S3 = await window.nexus.boardCreate({ projectId: pA.id, title: '整理參數命名' });

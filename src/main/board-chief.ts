@@ -97,7 +97,7 @@ export class ChiefNotifier {
 function describe(prev: BoardItem | undefined, next: BoardItem, logText: string): string {
   if (next.proposal) return '';
   if (next.deleted) return prev && !prev.deleted ? '被使用者刪除' : '';
-  if (!prev) return '使用者發布了新項目';
+  if (!prev) return next.createdBy.kind === 'node' ? `${next.createdBy.name ?? '節點'} 發布了新項目` : '使用者發布了新項目';
   if (prev.proposal && !next.proposal) return '使用者讓提議上白板';
   if (prev.suggestion && !next.suggestion && next.status === prev.status) return `使用者略過你的建議(${prev.suggestion.agentName})`;
   // 派出與開工只是照計畫進行,不必叫總管起來看(否則總管自己派的每一筆都會回來佔掉每小時的額度)

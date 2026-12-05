@@ -352,14 +352,44 @@ export class BoardService {
     return this.create(x, chief, { proposal: s.mode !== 'shared' });
   }
 
-  /** 其他節點提議(只能提自己所屬的專案)。 */
-  async nodePropose(input: unknown, node: BoardActor): Promise<BoardItem> {
+  /**
+   * 其他節點發布待辦(只能發布到自己所屬的專案):兩種管理模式都直接上白板(2026-12-06 使用者裁示);
+   * 派給誰仍照管理模式(使用者管理時由使用者或總管的建議決定),所以節點發布時不能同時指派。
+   */
+  async nodeCreate(input: unknown, node: BoardActor): Promise<BoardItem> {
     const projectId = String(((input ?? {}) as Record<string, unknown>).projectId ?? '');
     const project = (await this.projects()).find(p => p.id === projectId);
-    if (!project || !project.members.some(m => m.id === node.id)) throw new Error('只能對自己所屬的專案提議');
+    if (!project || !project.members.some(m => m.id === node.id)) throw new Error('只能發布到自己所屬的專案');
+    if (project.paused) throw new Error(`這個專案的白板已暫停${project.pauseReason ? `(${project.pauseReason})` : ''},要等使用者恢復`);
     const x = { ...((input ?? {}) as Record<string, unknown>) };
     delete x.assigneeId;
-    return this.create(x, node, { proposal: true });
+    return this.create(x, node);
+  }
+
+  /**
+   * 節點修改自己發布或自己承辦的項目:標題、說明、優先度;自己發布、還沒開工(待辦或卡住)的可以擱置,擱置的可以恢復成待辦。
+   * 別人的項目不能動(2026-12-06 使用者裁示)。
+   */
+  async nodeUpdate(id: string, patch: Record<string, unknown>, node: BoardActor): Promise<BoardItem> {
+    const item = this.must(id);
+    const mine = !!node.id && item.createdBy.kind === 'node' && item.createdBy.id === node.id;
+    const assigned = !!node.id && item.assigneeId === node.id;
+    if (!mine && !assigned) throw new Error('只能修改自己發布或自己承辦的項目');
+    // 和發布一樣:要還是這個專案的成員,專案暫停時白板凍結到使用者恢復
+    const project = (await this.projects()).find(p => p.id === item.projectId);
+    if (!project || !project.members.some(m => m.id === node.id)) throw new Error('你已經不是這個專案的成員,不能修改它的項目');
+    if (project.paused) throw new Error(`這個專案的白板已暫停${project.pauseReason ? `(${project.pauseReason})` : ''},要等使用者恢復`);
+    // 等待專案資料時項目可能已被刪除或改變,重新取一次
+    const cur = this.must(id);
+    if (patch.status !== undefined) {
+      if (!mine) throw new Error('只有發布這個項目的節點可以擱置或恢復它');
+      if (patch.status === 'shelved' && cur.status !== 'todo' && cur.status !== 'stuck') throw new Error('只能擱置還沒開工的項目(待辦或卡住)');
+      if (patch.status === 'todo' && cur.status !== 'shelved') throw new Error('只有擱置的項目可以恢復成待辦');
+      if (patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('status 只能是 shelved(擱置)或 todo(恢復待辦)');
+    }
+    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, node);
+    if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, node);
+    return out;
   }
 
   /**
