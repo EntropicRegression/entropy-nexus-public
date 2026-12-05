@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
-import { ATTACHMENT_LABEL, attachmentKind, BACKEND_LABEL, STATE_LABEL, type AgentInfo, type ApprovalDecision, type Capability, type MeetingView, type NexusEvent, type PermissionMode, type WorktreeStatus } from '../../shared/types';
+import { ATTACHMENT_LABEL, attachmentKind, BACKEND_LABEL, STATE_LABEL, type AgentInfo, type ApprovalDecision, type CallView, type Capability, type MeetingView, type NexusEvent, type PermissionMode, type WorktreeStatus } from '../../shared/types';
 import { Markdown, MdImage } from './Markdown';
 import { PersonaEditor } from './PersonaEditor';
 import { Portrait } from './Portrait';
@@ -91,7 +91,13 @@ function saveDraft(id: string, d: Draft): void {
 }
 
 /** 對話視窗:左側立繪,右側對話紀錄、工具活動、授權選項與輸入欄。 */
-export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onClose, onOpen, isChief = false }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean }) {
+export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onClose, onOpen, isChief = false, call = null }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean; call?: CallView | null }) {
+  const [hanging, setHanging] = useState(false);
+  const forceHangup = async (): Promise<void> => {
+    if (!call || hanging) return;
+    setHanging(true);
+    try { await window.nexus.callHangup(call.callId); } catch (e) { console.error('強制掛斷失敗', e); } finally { setHanging(false); }
+  };
   const isSub = a.parentId !== null;
   const [events, setEvents] = useState<NexusEvent[]>([]);
   const [liveFrom, setLiveFrom] = useState(Number.MAX_SAFE_INTEGER);
@@ -315,6 +321,8 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
         <header className="dlg-id">
           <b>{a.name}</b>
           {isChief && <span className="tag-chief" title="總管節點:你交代的事由它判斷交給哪個節點(對它用語音說話就等於全域語音)">總管</span>}
+          {call && <span className="tag-call" title="手機正在和總管通話;通話期間其他指令會先排隊,掛斷後送出">{call.phase === 'waking' ? '來電・喚醒中' : call.phase === 'ending' ? '掛斷中' : '通話中'}({call.deviceName})</span>}
+          {call && <button className="ghost need-full" disabled={hanging || call.phase === 'ending'} onClick={() => void forceHangup()} title="結束這通電話:總管的回合還在跑會先中斷(最多等 30 秒),之後排隊的指令繼續送出">{hanging || call.phase === 'ending' ? '掛斷中…' : '強制掛斷'}</button>}
           <span className="muted">{isSub ? `子代理 · 由 ${parentName || '上層節點'} 呼叫` : `${BACKEND_LABEL[a.backend]}${a.simulated ? ' · 模擬' : ''}`}</span>
           {!isSub && a.model && <span className="tag-model" title="這個節點指定的模型">{a.model}</span>}
           <span className="muted path" title={a.cwd}>{a.cwd}</span>

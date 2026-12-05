@@ -141,6 +141,7 @@ button.ghost { border: none; background: none; padding: 2px 6px; color: var(--di
 .dlg-id b { font-size: 16px; letter-spacing: 0.5px; }
 .tag-auto { font: 600 11px var(--mono); color: var(--warn); border: 1px solid rgba(255, 176, 32, 0.5); padding: 0 6px; }
 .tag-chief { font: 600 11px var(--mono); color: #3ee68a; border: 1px solid rgba(62, 230, 138, 0.6); padding: 0 6px; }
+.tag-call { font: 600 11px var(--mono); color: #ffb454; border: 1px solid rgba(255, 180, 84, 0.6); padding: 0 6px; }
 button.ghost.on { color: var(--accent); }
 .dlg-stream { flex: 1; min-height: 0; overflow-y: auto; padding-right: 6px; user-select: text; }
 .hint { padding: 8px 0; }

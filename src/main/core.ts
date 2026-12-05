@@ -34,6 +34,7 @@ import { cleanStaleSavepointTemps, createSavepoint, defaultSessionRoots, savepoi
 import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
 import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } from './memoir';
 import type { Store } from './store';
+import { CallHolds } from './call-hold';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
@@ -92,6 +93,29 @@ export class Core {
   private notices = new Map<string, Set<'name' | 'persona'>>();
   /** 總管節點(主控語音模式);存在設定的 chief。 */
   private chiefId: string | null = null;
+  /** 遠端裝置 id → 名稱(由 index.ts 接上 remote.ts);通話卡片顯示用。 */
+  callDeviceName: ((deviceId: string) => string) | null = null;
+  /** 通話掛斷、總管釋放時呼叫(由 index.ts 接上白板通知的補送)。 */
+  onCallReleased: (() => void) | null = null;
+  /** 通話送出的文字開出的任務(callId → 任務 id),callSend 取用後刪掉。 */
+  private callTasks = new Map<string, string>();
+  /** Nexus 通話的預約(docs/Nexus通話規劃.md);第一階段只有總管能接。 */
+  readonly calls = new CallHolds({
+    agent: id => this.agents.get(id),
+    chiefId: () => this.chiefId,
+    blocker: id => this.callBlocker(id),
+    deviceName: id => this.callDeviceName?.(id) ?? id,
+    wake: id => this.wake(id),
+    send: (id, text, callId) => this.callSend(id, text, callId),
+    interrupt: id => this.interrupt(id),
+    taskEnded: id => { const t = this.tasks.get(id); return !t || t.endedAt !== null; },
+    replyOf: (id, taskId) => this.replyOf(id, taskId),
+    note: (id, text) => { if (this.agents.has(id)) this.onAdapterEvent(id, { type: 'note', text }); },
+    changed: (view, released) => {
+      this.broadcast({ call: view });
+      if (released) { this.schedulePump(); try { this.onCallReleased?.(); } catch (e) { console.error('通話釋放後的通知失敗', e); } }
+    },
+  });
   /** 協作連線(進行中的 ask_node 與會議)與分派紀錄;由 interop 更新。 */
   private links: LinkInfo[] = [];
   /** 進行中的會議(會議室虛擬節點);interop 推過來。 */
@@ -262,6 +286,7 @@ export class Core {
       characters: listCharacters(),
       portraitsDir: portraitsDir(),
       chiefId: this.chiefId,
+      call: this.calls.view(),
       dashboard: this.dashboard(),
       links: this.links,
       meetings: this.meetingViews,
@@ -341,6 +366,7 @@ export class Core {
 
   /** 換日:今天的用量、花費與任務統計重新起算,畫面跟著更新;順便清掉太舊的每日紀錄。 */
   private dayTick(): void {
+    this.calls.sweep();
     const today = localDate(Date.now());
     if (today === this.dashDate) return;
     this.dashDate = today;
@@ -963,10 +989,24 @@ export class Core {
       throw new Error('這個節點正在轉移工作區,請稍候再送。');
     }
     if (!agent || !session) { if (fromQueue && agent) this.requeue(agent, fromQueue); return; }
+    // 通話預約:總管被手機通話預約時,不是那通電話送的一律不進這個 session(放在插話判斷之前,通話的回合不能被插話)
+    const held = this.calls.heldBy(id);
+    if (held && from?.call?.callId !== held) {
+      if (fromQueue) { this.requeue(agent, fromQueue); return true; }
+      if (origin === 'autopilot') return;
+      if (source === 'desktop' || source === 'remote') {
+        this.pushQueue(agent, text, images, source, from);
+        this.onAdapterEvent(id, { type: 'note', text: '總管通話中,這句指令已排隊,掛斷後自動送出。' });
+        return true;
+      }
+      throw new Error(`「${agent.name}」正在通話中,請稍後再試。`);
+    }
     // 執行中送出 = 插話。以下情況改成排隊,回合完成後自動送出:
     // 後台不支援插話(Antigravity 回合中收到的訊息不一定會處理)、已經按了中斷(插話會清掉中斷記號,回合會被誤判成正常結束或出錯)、
     // 上一句還在拍快照準備送出(狀態仍是待命,兩句會被當成兩個任務同時送進去)
     const starting = this.starting.has(id);
+    // 通話的文字只送進待命中的總管:不排隊、不插話(否則手機以為沒送出,掛斷後卻又被執行)
+    if (from?.call && (BUSY.has(agent.state) || starting)) throw new Error('總管正在忙,這段話沒有送出,請稍後再說');
     if (BUSY.has(agent.state) || starting) {
       const why = starting ? '上一句指令正在送出' : this.interrupted.has(id) ? '這個回合正在中斷' : !this.capabilities.get(agent.backend)?.interject ? `${BACKEND_LABEL[agent.backend]} 不支援回合中插話` : '';
       if (why) {
@@ -997,9 +1037,9 @@ export class Core {
       }
     }
     // 使用者親自送出下一句,視為要繼續:解除佇列暫停(被額度上限擋下的不算)
-    if (origin === 'user' && !BUSY.has(agent.state) && agent.queuePaused) { agent.queuePaused = null; this.saveQueue(agent); }
+    if (origin === 'user' && source !== 'call' && !BUSY.has(agent.state) && agent.queuePaused) { agent.queuePaused = null; this.saveQueue(agent); }
     // 同時執行上限:避免一次開太多節點把訂閱額度用完。超過時改成排隊,有名額時自動送出
-    if (!BUSY.has(agent.state) && this.activeCount(id) >= this.maxActive) {
+    if (!BUSY.has(agent.state) && !from?.call && this.activeCount(id) >= this.maxActive) {
       if (fromQueue) { this.requeue(agent, fromQueue); return; }
       if (origin === 'autopilot') return;
       this.pushQueue(agent, text, images, source, from);
@@ -1015,6 +1055,7 @@ export class Core {
         const project = from?.project ?? await projectOf(agent.cwd).catch(() => null);
         const git = from?.project ? from.project.git : (project as { isGit?: boolean } | null)?.isGit;
         const task = this.startTask(agent, text, source, project ? { id: project.id, name: project.name, ...(typeof git === 'boolean' ? { git } : {}) } : undefined, from);
+        if (from?.call) this.callTasks.set(from.call.callId, task.id);
         await this.captureBase(agent, task);
       } finally {
         this.starting.delete(id);
@@ -1239,7 +1280,40 @@ ${text}
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
     if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
     if (this.flowHolding?.(id)) return '協作流程正在使用';
+    if (this.calls.heldBy(id)) return '正在通話';
     return null;
+  }
+
+  /** 總管能不能接手機通話:終端機、轉移或終止、協作流程、會議、正在送出、待授權或待回答時不行;能接時回傳 null。 */
+  private callBlocker(id: string): string | null {
+    const a = this.agents.get(id);
+    if (!a) return '找不到這個節點';
+    if (a.terminal) return '在終端機模式';
+    if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.flowHolding?.(id)) return '協作流程正在使用';
+    if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
+    if (this.starting.has(id)) return '上一句指令正在送出';
+    if (a.pendingApproval || a.pendingQuestion) return '在等使用者授權或回答';
+    return null;
+  }
+
+  /** 通話送出的文字:走一般的送出路徑(帶通話身分,略過預約檢查與同時執行上限),回傳開出的任務 id。 */
+  private async callSend(id: string, text: string, callId: string): Promise<string> {
+    this.callTasks.delete(callId);
+    await this.send(id, text, [], 'user', 'call', { id: 'call', name: '手機通話', call: { callId } });
+    // 任務 id 在開任務的當下記下(回合很快結束、current 被清掉也拿得到)
+    const taskId = this.callTasks.get(callId);
+    this.callTasks.delete(callId);
+    if (!taskId) throw new Error('沒有送出(總管可能不在待命或額度已達上限),請稍後再試');
+    return taskId;
+  }
+
+  /** 這個任務回合裡節點最後一則回覆(通話回覆用)。 */
+  private replyOf(id: string, taskId: string): string {
+    const since = this.tasks.get(taskId)?.startedAt ?? 0;
+    const ev = this.history(id).filter(e => e.ts >= since && e.type === 'message' && (e as { role?: string }).role === 'agent');
+    const last = ev[ev.length - 1] as { text?: string } | undefined;
+    return (last?.text ?? '').slice(0, 8000);
   }
 
   /** 總管能不能喚醒這個節點(轉移或終止中不行);不行時回傳原因。 */
@@ -1510,6 +1584,7 @@ ${text}
       const n = agent.queued.length;
       queueMicrotask(() => { if (this.agents.has(agent.id)) this.onAdapterEvent(agent.id, { type: 'note', text: `${reason},佇列已暫停(還有 ${n} 筆)。手動送出下一句或按佇列的「繼續」後恢復。` }); });
     }
+    this.calls.agentState(agent.id, state);
     // 任何節點停下來都可能空出名額
     if (!BUSY.has(state)) this.schedulePump();
   }
@@ -1526,7 +1601,7 @@ ${text}
    */
   private pump(): void {
     const ready = [...this.agents.values()]
-      .filter(a => !a.parentId && a.queued.length > 0 && !a.queuePaused && !a.terminal && (a.state === 'idle' || a.state === 'error') && this.sessions.has(a.id) && !this.starting.has(a.id))
+      .filter(a => !a.parentId && a.queued.length > 0 && !a.queuePaused && !a.terminal && (a.state === 'idle' || a.state === 'error') && this.sessions.has(a.id) && !this.starting.has(a.id) && !this.calls.heldBy(a.id))
       .sort((x, y) => x.queued[0].createdAt - y.queued[0].createdAt);
     for (const a of ready) {
       if (this.activeCount() >= this.maxActive) break;
@@ -2032,6 +2107,7 @@ ${section}
     if (!keepCurrent) this.current.delete(agentId);
     this.interrupted.delete(agentId);
     this.pushTask(task);
+    if (task.from?.call) { try { this.calls.taskEnded(task.id); } catch (e) { console.error('通話更新失敗', e); } }
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
     if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }

@@ -10,7 +10,7 @@ import { Interop } from './interop';
 import { initProcs, reapStale } from './procs';
 import { resolveLocal, revealLocal } from './reveal';
 import { windowSizes } from './window-size';
-import { initRemote, remoteAudit, remoteNewCode, remotePairAccess, remotePush, remotePushFull, remoteRevoke, remoteSet, remoteSetDevice, remoteStatus, stopRemote } from './remote';
+import { initRemote, remoteAudit, remoteDeviceName, remoteNewCode, remotePairAccess, remotePush, remotePushFull, remoteRevoke, remoteSet, remoteSetDevice, remoteStatus, stopRemote } from './remote';
 import { initObserver, observedList, observeInstall, observeNewToken, observerSawAgent, observeStatus, observeTakeover, observeUninstall, stopObserver } from './hooks-observer';
 import { initWorktrees, inspectDir } from './worktree';
 import { Store } from './store';
@@ -198,6 +198,8 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     cancelQueued: (id: string, queuedId: string) => c.cancelQueued(id, queuedId),
     editQueued: (id: string, queuedId: string, text: string) => c.editQueued(id, queuedId, text),
     resumeQueue: (id: string) => c.resumeQueue(id),
+    // Nexus 通話:桌面的「強制掛斷」(不檢查是哪支裝置撥的);遠端只有完整角色呼叫得到(access.ts 沒登記 → 預設只給完整角色)
+    callHangup: (callId: string) => c.calls.hangup(String(callId ?? ''), null),
     answer: (id: string, requestId: string, answers: Record<string, string[]> | null) => c.answerQuestion(id, requestId, answers),
     sleep: (id: string) => c.sleep(id),
     wake: (id: string) => c.wake(id),
@@ -487,6 +489,9 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     interopRef = interop;
     core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); } });
     core.setMemoryVault(vault);
+    core.callDeviceName = id => remoteDeviceName(id);
+    // 通話掛斷後:通話期間累積的白板通知合併補送
+    core.onCallReleased = () => chiefNotifier?.tick();
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
     if (interop.error) console.error(interop.error);
@@ -543,6 +548,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       chief: () => { const id = c.snapshotChiefId(); return id ? c.agentById(id) : undefined; },
       settingsOf: id => bsvc.settingsOf(id),
       enqueue: (agentId, text) => c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' }),
+      held: agentId => !!c.calls.heldBy(agentId),
       notifyUser: boardNotify,
       ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
     });

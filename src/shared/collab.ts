@@ -38,6 +38,7 @@ export function sourceLabel(task: Pick<TaskInfo, 'source' | 'from'>, chiefId: st
       if (from) return chiefId && from.id === chiefId ? '由總管交辦' : `由 ${from.name} 交辦`;
       return '由其他節點交辦';
     case 'remote': return '遠端';
+    case 'call': return '手機通話';
     case 'autopilot': return '模擬自動運作';
     default: return '';
   }

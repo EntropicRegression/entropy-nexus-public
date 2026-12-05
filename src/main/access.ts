@@ -108,6 +108,11 @@ const HTTP: Record<string, Rule> = {
   'POST /api/interrupt': operate('agent'),
   'POST /api/sleep': operate('agent'),
   'POST /api/wake': operate('agent'),
+  // Nexus 通話:節點範圍檢查的對象是總管(remote.ts 把 body.id 換成總管);狀態查詢兼心跳,太頻繁不寫紀錄
+  'POST /api/call/dial': operate('agent'),
+  'POST /api/call/say': operate('agent'),
+  'POST /api/call/status': operate('agent', false),
+  'POST /api/call/hangup': operate('agent'),
 };
 
 export const rpcRule = (method: string): Rule => (Object.hasOwn(RPC, method) ? RPC[method] : ADMIN);
@@ -118,6 +123,7 @@ const ACTION: Record<string, string> = {
   '/api/approve': 'approval', '/api/cancelqueued': 'cancelQueued', '/api/editqueued': 'editQueued', '/api/resumequeue': 'resumeQueue',
   '/api/opensession': 'openOldSession', '/api/persona': 'setPersona', '/api/revert': 'revertTask', '/api/commit': 'commitTask',
   '/api/merge': 'mergeWorktree', '/api/settings': 'settings', '/api/update': 'updateAgent', '/api/attach': 'attach',
+  '/api/call/dial': 'callDial', '/api/call/say': 'callSay', '/api/call/status': 'callStatus', '/api/call/hangup': 'callHangup',
 };
 export const actionOf = (path: string): string => ACTION[path] ?? path.replace(/^\/api\//, '');
 
@@ -158,7 +164,7 @@ export const filterDispatches = (list: DispatchEntry[], see: (id: string) => boo
 export const filterMeetings = (list: MeetingView[], see: (id: string) => boolean): MeetingView[] => list.filter(m => see(m.hostId) && m.participants.every(p => see(p.id)));
 
 /** 狀態快照只留這支裝置看得到的節點;非完整角色不提供外部觀察節點與立繪資料夾的位置。 */
-export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Partial<Pick<Snapshot, 'events' | 'observed' | 'portraitsDir' | 'dashboard' | 'links' | 'dispatches' | 'meetings'>>>(s: T, access: RemoteAccess, rootOf: (id: string) => string | null): T {
+export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Partial<Pick<Snapshot, 'events' | 'observed' | 'portraitsDir' | 'dashboard' | 'links' | 'dispatches' | 'meetings' | 'call'>>>(s: T, access: RemoteAccess, rootOf: (id: string) => string | null): T {
   if (access.role === 'full') return s;
   const see = (id: string) => visible(access, rootOf(id));
   const out = { ...s, agents: s.agents.filter(a => see(a.id)), tasks: s.tasks.filter(t => see(t.agentId)) };
@@ -170,6 +176,8 @@ export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Pa
   if (s.meetings) out.meetings = filterMeetings(s.meetings, see);
   if ('observed' in s) out.observed = [];
   if ('portraitsDir' in s) out.portraitsDir = '';
+  // 通話:看得到接聽的節點(總管)才給
+  if ('call' in s) out.call = s.call && see(s.call.agentId) ? s.call : null;
   return out;
 }
 
@@ -196,6 +204,8 @@ export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: strin
   if (u.maxActive !== undefined) out.maxActive = u.maxActive;
   if (u.quotaStop !== undefined) out.quotaStop = u.quotaStop;
   if (u.autopilot !== undefined) out.autopilot = u.autopilot;
+  // 通話開始、改變或掛斷:看得到接聽的節點才給(掛斷的 null 照送,畫面才清得掉)
+  if (u.call !== undefined && (u.call === null || see(u.call.agentId))) out.call = u.call;
   return Object.keys(out).length ? out : null;
 }
 
@@ -203,7 +213,8 @@ export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: strin
 export function auditDetail(action: string, input: Record<string, any>): string {
   const cut = (s: unknown, n = 160) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   switch (action) {
-    case 'send': case 'enqueue': case 'editQueued': return cut(input.text);
+    case 'send': case 'enqueue': case 'editQueued': case 'callSay': return cut(input.text);
+    case 'callDial': case 'callHangup': return cut(input.callId, 80);
     case 'approval': return input.decision === 'allow' ? '允許' : input.decision === 'allow_session' ? '本次都允許' : input.decision === 'deny' ? '拒絕' : cut(input.decision, 20);
     case 'answer': return input.answers ? cut(Object.values(input.answers).flat().join('、')) : '略過';
     case 'create': return cut(`${input.backend ?? ''} ${input.name ?? ''} ${input.cwd ?? ''}${input.permissionMode === 'auto' ? '(自動)' : ''}`);

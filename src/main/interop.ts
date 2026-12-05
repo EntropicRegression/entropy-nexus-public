@@ -626,6 +626,7 @@ export class Interop {
   }
 
   private checkReady(target: AgentInfo): void {
+    if (this.core?.calls.heldBy(target.id)) throw new Error(`節點「${target.name}」正在和手機通話,請稍後再試,或改找別的節點。`);
     if (target.terminal) throw new Error(`節點「${target.name}」在終端機模式,現在不能呼叫。`);
     if (target.state === 'sleeping' || target.state === 'lost') throw new Error(`節點「${target.name}」${STATE_LABEL[target.state]},要先由使用者喚醒才能呼叫。`);
     // 上一個回合出錯停下來的節點可以再接新指令(和使用者手動送指令一樣)
