@@ -528,8 +528,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === 'POST' && path.startsWith('/api/call/')) {
     const b = await readBody(req);
     const callId = typeof b.callId === 'string' ? b.callId : '';
-    const cur = core.calls.view();
-    const agentId = cur && cur.callId === callId ? cur.agentId : core.snapshotChiefId();
+    // 剛結束的通話也照當時的接聽節點檢查(重送掛斷、查結束原因),不會因為總管換人被拒
+    const agentId = core.calls.agentOf(callId) ?? core.snapshotChiefId();
     const rule = httpRule('POST', path);
     const action = actionOf(path);
     if (!allow(rule, action, agentId, b)) return;

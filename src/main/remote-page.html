@@ -558,6 +558,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     if (msg) call.note = msg;
     callPoll(false); callSave(); renderCall(); render();
   }
+  const endNote = r => r.stuck ? `通話結束(${r.reason || '已掛斷'}),但總管的回合沒有停下來,請在電腦上看一下。` : r.reason && !/^手機掛斷$/.test(r.reason) ? `通話結束:${r.reason}。` : '';
   // 伺服器說這通電話已經不在了(掛斷、逾時,或不是這支裝置的)
   const GONE = /掛斷|沒有這通|不是這支裝置/;
   async function callStatus() {
@@ -568,6 +569,8 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
       const r = await api('/api/call/status', { callId: c.callId });
       // 等回應期間掛斷、換了一通、或剛送出一段話(這份回應是送出前的狀態):丟掉
       if (call !== c || c.ended || c.seq !== seq) return;
+      // 主控台說這通已經結束(喚醒失敗、在電腦上掛斷、逾時…):照實顯示原因,保留最後的回覆
+      if (r.phase === 'ended') { if (r.said && !c.said) c.said = r.said; if (r.reply) { c.reply = r.reply; c.live = ''; } callEnd(endNote(r)); return; }
       c.phase = r.phase; c.approval = r.pendingApproval; if (r.agentId) c.agentId = r.agentId;
       if (r.said && !c.said) c.said = r.said;
       if (r.reply) { c.reply = r.reply; c.live = ''; }
@@ -616,7 +619,7 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     const c = call;
     if (!c || c.ended) { call = null; showTab('nodes'); return; }
     c.seq++; c.phase = 'ending'; renderCall();
-    try { const r = await api('/api/call/hangup', { callId: c.callId }); if (call === c) callEnd(r.stuck ? '已掛斷,但總管的回合沒有停下來,請在電腦上看一下。' : ''); }
+    try { const r = await api('/api/call/hangup', { callId: c.callId }); if (call === c) callEnd(endNote(r)); }
     catch (e) { if (call !== c) return; if (GONE.test(e.message)) callEnd(''); else { toast(e.message, true); void callStatus(); } }
   }
   function renderCall() {
@@ -686,6 +689,8 @@ details.ln summary { list-style:none; } details.ln pre { margin:4px 0 0; padding
     try {
       const r = await api('/api/call/status', { callId: id });
       if (call !== c) return;
+      // 重新整理前這通已經結束:不接回,只清掉
+      if (r.phase === 'ended') { call = null; localStorage.removeItem('nexus.call'); render(); return; }
       c.phase = r.phase; c.reply = r.reply || ''; c.approval = r.pendingApproval; c.said = r.said || ''; if (r.agentId) c.agentId = r.agentId;
       callPoll(true); render();
     } catch (e) {
