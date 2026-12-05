@@ -446,7 +446,8 @@ function MembersPanel({ project, agents, onSet, onClose }: { project: BoardProje
     // 勾選:從移出清單拿掉,也加進手動成員(工作目錄已經不在這個專案的節點,光拿掉移出清單是加不回來的)
     if (!member) { onSet({ removeMembers: project.removeMembers.filter(x => x !== a.id), addMembers: [...new Set([...project.addMembers, a.id])] }); return; }
     // 取消:自動算進來的加進移出清單;手動加的從手動清單拿掉
-    if (member.source === 'auto') onSet({ removeMembers: [...new Set([...project.removeMembers, a.id])], addMembers: project.addMembers.filter(x => x !== a.id) });
+    // 只改需要改的那份清單:連續快速勾選時,畫面上的專案資料可能還沒更新,一起送出舊的手動清單會把剛加的成員蓋掉
+    if (member.source === 'auto') onSet({ removeMembers: [...new Set([...project.removeMembers, a.id])], ...(project.addMembers.includes(a.id) ? { addMembers: project.addMembers.filter(x => x !== a.id) } : {}) });
     else onSet({ addMembers: project.addMembers.filter(x => x !== a.id) });
   };
   return (

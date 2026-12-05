@@ -150,6 +150,7 @@
     ok(row(A.id)?.querySelector('em')?.textContent === '自動' && row(A.id).querySelector('input').checked && !row(H.id).querySelector('input').checked && !row(H.id).querySelector('em'), '成員面板:自動成員已勾選並標「自動」,其他節點未勾選');
     row(H.id).querySelector('input').click();
     await until('Hestia 加入', async () => { const p = await proj(pA.id); return p.addMembers.includes(H.id) && p.members.some(m => m.id === H.id && m.source === 'manual'); }, 5000);
+    await until('畫面顯示 Hestia 已加入', async () => row(H.id)?.querySelector('input').checked, 5000);
     row(A.id).querySelector('input').click();
     await until('Imare 移出', async () => { const p = await proj(pA.id); return p.removeMembers.includes(A.id) && !p.members.some(m => m.id === A.id); }, 5000);
     await wait(300);
