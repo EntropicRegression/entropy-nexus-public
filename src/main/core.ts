@@ -35,6 +35,7 @@ import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
 import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } from './memoir';
 import type { Store } from './store';
 import { CallHolds } from './call-hold';
+import type { CallVoice } from './call-voice';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
@@ -100,6 +101,8 @@ export class Core {
   /** 通話送出的文字開出的任務(callId → 任務 id),callSend 取用後刪掉。 */
   private callTasks = new Map<string, string>();
   /** Nexus 通話的預約(docs/Nexus通話規劃.md);第一階段只有總管能接。 */
+  /** 通話回覆的角色語音(由 index.ts 接上本機語音合成);沒有就是 null(手機用系統語音)。 */
+  callVoice: CallVoice | null = null;
   readonly calls = new CallHolds({
     agent: id => this.agents.get(id),
     chiefId: () => this.chiefId,
@@ -111,8 +114,11 @@ export class Core {
     taskEnded: id => { const t = this.tasks.get(id); return !t || t.endedAt !== null; },
     replyOf: (id, taskId) => this.replyOf(id, taskId),
     note: (id, text) => { if (this.agents.has(id)) this.onAdapterEvent(id, { type: 'note', text }); },
+    replied: (callId, agentId, reply) => this.callVoice?.start(callId, agentId, reply),
     changed: (view, released) => {
       this.broadcast({ call: view });
+      // 下一通開始:上一通的角色語音音檔不再需要
+      if (view && this.callVoice && !this.callVoice.info(view.callId)) this.callVoice.clear();
       if (released) { this.schedulePump(); try { this.onCallReleased?.(); } catch (e) { console.error('通話釋放後的通知失敗', e); } }
     },
   });
@@ -367,6 +373,7 @@ export class Core {
   /** 換日:今天的用量、花費與任務統計重新起算,畫面跟著更新;順便清掉太舊的每日紀錄。 */
   private dayTick(): void {
     this.calls.sweep();
+    this.callVoice?.sweep();
     const today = localDate(Date.now());
     if (today === this.dashDate) return;
     this.dashDate = today;

@@ -113,6 +113,8 @@ const HTTP: Record<string, Rule> = {
   'POST /api/call/say': operate('agent'),
   'POST /api/call/status': operate('agent', false),
   'POST /api/call/hangup': operate('agent'),
+  // 角色語音的音檔:跟著通話播放,一段一個請求,不寫紀錄
+  'POST /api/call/audio': operate('agent', false),
 };
 
 export const rpcRule = (method: string): Rule => (Object.hasOwn(RPC, method) ? RPC[method] : ADMIN);
@@ -123,7 +125,7 @@ const ACTION: Record<string, string> = {
   '/api/approve': 'approval', '/api/cancelqueued': 'cancelQueued', '/api/editqueued': 'editQueued', '/api/resumequeue': 'resumeQueue',
   '/api/opensession': 'openOldSession', '/api/persona': 'setPersona', '/api/revert': 'revertTask', '/api/commit': 'commitTask',
   '/api/merge': 'mergeWorktree', '/api/settings': 'settings', '/api/update': 'updateAgent', '/api/attach': 'attach',
-  '/api/call/dial': 'callDial', '/api/call/say': 'callSay', '/api/call/status': 'callStatus', '/api/call/hangup': 'callHangup',
+  '/api/call/dial': 'callDial', '/api/call/say': 'callSay', '/api/call/status': 'callStatus', '/api/call/hangup': 'callHangup', '/api/call/audio': 'callAudio',
 };
 export const actionOf = (path: string): string => ACTION[path] ?? path.replace(/^\/api\//, '');
 

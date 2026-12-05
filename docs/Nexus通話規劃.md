@@ -127,6 +127,19 @@ interface CallHold {
 
 驗收:`tests/call-phone.sh` 把語音 API 換成假的物件,檢查按住開始辨識(zh-TW)、文字框即時顯示、放開倒數後送出、串流中不念、完整後念出(zh-TW)、停止念、開關記住、不支援時退回打字並說明原因。
 
+### 9. 回覆用總管的角色語音(白板 #15)
+
+通話回合結束、記下回覆時(`CallHolds` 的 `replied`),主控台在背景用本機語音合成(`voiceTts`,總管角色的 `voice.wav`)把回覆合成成語音(`src/main/call-voice.ts`):
+
+- 先照手機的規則整理文字(`src/shared/speakable.ts`:程式碼略、網址不念、拿掉 Markdown 記號),最多念 1500 字;再照句尾標點切成每段 120 字以內(單句太長在逗號後切),一段一段依序合成,手機邊抓邊播。
+- 用不了時 `state` 是 `off` 並附原因:語音模式或語音合成沒開、總管沒選角色、角色沒有參考錄音、回覆沒有可念的文字。某段合成失敗只標那一段(`failed`)。
+- 音檔只放在記憶體、只留目前這一通,總量上限 24 MB(超過的段落標成失敗),下一通開始或 10 分鐘後清掉。
+- `/api/call/status` 多回 `voice: { state: off|generating|ready|failed, reason?, segments: [{ text, ready, failed }] }`(回覆還沒好時是 null)。
+- `POST /api/call/audio { callId, index }` 回第 index 段的 `audio/wav`;權限和其他通話端點一樣(對接聽節點的操作權限、看得到它),而且只給撥這通電話的裝置;還沒好、失敗或沒有這段回 404。不寫操作紀錄。
+- App:回覆完整後,`voice` 是 generating/ready 就依序等每段好了、下載、用 MediaPlayer 播(暫存檔放快取資料夾,播完就刪);第一段 8 秒內沒好、或某段失敗/播不出來,從那段起改用系統語音念完;`voice` 是 off 或沒有(舊版主控台)就直接用系統語音,畫面說明原因。念的時候標示「總管的聲音」或「手機語音」,免持收音在念完之前不會開始。
+- 延遲:回覆結束後到第一句,主要是合成一段(約 120 字以內)的時間,CosyVoice 在本機顯示卡上一般幾秒;之後邊播邊合成。
+- 測試:`tests/call-voice.test.mjs`(分段、狀態、失敗、上限、清理、回合結束觸發);手機版頁面的 E2E 檢查沒有語音合成時是 off、音檔回 404;App 的 `tools/call-e2e.mjs` 以 `NEXUS_FAKE_TTS=1`(只在測試模式,角色語音回傳合成的小音檔)檢查用總管的聲音播放。網頁版這一步沒做(仍用手機的系統語音)。
+
 ## 測試(只做直接相關的)
 
 - `tests/call-hold.test.mjs`:預約條件、去重、同一時間只能一通、掛斷後釋放、逾時、睡眠喚醒的 phase 轉換。

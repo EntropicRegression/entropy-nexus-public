@@ -30,6 +30,8 @@ export interface CallDeps {
   note(agentId: string, text: string): void;
   /** 預約有變(撥號、狀態改變、掛斷):廣播給畫面;released 為 true 時順便讓佇列與白板通知繼續。 */
   changed(view: CallView | null, released: boolean): void;
+  /** 這通電話的回合結束、記下回覆時(角色語音在背景開始合成)。 */
+  replied?(callId: string, agentId: string, reply: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -179,6 +181,13 @@ export class CallHolds {
     return this.ended.get(callId)?.agentId ?? null;
   }
 
+  /** 這通電話(進行中或剛結束)是哪支裝置撥的;角色語音的音檔只給它。 */
+  deviceOf(callId: string): string | null {
+    this.prune();
+    if (this.hold?.callId === callId) return this.hold.deviceId;
+    return this.ended.get(callId)?.deviceId ?? null;
+  }
+
   /**
    * 查狀態(也當心跳)。reply 是 null 表示還沒有回覆;回合結束但沒有文字時是空字串。
    * said 是這通電話已經說過的那段話(還沒說是 null),手機重新整理後靠它決定要不要顯示輸入框;agentId 是接聽節點,授權要送給它。
@@ -228,6 +237,7 @@ export class CallHolds {
     h.reply = this.d.replyOf(h.agentId, taskId);
     h.phase = 'ready';
     this.emit();
+    if (h.reply) { try { this.d.replied?.(h.callId, h.agentId, h.reply); } catch { /* 語音合成的問題不影響通話 */ } }
   }
 
   /**
