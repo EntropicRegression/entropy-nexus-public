@@ -184,9 +184,79 @@ test('通知總管:合併、略過總管自己的動作與提議、總管待命�
   assert.ok(!sent[0].text.includes('#2') && !sent[0].text.includes('#3'));
   for (let i = 0; i < MAX_PER_HOUR + 2; i++) { n.onChange(item(), item({ status: 'stuck', id: `k${i}` })); n.flush(); }
   assert.equal(sent.length, MAX_PER_HOUR);
-  assert.ok(n.silenced && r.notified.some(x => x.title.includes('暫停')));
+  assert.ok(!n.silenced, '超過上限不會停掉通知(只延後)');
+  assert.ok(n.deferredUntil > 0 && r.notified.some(x => x.title.includes('延後')));
   n.resume();
-  assert.equal(n.silenced, false);
+  assert.equal(n.deferredUntil, 0);
+  assert.equal(sent.length, MAX_PER_HOUR + 1, '恢復後累積的變化馬上合併送出');
+});
+
+test('通知總管(白板 #26):超過每小時上限時延後合併,不丟掉;窗口空出來就送;手動暫停才會停', async () => {
+  const r = rig();
+  let now = 1_000_000, timer = null, timerMs = 0;
+  const sent = [];
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { sent.push(text); return 'q'; },
+    notifyUser: (title, body) => r.notified.push({ title, body }),
+    now: () => now, setTimer: (fn, ms) => { timer = fn; timerMs = ms; return 1; }, clearTimer: () => { timer = null; },
+  });
+  const item = (id, seq, over = {}) => ({ id, seq, projectId: 'c:/p/anima', projectName: 'anima', title: `項目${seq}`, status: 'review', assigneeName: 'Imare', lastReport: '好了', log: [{ actor: { kind: 'node' }, kind: 'review', text: '好了' }], ...over });
+  // 照實際的流程:合併或延後的計時器到時間才送(計時器的回呼會先清掉自己再 flush)
+  const fire = () => { const f = timer; timer = null; assert.ok(f, '應該排了計時器'); f(); };
+  // 凌晨的情況:半小時內 8 則都送到了
+  for (let i = 1; i <= MAX_PER_HOUR; i++) { now += 4 * 60_000; n.onChange(item(`a${i}`, i, { status: 'doing' }), item(`a${i}`, i)); fire(); }
+  assert.equal(sent.length, MAX_PER_HOUR);
+  // 第 9、10 則(#16、#20 交件):不丟掉,排到最早那則滿一小時
+  now += 5 * 60_000;
+  n.onChange(item('b16', 16, { status: 'doing' }), item('b16', 16));
+  fire();
+  assert.equal(sent.length, MAX_PER_HOUR, '第 9 則先不送');
+  assert.ok(n.deferredUntil > now && timer, '排了延後送出的計時器');
+  assert.ok(timerMs > 20 * 60_000, '排到最早那則滿一小時');
+  assert.equal(r.notified.filter(x => x.title.includes('延後')).length, 1, '系統通知只跳一次');
+  n.onChange(item('b20', 20, { status: 'doing' }), item('b20', 20));
+  n.tick();
+  assert.equal(sent.length, MAX_PER_HOUR, '時間還沒到,總管待命也先不送');
+  assert.equal(r.notified.filter(x => x.title.includes('延後')).length, 1);
+  // 時間到:合併成一則送出,兩筆都在
+  now = n.deferredUntil + 1;
+  fire();
+  assert.equal(sent.length, MAX_PER_HOUR + 1);
+  assert.ok(sent.at(-1).includes('#16 項目16') && sent.at(-1).includes('#20 項目20') && sent.at(-1).includes('待驗收'));
+  assert.equal(n.deferredUntil, 0);
+  // 時間到時總管在忙:等它回到待命(tick)再送
+  now += 60_000;
+  for (let i = 0; i < 3; i++) n.onChange(item(`c${i}`, 30 + i, { status: 'doing' }), item(`c${i}`, 30 + i));
+  fire();
+  assert.ok(n.deferredUntil > 0, '窗口還是滿的,再延後');
+  now = n.deferredUntil + 1; r.agents[0].state = 'working';
+  fire();
+  assert.equal(sent.length, MAX_PER_HOUR + 1, '總管忙時先不送');
+  r.agents[0].state = 'idle';
+  n.tick();
+  assert.ok(sent.at(-1).includes('#30') && sent.at(-1).includes('#32'), '回到待命就送出');
+  // 延後期間專案被暫停:那些變化拿掉,沒有要送的就不延後、也不再跳「幾點會送」
+  now += 60_000;
+  n.onChange(item('p1', 50, { status: 'doing' }), item('p1', 50));
+  fire();
+  assert.ok(n.deferredUntil > 0, '窗口滿了先延後');
+  const notices = r.notified.length;
+  await r.svc.setProject('c:/p/anima', { paused: true });
+  now = n.deferredUntil + 1;
+  fire();
+  assert.equal(n.deferredUntil, 0, '全被暫停時清掉延後');
+  assert.ok(!sent.at(-1).includes('#50'), '暫停專案的變化不送');
+  assert.equal(r.notified.length, notices, '不再跳延後通知');
+  await r.svc.setProject('c:/p/anima', { paused: false });
+  // 使用者手動暫停才真的停
+  n.silenced = true;
+  n.onChange(item('d1', 40, { status: 'doing' }), item('d1', 40));
+  const before = sent.length;
+  fire();
+  assert.equal(sent.length, before, '手動暫停時不送');
+  n.resume();
+  assert.ok(sent.at(-1).includes('#40'), '恢復後送出');
 });
 
 test('防呆:重派次數只算恢復運作之後總管派出/退回的;使用者自己派的不算', async () => {

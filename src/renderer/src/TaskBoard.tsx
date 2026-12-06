@@ -499,7 +499,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
         <button className={`bd-toggle ${onlyPending ? 'on' : ''}`} onClick={() => setOnlyPending(v => !v)} title="只顯示等你處理的項目(提議、總管建議、待驗收、卡住)">只看待處理{ctl.pending ? ` ${ctl.pending}` : ''}</button>
         <span className="spacer" />
         {opts?.notifySilenced && (
-          <span className="bd-silenced">通知總管已暫停(一小時內超過上限)<button onClick={() => setOptions({ resumeNotify: true })}>恢復通知總管</button></span>
+          <span className="bd-silenced">通知總管已暫停<button onClick={() => setOptions({ resumeNotify: true })}>恢復通知總管</button></span>
         )}
         {opts && (
           <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
