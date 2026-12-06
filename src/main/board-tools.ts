@@ -91,7 +91,7 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
       const patch = { title: args.title, body: args.body, priority: args.priority, status: args.status };
       // 總管:共同管理時可以改任何項目;其他節點:只能改自己發布或自己承辦的
       const it = chief ? d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
-      return `已更新 ${label(it)}:${BOARD_STATUS_LABEL[it.status]}。`;
+      return `已更新 ${label(it)}:${it.proposal ? '提議(還沒上白板)' : BOARD_STATUS_LABEL[it.status]}。`;
     }
     case 'accept': {
       chiefOnly();
