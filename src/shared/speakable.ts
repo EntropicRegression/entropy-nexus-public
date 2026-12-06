@@ -18,6 +18,8 @@ export function speakable(text: string): string {
 
 /** 一段最多幾個字(本機語音合成一次最多 500 字;短一點第一句比較快出來,邊念邊合成下一段)。 */
 export const SEGMENT_MAX = 120;
+/** 英文一段最多幾個字元(約 35 個字;英文字母多,同樣的句子比中文長)。 */
+export const SEGMENT_MAX_EN = 220;
 /** 整段回覆最多念幾個字(太長的回覆後面不念,手機上看文字)。 */
 export const SPEAK_LIMIT = 1500;
 
@@ -27,8 +29,9 @@ export const SPEAK_LIMIT = 1500;
  */
 export function splitSegments(text: string, max = SEGMENT_MAX): string[] {
   const src = String(text ?? '').slice(0, SPEAK_LIMIT);
-  // 全形標點一律寫成 \u 跳脫,避免編輯工具把它們換成半形:。 句號、！ 驚嘆號、？ 問號、； 分號
-  const sentences = src.split(/(?<=[。！？；!?;\n])/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // 句尾的全形標點(句號、驚嘆號、問號、分號)要是真的全形字元,改檔時小心不要被換成半形(白板 #15 的審查抓到過)
+  // 英文句點後面接空白才切(3.5、e.g. 這類沒有空白的地方不切)
+  const sentences = src.split(/(?<=[。！？；!?;\n])|(?<=\.)(?=\s)/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const pieces: string[] = [];
   for (const s of sentences) {
     let rest = s;
@@ -36,7 +39,9 @@ export function splitSegments(text: string, max = SEGMENT_MAX): string[] {
       const head = rest.slice(0, max);
       // ， 全形逗號、、 頓號、； 全形分號,再加半形的逗號與分號
       const at = Math.max(head.lastIndexOf('，'), head.lastIndexOf(','), head.lastIndexOf('、'), head.lastIndexOf('；'), head.lastIndexOf(';'));
-      const cut = at >= max / 3 ? at + 1 : max;
+      // 沒有逗號可切時,英文在最後一個空白切(不要把單字切成兩半),中文才硬切
+      const space = head.lastIndexOf(' ');
+      const cut = at >= max / 3 ? at + 1 : space >= max / 3 ? space + 1 : max;
       pieces.push(rest.slice(0, cut).trim());
       rest = rest.slice(cut).trim();
     }

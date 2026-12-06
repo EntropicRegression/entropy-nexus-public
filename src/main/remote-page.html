@@ -577,6 +577,7 @@ button.mic { width:100%; min-height:56px; font-size:16px; touch-action:none; use
       c.phase = r.phase; c.approval = r.pendingApproval; if (r.agentId) c.agentId = r.agentId;
       if (r.said && !c.said) c.said = r.said;
       if (r.reply) { c.reply = r.reply; c.live = ''; }
+      if (r.voice !== undefined) c.voice = r.voice;
       if (c.note && c.note.startsWith('網路不穩')) c.note = '';
       renderCall();
       // 回合結束、回覆完整了(phase 回到 ready)才念;串流中不念
@@ -719,8 +720,78 @@ button.mic { width:100%; min-height:56px; font-size:16px; touch-action:none; use
   }
   function stopSpeak() {
     voice.utter = null;
+    voice.play = (voice.play || 0) + 1; // 讓進行中的總管語音播放停下來
+    // pause 不會送 ended/error:自己結束等待中的那段(釋放音檔網址),播放迴圈看到 run 變了就收手
+    if (voice.audio) { try { voice.audio.pause(); } catch { /* 已經停了 */ } voice.audio = null; }
+    if (voice.audioDone) { const d = voice.audioDone; voice.audioDone = null; d(false); }
     if (canTts()) { try { speechSynthesis.cancel(); } catch { /* 沒在念 */ } }
     if (voice.speaking) { voice.speaking = false; renderCall.key = ''; renderCall(); }
+  }
+  function speakingOn(on) { if (voice.speaking !== on) { voice.speaking = on; renderCall.key = ''; renderCall(); } }
+  /** 用手機的系統語音念一段並等它念完;lang 是 'en' 或 'zh'(總管通話的回覆是英文)。 */
+  function sysSay(text, lang) {
+    return new Promise(resolve => {
+      if (!canTts() || !text) { resolve(); return; }
+      const u = new SpeechSynthesisUtterance(text.slice(0, 4000));
+      u.lang = lang === 'en' ? 'en-US' : 'zh-TW';
+      const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
+      const v = lang === 'en' ? (vs.find(x => /^en[-_]US/i.test(x.lang)) || vs.find(x => /^en/i.test(x.lang))) : (vs.find(x => /zh[-_]TW/i.test(x.lang)) || vs.find(x => /^zh/i.test(x.lang)));
+      if (v) { try { u.voice = v; } catch { /* 有些瀏覽器的聲音物件不能指定,用預設的 */ } }
+      // 只理會「目前這一則」的結束事件;留著參照,Chrome 才不會把它回收掉而不送 onend
+      const done = () => { if (voice.utter === u) voice.utter = null; resolve(); };
+      u.onend = done; u.onerror = done;
+      try { speechSynthesis.cancel(); voice.utter = u; speechSynthesis.speak(u); } catch { resolve(); }
+    });
+  }
+  /** 播一段主控台合成的總管語音(WAV);播不出來(例如瀏覽器擋自動播放)回傳 false。 */
+  async function playSegment(callId, index, run) {
+    try {
+      const r = await fetch('/api/call/audio', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId, index }) });
+      if (!r.ok || voice.play !== run) return false;
+      const blob = await r.blob();
+      // 抓音檔期間按了停止、掛斷或換了一段回覆:不要再播
+      if (voice.play !== run) return false;
+      const url = URL.createObjectURL(blob);
+      const a = new Audio(url);
+      voice.audio = a;
+      const ok = await new Promise(resolve => {
+        let settled = false;
+        const finish = v => { if (settled) return; settled = true; if (voice.audioDone === finish) voice.audioDone = null; resolve(v); };
+        voice.audioDone = finish;
+        a.onended = () => finish(true); a.onerror = () => finish(false);
+        a.play().catch(() => finish(false));
+      });
+      URL.revokeObjectURL(url);
+      if (voice.audio === a) voice.audio = null;
+      return ok;
+    } catch { return false; }
+  }
+  /**
+   * 總管的角色語音(白板 #15、#29):主控台在回合結束後用總管角色的英文聲音一段段合成,這裡依序等每段好了、抓下來播;
+   * 第一段 8 秒內沒好、或某段失敗/播不出來,從那段起改用手機的英文系統語音念完。
+   */
+  async function playChief(c, info) {
+    const run = voice.play = (voice.play || 0) + 1;
+    const lang = info.lang === 'en' ? 'en' : 'zh';
+    speakingOn(true);
+    let fallback = false;
+    for (let i = 0; i < info.segments.length; i++) {
+      if (voice.play !== run) return;
+      let seg = info.segments[i];
+      if (!fallback) {
+        const t0 = Date.now(), limit = i === 0 ? 8000 : 25000;
+        while (seg && !seg.ready && !seg.failed && info.state === 'generating' && Date.now() - t0 < limit) {
+          await new Promise(r => setTimeout(r, 700));
+          if (voice.play !== run) return;
+          try { const r = await api('/api/call/status', { callId: c.callId }); if (r.voice) { info = r.voice; seg = info.segments[i]; } } catch { /* 網路抖一下:留著上一次的狀態,等到時間到 */ }
+        }
+        if (seg && seg.ready && await playSegment(c.callId, i, run)) continue;
+        if (voice.play !== run) return;
+        fallback = true;
+      }
+      if (seg) await sysSay(seg.text, lang);
+    }
+    if (voice.play === run) speakingOn(false);
   }
   const speakKey = c => c.callId + '|' + c.reply.length + '|' + c.reply.slice(0, 60);
   /** 回覆完整之後念一次(同一通、同一段回覆只念一次);串流中不念。 */
@@ -731,16 +802,12 @@ button.mic { width:100%; min-height:56px; font-size:16px; touch-action:none; use
     voice.spokenKey = key;
     const text = speakable(c.reply);
     if (!text) return;
-    const u = new SpeechSynthesisUtterance(text.slice(0, 4000));
-    u.lang = 'zh-TW';
-    const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
-    const v = vs.find(x => /zh[-_]TW/i.test(x.lang)) || vs.find(x => /^zh/i.test(x.lang));
-    if (v) { try { u.voice = v; } catch { /* 有些瀏覽器的聲音物件不能指定,用預設的 */ } }
-    // 只理會「目前這一則」的結束事件(cancel 前一則會晚一點送來它的 onend);留著參照,Chrome 才不會把它回收掉而不送 onend
-    const done = () => { if (voice.utter !== u) return; voice.utter = null; if (voice.speaking) { voice.speaking = false; renderCall.key = ''; renderCall(); } };
-    u.onend = done; u.onerror = done;
-    try { speechSynthesis.cancel(); voice.utter = u; speechSynthesis.speak(u); voice.speaking = true; renderCall.key = ''; renderCall(); }
-    catch { voice.utter = null; voice.speaking = false; }
+    // 主控台有在合成總管的角色語音就播它;沒有(語音合成沒開、沒有參考錄音、舊版主控台)就用系統語音,語系跟著回覆(通話回覆是英文)
+    const info = c.voice;
+    if (info && (info.state === 'generating' || info.state === 'ready') && info.segments && info.segments.length) { void playChief(c, info); return; }
+    const run = voice.play = (voice.play || 0) + 1;
+    speakingOn(true);
+    void sysSay(text, info && info.lang === 'en' ? 'en' : 'zh').then(() => { if (voice.play === run) speakingOn(false); });
   }
 
   function renderCall() {

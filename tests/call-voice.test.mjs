@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
-const { speakable, splitSegments, SEGMENT_MAX, SPEAK_LIMIT } = await import('../src/shared/speakable.ts');
+const { speakable, splitSegments, SEGMENT_MAX, SEGMENT_MAX_EN, SPEAK_LIMIT } = await import('../src/shared/speakable.ts');
 const { CallVoice, KEEP_MS, MAX_BYTES } = await import('../src/main/call-voice.ts');
 const { CallHolds } = await import('../src/main/call-hold.ts');
 
@@ -56,6 +56,34 @@ function rig(over = {}) {
   });
   return r;
 }
+
+test('英文(白板 #29):句點後接空白才切、數字的小數點不切、英文段落上限較長', () => {
+  assert.deepEqual(splitSegments('Done. The build passed.', 10), ['Done.', 'The build', 'passed.']);
+  assert.deepEqual(splitSegments('Version 3.5 is out.', 220), ['Version 3.5 is out.']);
+  const en = Array.from({ length: 12 }, (_, i) => `This is sentence number ${i} of the reply.`).join(' ');
+  const segs = splitSegments(en, SEGMENT_MAX_EN);
+  assert.ok(segs.length > 1 && segs.every(x => x.length <= SEGMENT_MAX_EN));
+  assert.equal(segs.join(' '), en, '合起來就是原文(句子之間補空白)');
+  assert.ok(SEGMENT_MAX_EN > SEGMENT_MAX);
+  const long = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ') + '.';
+  const ls = splitSegments(long, SEGMENT_MAX_EN);
+  assert.ok(ls.length > 1 && ls.every(x => x.length <= SEGMENT_MAX_EN));
+  assert.ok(ls.every(x => /^word\d+/.test(x)), '長句沒有逗號時在空白切,不把單字切成兩半');
+  assert.equal(ls.join(' '), long);
+});
+
+test('英文的角色語音:info 帶 lang=en(手機退回 en-US 系統語音),用英文的段落長度', async () => {
+  const calls = [];
+  const v = new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => { calls.push(text); return new Uint8Array(100).buffer; } });
+  v.start('c1', 'chief', 'All set. I asked Vesper to deploy the theme, and the build passed.');
+  assert.equal(v.info('c1').lang, 'en');
+  await settle();
+  assert.deepEqual(calls, ['All set. I asked Vesper to deploy the theme, and the build passed.'], '短回覆合成一段');
+  const off = new CallVoice({ lang: 'en', blocker: () => '角色「claude」沒有英文的參考錄音(voice.en.wav)', tts: async () => null });
+  off.start('c1', 'chief', 'Hi.');
+  assert.deepEqual([off.info('c1').state, off.info('c1').lang], ['off', 'en']);
+  assert.equal(new CallVoice({ blocker: () => null, tts: async () => null }).lang, 'zh', '沒指定時是中文');
+});
 
 test('不能用角色語音時是 off 並說明原因(手機改用系統語音)', async () => {
   const r = rig();
