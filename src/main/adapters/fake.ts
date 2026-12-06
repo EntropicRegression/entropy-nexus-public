@@ -309,8 +309,8 @@ class FakeSession implements AdapterSession {
       this.emit({ type: 'state', state: 'idle', detail: '' });
       return;
     }
-    // 〔測試授權〕:一定先請求一次授權,再依決定回覆(手機通話等驗收要固定出現待授權)
-    if (_text.includes('〔測試授權〕')) {
+    // 〔測試授權〕:一定先請求一次授權,再依決定回覆(手機通話等驗收要固定出現待授權);[test-approval] 是同一件事,給只能打英數字的 adb input 用
+    if (_text.includes('〔測試授權〕') || _text.includes('[test-approval]')) {
       await this.wait(300);
       const decision = await this.askApproval('Bash', '列出工作目錄的檔案');
       this.emit({ type: 'state', state: 'working', detail: '整理回覆' });

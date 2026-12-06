@@ -77,6 +77,12 @@ app.whenReady().then(async () => {
     check('念的時候有「停止念」', await until(`!!document.getElementById('callstop')`, 3000));
     await shot('phone-call-reply');
     await click('#callstop');
+    // 角色語音(白板 #15):假資料模式沒有語音合成 → status 的 voice 是 off 並說明原因,音檔端點回 404(手機改用系統語音)
+    const callIdNow = await js(`localStorage.getItem('nexus.call')`);
+    const st = await (await fetch(`${base}/api/call/status`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId: callIdNow }) })).json();
+    check('沒有語音合成時 status 的角色語音是 off 並說明原因', !!st.voice && st.voice.state === 'off' && /語音/.test(st.voice.reason || ''), JSON.stringify(st.voice));
+    const au = await fetch(`${base}/api/call/audio`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId: callIdNow, index: 0 }) });
+    check('沒有音檔時 /api/call/audio 回 404', au.status === 404);
     check('按「停止念」會停下來', await until(`window.__tts.cancelled > 0 && !document.getElementById('callstop')`, 3000));
     await js(`document.getElementById('calltts').click()`);
     check('念出回覆可以關掉(記在手機上)', await until(`localStorage.getItem('nexus.callTts') === '0' && !document.getElementById('calltts').checked`, 3000));

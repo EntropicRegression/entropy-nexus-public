@@ -245,6 +245,16 @@ export async function voiceTts(target: string | { character: string }, text: str
   return character ? localTts(character, text, lang) : null;
 }
 
+/** 這個節點現在能不能用角色聲音合成(通話回覆的角色語音用);不能時回傳原因。 */
+export function agentVoiceBlocker(agentId: string): string | null {
+  const st = localTtsState();
+  if (!st.ready) return `主控台的語音合成不能用:${st.detail}`;
+  const character = characterOf(agentId);
+  if (!character) return '總管沒有選角色';
+  if (!voiceOf(character, 'zh')) return `角色「${character}」沒有參考錄音(voice.wav)`;
+  return null;
+}
+
 /** 本機語音合成(語音播報的 local 引擎)現在能不能用。 */
 export function localTtsState(): { ready: boolean; detail: string } {
   if (state !== 'ready' || !child) return { ready: false, detail: settings.enabled ? '語音服務還沒準備好' : '語音模式沒有啟用' };

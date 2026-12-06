@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CreateAgentInput, type ForkAgentInput, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
 import { allowAttachments, attachmentPreview, initAttachments, savePastedImage } from './attachments';
 import { Core } from './core';
+import { CallVoice, fakeWav } from './call-voice';
 import { avatarDataUrl, handlePortraitRequests, initPortraits, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
 import { FILE_SCHEME, handleFileRequests, initMedia } from './media';
 import { Interop } from './interop';
@@ -21,7 +22,7 @@ import { DraftService } from './memory-draft';
 import { CASE_DAILY_CAP, detectCandidate } from '../shared/case-candidates';
 import { attachArchive, findArchive } from './memory-archive';
 import { flushHeat } from './vault-sidecar';
-import { initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
+import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
 import { atomicWriteJson, buildVaultStats, StatsWriter, STATS_FILE } from './vault-stats';
 import { findWakeUrl, parseWakeUrl, WAKE_PROTOCOL } from './wake';
 import { initSpeechEngines, prepareNotice, speechClip, speechRender, speechSet, speechSettings } from './speech';
@@ -492,6 +493,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     core.callDeviceName = id => remoteDeviceName(id);
     // 通話掛斷後:通話期間累積的白板通知合併補送
     core.onCallReleased = () => chiefNotifier?.tick();
+    // 通話回覆的角色語音:用主控台的本機語音合成與總管角色的參考錄音;不能用時手機改用系統語音
+    // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路
+    core.callVoice = testMode && process.env.NEXUS_FAKE_TTS === '1'
+      ? new CallVoice({ blocker: () => null, tts: async (_id, text) => fakeWav(Math.min(6, 3 + text.length * 0.05)) })
+      : new CallVoice({ blocker: id => agentVoiceBlocker(id), tts: (id, text) => voiceTts(id, text, 'zh') });
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
     if (interop.error) console.error(interop.error);
