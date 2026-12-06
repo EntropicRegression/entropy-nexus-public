@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SPEECH_CLIP_KINDS, SPEECH_ENGINES, type SpeechClipKind, type SpeechClipSet, type SpeechEngineId, type SpeechEngineState, type SpeechLang, type SpeechNotice, type SpeechSettings } from '../shared/types';
 import { applyPronounce, englishSummary, normalizePronounce, normalizeSpeechLang, speechCharacters } from '../shared/speech-phrases';
 import type { Store } from './store';
-import { listCharacters, portraitsDir, voiceOf } from './portraits';
+import { listCharacters, portraitsDir } from './portraits';
 import { clipLangsFor, clipMime, listClips, pickClip, withClipsFallback } from './speech-clips';
 import { localTranslate, localTts, localTtsState } from './voice';
 
@@ -52,7 +52,9 @@ const ENGINES: Record<SpeechEngineId, Engine> = {
     },
     render: async ({ character, notice, lang }) => {
       // 只有英文參考錄音的角色,英文播報找不到 clips/en/ 時用 clips/(那些錄音是英文的)
-      const langs = clipLangsFor(lang, { zh: !!voiceOf(character, 'zh'), en: !!voiceOf(character, 'en') });
+      // 只有英文播報才需要看參考錄音(中文播報一律只找 clips/),而且只看 wav 在不在,不讀逐字稿
+      const has = (l: 'zh' | 'en') => existsSync(join(portraitsDir(), character, l === 'en' ? 'voice.en.wav' : 'voice.wav'));
+      const langs = lang === 'en' ? clipLangsFor(lang, { zh: has('zh'), en: has('en') }) : [lang];
       let file: string | null = null;
       for (const l of langs) { file = pickClip(clipDir(character, l), notice); if (file) break; }
       if (!file) return null;
