@@ -543,8 +543,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
           if (agentId) mark(agentId, false);
           out = await core.calls.say(callId, device.id, b.text);
           break;
-        case '/api/call/status': out = core.calls.status(callId, device.id); break;
+        // 狀態多帶角色語音的進度(白板 #15):off 表示用不了(手機改用系統語音),segments 是一段段的文字與有沒有好
+        case '/api/call/status': out = { ...core.calls.status(callId, device.id), voice: core.callVoice?.info(callId) ?? null }; break;
         case '/api/call/hangup': out = await core.calls.hangup(callId, device.id); break;
+        case '/api/call/audio': {
+          // 第 index 段的 WAV:只給撥這通電話的裝置;還沒好、失敗或沒有這一段回 404(手機那段改用系統語音)
+          if (core.calls.deviceOf(callId) !== device.id) throw new Error('這通電話不是這支裝置撥的');
+          const index = Number(b.index);
+          const wav = Number.isInteger(index) && index >= 0 ? core.callVoice?.audio(callId, index) ?? null : null;
+          if (!wav) { json(res, 404, { ok: false, reason: '這一段的語音還沒好或沒有' }); return; }
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(wav);
+          return;
+        }
         default: res.writeHead(404).end(); return;
       }
     } catch (e) {
