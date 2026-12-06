@@ -16,6 +16,7 @@
 
     const info = await window.nexus.speechSettings();
     ok(JSON.stringify(info.settings.engines) === '["clips","local"]', '預設的引擎順序:固定語音 → 本機語音合成', JSON.stringify(info.settings));
+    ok(info.settings.systemFallback === false, '預設:角色聲音都沒有時不改用系統語音', JSON.stringify(info.settings));
     const clipsState = info.engines.find(e => e.id === 'clips');
     ok(clipsState?.ready, '固定語音引擎可以使用', JSON.stringify(info.engines));
     const set = info.clips.find(c => c.character === 'ClipVoice');
@@ -38,7 +39,7 @@
     mark = spoken().length;
     await window.nexus.send(plain.id, '圖片測試\n沒有角色的節點完成了。');
     const e2 = await engineOf('Plain', mark);
-    ok(e2 === 'system', '沒有角色的節點:用系統語音', `${e2} ${JSON.stringify(via())}`);
+    ok(e2 === 'skip', '沒有角色的節點(也沒有總管):預設不念,不跳回系統語音', `${e2} ${JSON.stringify(via())}`);
     await wait(4000);
 
     // 指定有固定語音的角色當總管:沒有角色的節點改用總管的聲音
@@ -50,15 +51,22 @@
     await wait(2500);
     await window.nexus.setChief(null);
 
-    // 關掉固定語音:同一個節點改用系統語音(本機語音合成沒有啟用)
+    // 關掉固定語音、打開「改用系統語音」:同一個節點改用系統語音(本機語音合成沒有啟用)
+    ok((await window.nexus.speechSet({ systemFallback: true })).settings.systemFallback === true, '打開「角色聲音都沒有時改用系統語音」');
     const after = await window.nexus.speechSet({ engines: ['local'] });
     ok(JSON.stringify(after.settings.engines) === '["local"]', '設定引擎:只留本機語音合成', JSON.stringify(after.settings));
     ok(JSON.stringify((await window.nexus.speechSet({ engines: ['local', 'nope', 'local'] })).settings.engines) === '["local"]', '設定引擎:去掉不認得的與重複的');
     mark = spoken().length;
     await window.nexus.send(voiced.id, '圖片測試\n關掉固定語音之後完成了。');
     const e3 = await engineOf('Clippy', mark);
-    ok(e3 === 'system', '關掉固定語音後:改用系統語音', `${e3} ${JSON.stringify(via())}`);
+    ok(e3 === 'system', '關掉固定語音、打開改用系統語音後:用系統語音', `${e3} ${JSON.stringify(via())}`);
     await wait(4000);
+    await window.nexus.speechSet({ systemFallback: false });
+    mark = spoken().length;
+    await window.nexus.send(voiced.id, '圖片測試\n關掉改用系統語音之後完成了。');
+    const e4 = await engineOf('Clippy', mark);
+    ok(e4 === 'skip', '關掉改用系統語音:沒有聲音時這則不念', `${e4} ${JSON.stringify(via())}`);
+    await wait(2500);
 
     const saved = await window.nexus.speechSettings();
     ok(JSON.stringify(saved.settings.engines) === '["local"]', '重新讀取的引擎設定和剛才設定的一致', JSON.stringify(saved.settings));

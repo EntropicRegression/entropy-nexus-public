@@ -52,7 +52,7 @@
 
     await window.nexus.send(plain.id, '圖片測試\n沒有聲音的節點完成了。');
     const v2 = await until(() => { const i = spoken().findIndex(t => t.startsWith('Plain:')); return i >= 0 ? via()[i] ?? 'unknown' : null; }, 60000);
-    ok(v2 === 'system', '沒有聲音的節點:仍用系統語音', `${v2} ${JSON.stringify(spoken())} ${JSON.stringify(via())}`);
+    ok(v2 === 'skip', '沒有聲音的節點:預設不念(不跳回系統語音)', `${v2} ${JSON.stringify(spoken())} ${JSON.stringify(via())}`);
     await wait(4000);
 
     await window.nexus.voiceSet({ enabled: false });

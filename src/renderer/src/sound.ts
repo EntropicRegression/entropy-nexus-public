@@ -83,6 +83,11 @@ let playing: Item | null = null;
 let paused = false;
 let token = 0;
 let watchdog: number | null = null;
+/** 角色聲音都沒有時要不要改念系統語音(語音設定的 systemFallback,預設關:那一則不念)。 */
+let systemFallback = false;
+export const setSpeechSystemFallback = (on: boolean): void => { systemFallback = on; };
+/** 等主行程產生聲音的上限(本機合成每次最多 20 秒,有兩個角色可試時會更久)。 */
+const RENDER_WAIT_MS = 50000;
 const lastFail = new Map<string, number>();
 let pendingCheck: (n: SpeechNotice) => boolean = () => true;
 let onSpeaking: (speaking: boolean) => void = () => {};
@@ -158,19 +163,35 @@ function stopAudio(): void {
   audio = null;
 }
 
-/** 依語音引擎的順序產生聲音(固定語音、本機語音合成……,見 src/main/speech.ts);都沒有聲音或失敗時改用系統語音。 */
+/**
+ * 依語音引擎的順序產生聲音(固定語音、本機語音合成……,見 src/main/speech.ts)。
+ * 都沒有聲音或失敗時:設定打開「改用系統語音」(或根本沒啟用引擎)才念系統語音,否則這則跳過。
+ */
 function play(item: Item): void {
   playing = item;
   const mine = ++token;
   onSpeaking(true);
   clearWatchdog();
-  // 合成本身也要有上限,太久就改用系統語音
-  const tooSlow = new Promise<null>(r => { watchdog = window.setTimeout(() => r(null), 15000); });
-  void Promise.race([window.nexus.speechRender(item.n, item.text).catch(() => null), tooSlow]).then(r => {
+  // 合成本身也要有上限,太久就放棄這則(設定允許時改用系統語音)
+  const skip = { skip: true } as const;
+  const giveUp = () => (systemFallback ? null : skip);
+  const tooSlow = new Promise<null | typeof skip>(r => { watchdog = window.setTimeout(() => r(giveUp()), RENDER_WAIT_MS); });
+  void Promise.race([window.nexus.speechRender(item.n, item.text).catch(() => giveUp()), tooSlow]).then(r => {
     if (mine !== token) return;
     clearWatchdog();
-    if (r) playAudio(item, r, mine); else playSystem(item, mine);
+    if (r && 'audio' in r) playAudio(item, r, mine);
+    else if (r) skipItem(item, mine);
+    else playSystem(item, mine);
   });
+}
+
+/** 這則不念(角色聲音產生不出來,而且使用者不要系統語音)。 */
+function skipItem(item: Item, mine: number): void {
+  // 自我檢查用:spokenLog 與 spokenVia 一一對應,跳過的也記一筆(引擎記成 skip)
+  const dbg = window as unknown as { __nexusSpokenLog?: string[]; __nexusSpokenVia?: string[] };
+  (dbg.__nexusSpokenLog ??= []).push(item.text);
+  (dbg.__nexusSpokenVia ??= []).push('skip');
+  finisher(mine)();
 }
 
 function finisher(mine: number): () => void {
@@ -189,16 +210,19 @@ function playAudio(item: Item, r: { audio: ArrayBuffer; mime: string; engine: st
   const el = new Audio(url);
   audio = { el, url };
   el.onended = finish;
-  el.onerror = () => { if (mine !== token) return; stopAudio(); playSystem(item, mine); };
+  // onerror 與 play() 失敗可能都會觸發:只處理一次
+  let handled = false;
+  const failed = () => { if (mine !== token || handled) return; handled = true; stopAudio(); if (systemFallback) playSystem(item, mine); else skipItem(item, mine); };
+  el.onerror = failed;
   el.onloadedmetadata = () => {
     clearWatchdog();
     if (Number.isFinite(el.duration)) watchdog = window.setTimeout(finish, el.duration * 1000 + 3000);
   };
   watchdog = window.setTimeout(finish, 30000);
-  // 自我檢查用:真的開始播放才記下用的引擎(clips、local;被安全政策擋下或格式不支援時,會改用系統語音並記成 system)
+  // 自我檢查用:真的開始播放才記下用的引擎(clips、local;被安全政策擋下或格式不支援時,記成 system 或 skip)
   const dbg = window as unknown as { __nexusSpokenLog?: string[]; __nexusSpokenVia?: string[] };
   el.onplaying = () => { if (mine !== token) return; (dbg.__nexusSpokenLog ??= []).push(item.text); (dbg.__nexusSpokenVia ??= []).push(r.engine); };
-  void el.play().catch(() => { if (mine !== token) return; stopAudio(); playSystem(item, mine); });
+  void el.play().catch(failed);
 }
 
 function playSystem(item: Item, mine: number): void {
