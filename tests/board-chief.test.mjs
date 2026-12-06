@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
 const { BoardService } = await import('../src/main/board.ts');
-const { ChiefNotifier, MAX_PER_HOUR, NOTIFY_LEAD } = await import('../src/main/board-chief.ts');
+const { ChiefNotifier, MAX_PER_HOUR, NOTIFY_LEAD, QUIET_NOTE, URGENT_DELAY_MS } = await import('../src/main/board-chief.ts');
 const { boardTool } = await import('../src/main/board-tools.ts');
 
 let passed = 0;
@@ -393,6 +393,160 @@ test('node_power:只有總管、設定可以關、不能對自己、休眠有防
   assert.ok(r.notes.some(x => x.id === 'a1' && x.text.includes('總管 Hestia 讓這個節點休眠')));
   r.settings.set('board:chiefPower', '0');
   await assert.rejects(r.tool('chief', 'node_power', { action: 'wake', node: 'Imare' }), /關掉/);
+});
+
+// 白板 #42:精簡通知(純進度不叫醒總管、重複不列、待驗收/卡住快路徑),開關關掉回到原行為
+function quietRig(quiet = true) {
+  const r = rig();
+  let now = 5_000_000;
+  const timers = [];
+  const sent = [];
+  const opt = { quiet };
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { sent.push(text); return 'q'; },
+    notifyUser: (title, body) => r.notified.push({ title, body }),
+    quiet: () => opt.quiet,
+    now: () => now,
+    setTimer: (fn, ms) => { const t = { fn, ms, live: true }; timers.push(t); return t; },
+    clearTimer: t => { t.live = false; },
+  });
+  const live = () => timers.filter(t => t.live);
+  const fire = () => { const t = live().at(-1); assert.ok(t, '應該排了計時器'); t.live = false; t.fn(); };
+  const item = (id, seq, over = {}) => ({ id, seq, projectId: 'c:/p/anima', projectName: 'anima', title: `項目${seq}`, status: 'doing', assigneeName: 'Imare', lastReport: '', log: [{ actor: { kind: 'node' }, kind: 'started', text: '' }], ...over });
+  const progress = (id, seq, text) => n.onChange(item(id, seq), item(id, seq, { lastReport: text, log: [{ actor: { kind: 'node' }, kind: 'started', text: '' }, { actor: { kind: 'node' }, kind: 'reported', text }] }));
+  const toReview = (id, seq, text) => n.onChange(item(id, seq), item(id, seq, { status: 'review', lastReport: text, log: [{ actor: { kind: 'node' }, kind: 'review', text }] }));
+  return { r, n, sent, opt, live, fire, item, progress, toReview, advance: ms => { now += ms; } };
+}
+
+test('精簡通知(白板 #42):純進度回報不叫醒總管;狀態變化照送,通知附上 board_view 的說明', () => {
+  const q = quietRig();
+  q.progress('i1', 1, '做到一半');
+  assert.equal(q.live().length, 0, '純進度沒有排通知');
+  assert.equal(q.n.flush(), false);
+  q.toReview('i2', 2, '好了');
+  q.n.onChange(undefined, q.item('i3', 3, { status: 'todo', createdBy: { kind: 'user' }, log: [{ actor: { kind: 'user' }, kind: 'created', text: '' }] }));
+  q.fire();
+  assert.equal(q.sent.length, 1);
+  assert.ok(q.sent[0].includes('#2 項目2') && q.sent[0].includes('待驗收') && q.sent[0].includes('#3 項目3') && q.sent[0].includes('使用者發布了新項目'));
+  assert.ok(!q.sent[0].includes('#1') && !q.sent[0].includes('承辦節點回報'));
+  assert.ok(q.sent[0].includes(QUIET_NOTE), '告訴總管進度要看 board_view');
+});
+
+test('精簡通知:待驗收與卡住走快路徑(合併計時器提前),一般變化仍是 30 秒', () => {
+  const q = quietRig();
+  q.n.onChange(undefined, q.item('i1', 1, { status: 'todo', createdBy: { kind: 'node', name: 'Orin' }, log: [{ actor: { kind: 'node' }, kind: 'created', text: '' }] }));
+  assert.equal(q.live().length, 1); assert.equal(q.live()[0].ms, 30000, '一般變化 30 秒');
+  q.toReview('i2', 2, '好了');
+  assert.equal(q.live().length, 1, '舊的合併計時器被換掉');
+  assert.equal(q.live()[0].ms, URGENT_DELAY_MS, '待驗收提前');
+  q.fire();
+  assert.equal(q.sent.length, 1);
+  assert.ok(q.sent[0].includes('#1') && q.sent[0].includes('#2'), '提前送出時把累積的一般變化一起帶上');
+  q.n.onChange(q.item('i4', 4), q.item('i4', 4, { status: 'stuck', lastReport: '缺權限', log: [{ actor: { kind: 'node' }, kind: 'stuck', text: '缺權限' }] }));
+  assert.equal(q.live()[0].ms, URGENT_DELAY_MS, '卡住也走快路徑');
+  q.fire();
+  assert.ok(q.sent.at(-1).includes('卡住') && q.sent.at(-1).includes('缺權限'));
+});
+
+test('精簡通知:同一項目、同一狀態、同一段說明已送過就不再列;內容變了照送', () => {
+  const q = quietRig();
+  q.toReview('i1', 1, '好了');
+  q.fire();
+  assert.equal(q.sent.length, 1);
+  q.toReview('i1', 1, '好了');
+  assert.equal(q.live().length, 0, '一模一樣的變化不再排通知');
+  assert.equal(q.n.flush(), false);
+  q.toReview('i1', 1, '補上測試了');
+  q.fire();
+  assert.equal(q.sent.length, 2);
+  assert.ok(q.sent[1].includes('補上測試了'));
+});
+
+test('精簡通知關掉:回到原行為(純進度照通知、重複照列、待驗收等 30 秒、沒有附註)', () => {
+  const q = quietRig(false);
+  q.progress('i1', 1, '做到一半');
+  assert.equal(q.live().length, 1); assert.equal(q.live()[0].ms, 30000);
+  q.toReview('i2', 2, '好了');
+  assert.equal(q.live().length, 1); assert.equal(q.live()[0].ms, 30000, '沒有快路徑');
+  q.fire();
+  assert.ok(q.sent[0].includes('承辦節點回報:做到一半') && q.sent[0].includes('#2'));
+  assert.ok(!q.sent[0].includes(QUIET_NOTE));
+  q.toReview('i2', 2, '好了');
+  q.fire();
+  assert.equal(q.sent.length, 2, '重複的照送');
+  // 中途打開:立刻套用
+  q.opt.quiet = true;
+  q.progress('i1', 1, '又一段進度');
+  assert.equal(q.live().length, 0);
+});
+
+test('精簡通知:不影響每小時上限的延後合併(快路徑不提前延後,窗口空出來一起送)', () => {
+  const q = quietRig();
+  for (let i = 1; i <= MAX_PER_HOUR; i++) { q.advance(60_000); q.toReview(`a${i}`, i, `好了${i}`); q.fire(); }
+  assert.equal(q.sent.length, MAX_PER_HOUR);
+  q.advance(60_000);
+  q.n.onChange(q.item('b1', 20), q.item('b1', 20, { status: 'stuck', lastReport: '卡住了', log: [{ actor: { kind: 'node' }, kind: 'stuck', text: '卡住了' }] }));
+  q.fire();
+  assert.equal(q.sent.length, MAX_PER_HOUR, '上限滿了先延後');
+  assert.ok(q.n.deferredUntil > 0);
+  const deferTimer = q.live().at(-1);
+  assert.ok(deferTimer.ms > 30 * 60_000, '排到窗口空出來');
+  q.toReview('b2', 21, '交件');
+  assert.equal(q.live().length, 1, '延後期間待驗收不另排計時器');
+  assert.equal(q.live()[0], deferTimer, '延後的計時器沒被提前');
+  assert.equal(q.r.notified.filter(x => x.title.includes('延後')).length, 1);
+  q.advance(deferTimer.ms + 1);
+  q.fire();
+  assert.equal(q.sent.length, MAX_PER_HOUR + 1);
+  assert.ok(q.sent.at(-1).includes('#20') && q.sent.at(-1).includes('#21'), '延後期間的變化合併成一則送出');
+  assert.equal(q.n.deferredUntil, 0);
+});
+
+test('精簡通知:略過的進度不會遺失,總管用 board_view 看得到最新回報(接真的 BoardService)', async () => {
+  const r = rig();
+  const sent = [];
+  const n = new ChiefNotifier({
+    chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id),
+    enqueue: (agentId, text) => { sent.push(text); return 'q'; },
+    notifyUser: () => {}, quiet: () => true, setTimer: () => ({}), clearTimer: () => {},
+  });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '補遮罩' });
+  r.svc.assign(a.id, 'a1');
+  r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
+  r.changes.length = 0;
+  r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'progress', '遮罩做到一半');
+  for (const c of r.changes) n.onChange(c.prev, c.next);
+  assert.equal(n.flush(), false, '純進度沒有要送的');
+  assert.equal(sent.length, 0);
+  const view = await r.tool('chief', 'board_view', {});
+  assert.ok(String(view).includes('遮罩做到一半'), 'board_view 看得到最新回報');
+  r.changes.length = 0;
+  r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '完成並附測試');
+  for (const c of r.changes) n.onChange(c.prev, c.next);
+  assert.equal(n.flush(), true);
+  assert.ok(sent[0].includes('待驗收') && sent[0].includes('完成並附測試'));
+});
+
+test('精簡通知:總管退回後再交件,說明一樣也照通知(不被當成重複);卡住後改派再卡住也一樣', () => {
+  const q = quietRig();
+  q.toReview('i1', 1, '完成');
+  q.fire();
+  assert.equal(q.sent.length, 1);
+  // 總管退回(總管的動作不通知)→ 開工 → 再交件,說明一樣
+  q.n.onChange(q.item('i1', 1, { status: 'review', lastReport: '完成' }), q.item('i1', 1, { status: 'assigned', lastReport: '退回意見:補測試', log: [{ actor: { kind: 'chief' }, kind: 'rejected', text: '補測試' }] }));
+  q.n.onChange(q.item('i1', 1, { status: 'assigned' }), q.item('i1', 1, { status: 'doing' }));
+  q.toReview('i1', 1, '完成');
+  assert.equal(q.live().length, 1, '再交件有排通知');
+  q.fire();
+  assert.equal(q.sent.length, 2);
+  q.n.onChange(q.item('i2', 2), q.item('i2', 2, { status: 'stuck', lastReport: '缺權限', log: [{ actor: { kind: 'node' }, kind: 'stuck', text: '缺權限' }] }));
+  q.fire();
+  q.n.onChange(q.item('i2', 2, { status: 'stuck' }), q.item('i2', 2, { status: 'assigned', log: [{ actor: { kind: 'user' }, kind: 'assigned', text: '' }] }));
+  q.n.onChange(q.item('i2', 2), q.item('i2', 2, { status: 'stuck', lastReport: '缺權限', log: [{ actor: { kind: 'node' }, kind: 'stuck', text: '缺權限' }] }));
+  assert.equal(q.live().length, 1);
+  q.fire();
+  assert.equal(q.sent.length, 4);
 });
 
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }

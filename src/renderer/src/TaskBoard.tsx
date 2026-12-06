@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { BACKEND_LABEL, STATE_LABEL, type AgentInfo } from '../../shared/types';
+import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
 import {
   BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, needsUser, sortItems,
   type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
@@ -477,7 +477,7 @@ function MembersPanel({ project, agents, onSet, onClose }: { project: BoardProje
 export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl; agents: AgentInfo[]; onClose: () => void; onOpenAgent: (id: string) => void }) {
   const [onlyPending, setOnlyPending] = useState(false);
   // 全域選項:打開大白板時讀一次(主行程不推送,改了以回傳值為準)
-  const [opts, setOpts] = useState<{ chiefPower: boolean; notifySilenced: boolean } | null>(null);
+  const [opts, setOpts] = useState<BoardOptions | null>(null);
   const [optErr, setOptErr] = useState('');
   // 大白板開著時每 10 秒重讀一次(「通知總管已暫停」是主行程自己改的,沒有推送)
   useEffect(() => {
@@ -486,7 +486,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
-  const setOptions = (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
+  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
   const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
@@ -504,6 +504,11 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
         {opts && (
           <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
             <input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點
+          </label>
+        )}
+        {opts && (
+          <label className="bd-option" title="開啟時,承辦節點的純進度回報不叫醒總管、同樣的變化不重複通知,待驗收與卡住會更快通知(最新回報仍可在白板與 board_view 看到)。關掉就回到每個變化都通知。">
+            <input type="checkbox" checked={opts.notifyQuiet} onChange={e => setOptions({ notifyQuiet: e.target.checked })} />精簡通知總管
           </label>
         )}
         {optErr && <span className="bd-err">{optErr}</span>}

@@ -58,6 +58,8 @@ let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
 let boardSvc: BoardService | null = null;
 let chiefNotifier: ChiefNotifier | null = null;
+/** 白板的全域選項(大白板工具列)。 */
+const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false });
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -273,12 +275,13 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     boardDeclineProposal: (id: string) => board().declineProposal(String(id ?? '')),
     boardDispatchSuggestion: (id: string, agentId?: string) => board().dispatchSuggestion(String(id ?? ''), typeof agentId === 'string' && agentId ? agentId : undefined),
     boardSkipSuggestion: (id: string) => board().skipSuggestion(String(id ?? '')),
-    boardOptions: () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false }),
-    boardSetOptions: (patch: { chiefPower?: boolean; resumeNotify?: boolean }) => {
+    boardOptions: () => boardOptions(),
+    boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => {
       const p = patch && typeof patch === 'object' ? patch : {};
       if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
+      if (typeof p.notifyQuiet === 'boolean') store?.setSetting('board:notifyQuiet', p.notifyQuiet ? '1' : '0');
       if (p.resumeNotify) chiefNotifier?.resume();
-      return { chiefPower: store?.getSetting('board:chiefPower') !== '0', notifySilenced: chiefNotifier?.silenced ?? false };
+      return boardOptions();
     },
     // 【只給驗收測試用】假資料模式的總管不會呼叫 MCP 工具,驗收腳本(tests/board-ui2.e2e.js)用這個方法代替總管與節點操作白板。
     // 只有設了 NEXUS_TEST_SCRIPT 的桌面畫面才有,遠端與一般執行都沒有。
@@ -556,6 +559,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       enqueue: (agentId, text) => c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' }),
       held: agentId => !!c.calls.heldBy(agentId),
       notifyUser: boardNotify,
+      // 白板 #42:精簡通知(純進度不叫醒總管、重複不列、待驗收/卡住快路徑),預設開
+      quiet: () => s.getSetting('board:notifyQuiet') !== '0',
       ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
     });
     interop.boardTool = (callerId, name, args) => boardTool({
