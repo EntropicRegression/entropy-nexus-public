@@ -163,6 +163,13 @@ export class BoardService {
     this.d.setSetting(`board:project:${projectId}`, JSON.stringify(next));
     // 恢復運作:重新開始算總管重派的次數(否則同一筆一碰就又暫停)
     if (before.paused && !next.paused) this.d.setSetting(`board:resumed:${projectId}`, String(this.now()));
+    // 改成共同管理(白板 #6):總管之前開的提議自動上白板(共同管理時總管新增本來就直接上白板),總管才能分派
+    if (before.mode !== 'shared' && next.mode === 'shared') {
+      for (const it of this.list()) {
+        if (it.projectId !== projectId || it.proposal?.by.kind !== 'chief') continue;
+        this.put(withLog(it, { ts: this.now(), actor: USER, kind: 'status', text: '改成共同管理,總管的提議自動上白板' }, { proposal: undefined }));
+      }
+    }
     const projects = await this.projects();
     this.d.broadcast({ boardProjects: projects });
     return projects;
@@ -246,7 +253,7 @@ export class BoardService {
   /** 驗收:待驗收 → 完成。 */
   accept(id: string, actor: BoardActor = USER): BoardItem {
     const item = this.must(id);
-    if (item.status !== 'review') throw new Error('只有待驗收的項目可以驗收');
+    if (item.status !== 'review') throw new Error(`只有待驗收的項目可以驗收(目前是「${BOARD_STATUS_LABEL[item.status]}」${closedBy(item)})`);
     return this.put(withLog(item, { ts: this.now(), actor, kind: 'accepted', text: '驗收完成' }, { status: 'done' }));
   }
 
@@ -399,7 +406,7 @@ export class BoardService {
   async chiefAssign(id: string, agentId: string, reason: string, chief: BoardActor): Promise<BoardItem> {
     const item = this.must(id);
     const s = this.ensureOpen(item.projectId);
-    if (item.proposal) throw new Error('這個項目還是提議,要等使用者上白板');
+    if (item.proposal) throw new Error(s.mode === 'shared' ? '這個項目還是提議:先用 update 的 status=todo 讓它上白板,再分派' : '這個項目還是提議,要等使用者上白板');
     const okStatus = item.status === 'todo' || item.status === 'stuck' || (s.mode === 'shared' && item.status === 'assigned');
     if (!okStatus) throw new Error(`項目是「${BOARD_STATUS_LABEL[item.status]}」,不能分派${item.status === 'review' ? '(待驗收要先驗收或退回)' : ''}`);
     const lastTask = item.taskIds[item.taskIds.length - 1];
@@ -442,7 +449,10 @@ export class BoardService {
     if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時只能建議,不能改項目');
     if (patch.status !== undefined && patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('update 的 status 只能是 shelved(擱置)或 todo(恢復待辦);完成請用 accept');
     if (patch.status !== undefined && item.status === 'doing') throw new Error('項目正在進行中,不能改狀態');
+    // 還是提議的項目(白板 #6):status=todo 就讓它上白板(共同管理時總管可以自己轉正);提議不能擱置
+    if (item.proposal && patch.status === 'shelved') throw new Error('這個項目還是提議,不能擱置;用 status=todo 讓它上白板,或請使用者婉拒');
     let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, chief);
+    if (item.proposal && patch.status === 'todo') return this.acceptProposal(id, chief);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, chief);
     return out;
   }
@@ -502,4 +512,14 @@ export class BoardService {
       this.put(withLog(i, { ts: this.now(), actor: USER, kind: 'restored', text: '承辦節點已被刪除,退回待辦' }, { status: 'todo', assigneeId: null, assigneeName: '', queued: undefined }));
     }
   }
+}
+
+/** 驗收失敗時說明:已完成的項目是誰、什麼時候結案的(白板 #6)。 */
+function closedBy(item: BoardItem): string {
+  if (item.status !== 'done') return '';
+  const last = [...item.log].reverse().find(l => l.kind === 'accepted' || (l.kind === 'status' && /完成/.test(l.text)));
+  if (!last) return '';
+  const who = last.actor.kind === 'user' ? '使用者' : last.actor.name || (last.actor.kind === 'chief' ? '總管' : '節點');
+  const at = new Date(last.ts).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  return `,已由${who}在 ${at} ${last.kind === 'accepted' ? '驗收' : '標成完成'}`;
 }

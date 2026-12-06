@@ -549,5 +549,56 @@ test('精簡通知:總管退回後再交件,說明一樣也照通知(不被當�
   assert.equal(q.sent.length, 4);
 });
 
+test('白板 #6:改成共同管理時總管的提議自動上白板,總管就能分派;使用者或節點的項目不受影響', async () => {
+  const r = rig();
+  const p = await r.svc.chiefCreate({ projectId: 'c:/p/anima', title: '總管的提議' }, CHIEF);
+  const other = await r.svc.create({ projectId: 'c:/p/anima', title: '使用者的待辦' });
+  assert.ok(p.proposal);
+  await assert.rejects(r.svc.chiefAssign(p.id, 'a1', '', CHIEF), /提議/);
+  await shared(r);
+  const now = r.svc.get(p.id);
+  assert.equal(now.proposal, undefined, '自動上白板');
+  assert.match(now.log.at(-1).text, /共同管理/);
+  assert.equal(r.svc.get(other.id).log.length, other.log.length, '其他項目沒有多一筆紀錄');
+  assert.equal((await r.svc.chiefAssign(p.id, 'a1', '', CHIEF)).status, 'assigned', '上白板後總管可以直接派');
+  // 再切回使用者管理、再切成共同管理:沒有提議就不動
+  await r.svc.setProject('c:/p/anima', { mode: 'user' });
+  await shared(r);
+  assert.equal(r.svc.get(p.id).status, 'assigned');
+});
+
+test('白板 #6:對還是提議的項目 update status=todo 會真的上白板,不再誤報;不能擱置提議', async () => {
+  const r = rig();
+  await shared(r);
+  const p = await r.svc.create({ projectId: 'c:/p/anima', title: '舊提議' }, CHIEF, { proposal: true });
+  assert.ok(p.proposal);
+  await assert.rejects(r.svc.chiefAssign(p.id, 'a1', '', CHIEF), /status=todo/, '共同管理時提示怎麼轉正');
+  assert.throws(() => r.svc.chiefUpdate(p.id, { status: 'shelved' }, CHIEF), /提議/);
+  assert.ok(r.svc.get(p.id).proposal, '擱置失敗時還是提議');
+  const out = await r.tool('chief', 'board_act', { action: 'update', item: `#${p.seq}`, status: 'todo' });
+  assert.match(String(out), /待辦/);
+  assert.equal(r.svc.get(p.id).proposal, undefined, '真的上白板了');
+  // 只改內容、不改狀態:回報裡標明還是提議
+  const q = await r.svc.create({ projectId: 'c:/p/anima', title: '另一個提議' }, CHIEF, { proposal: true });
+  const out2 = await r.tool('chief', 'board_act', { action: 'update', item: `#${q.seq}`, priority: 'high' });
+  assert.match(String(out2), /提議/);
+  assert.ok(r.svc.get(q.id).proposal);
+});
+
+test('白板 #6:驗收失敗時說明目前狀態,已完成的寫出是誰、什麼時候結案', async () => {
+  const r = rig();
+  await shared(r);
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
+  r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+  r.svc.accept(a.id);
+  assert.throws(() => r.svc.chiefAccept(a.id, CHIEF), /已由使用者在 .+ 驗收/);
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  assert.throws(() => r.svc.chiefAccept(b.id, CHIEF), /目前是「待辦」\)/);
+  r.svc.setStatus(b.id, 'done');
+  assert.throws(() => r.svc.chiefAccept(b.id, CHIEF), /已由使用者在 .+ 標成完成/);
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);
