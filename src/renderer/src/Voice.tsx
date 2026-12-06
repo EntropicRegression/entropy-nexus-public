@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SPEECH_ENGINES, type SpeechClipKind, type SpeechEngineId, type SpeechLang, type SpeechPronounce, type VoiceProfile, type VoiceStatus } from '../../shared/types';
-import { pauseSpeech, resumeSpeech, setSpeakOn, useSpeakOn } from './sound';
+import { pauseSpeech, resumeSpeech, setSpeakOn, setSpeechSystemFallback, useSpeakOn } from './sound';
 
 /**
  * 語音模式(實驗性,Phase 1):按住說話 → 錄成 16 kHz 單聲道 WAV → 主控台的語音服務轉成文字 → 填進輸入框。
@@ -262,7 +262,9 @@ type SpeechInfo = Awaited<ReturnType<typeof window.nexus.speechSettings>>;
 /** 播報的聲音來源(語音引擎):勾選、排順序,並列出各角色錄了哪些固定語音(點一下試聽)。 */
 function SpeechEngines() {
   const voice = useVoice();
-  const [s, setS] = useState<SpeechInfo | null>(null);
+  const [s, setInfo] = useState<SpeechInfo | null>(null);
+  // 播報佇列(sound.ts)也要知道「改用系統語音」的設定
+  const setS = (r: SpeechInfo) => { setSpeechSystemFallback(r.settings.systemFallback === true); setInfo(r); };
   const [err, setErr] = useState('');
   useEffect(() => {
     const load = () => void window.nexus.speechSettings().then(setS, e => setErr(clean(e)));
@@ -343,7 +345,7 @@ function SpeechEngines() {
         );
       })()}
       <div className="remote-sub">播報的聲音來源</div>
-      <p className="remote-note">依序嘗試勾選的來源,第一個有聲音的就用它;都沒有時用系統語音。沒有角色的節點用總管的角色聲音(沒有總管、或總管也沒有角色時用系統語音)。</p>
+      <p className="remote-note">依序嘗試勾選的來源,第一個有聲音的就用它;本機語音合成超過 20 秒沒好就換下一個來源。沒有角色的節點用總管的角色聲音。都沒有聲音時,預設這則不念(畫面上的通知照常);想改念系統語音就勾下面的選項。全部來源都不勾則一律用系統語音。</p>
       {order.map(id => {
         const i = on.indexOf(id);
         const st = s.engines.find(e => e.id === id);
@@ -359,6 +361,7 @@ function SpeechEngines() {
           </div>
         );
       })}
+      <label className="toggle"><input type="checkbox" checked={s.settings.systemFallback === true} onChange={e => { setErr(''); void window.nexus.speechSet({ systemFallback: e.target.checked }).then(setS, er => setErr(clean(er))); }} />角色聲音都沒有時改用系統語音</label>
       {s.clips.length > 0 && <div className="voice-chars">
         {s.clips.map(c => (
           <div key={c.character} className="voice-char">

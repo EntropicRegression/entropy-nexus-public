@@ -17,7 +17,7 @@ import { Dialog, MeetingDialog } from './Dialog';
 import { AgyAllowEditor } from './AgyAllow';
 import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard } from './TaskBoard';
 import { BoardScene, type BoardMore } from './board';
-import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, stopSpeaking } from './sound';
+import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
 import { BACKEND_COLOR, ZONE_TITLE, hex } from './theme';
 
 const MAX_EVENTS = 80;
@@ -104,6 +104,7 @@ export function App() {
 
   // 語音播報(Phase 2a):主行程判斷什麼時候該念、算好摘要,這裡排隊播放
   useEffect(() => {
+    void window.nexus.speechSettings().then(r => setSpeechSystemFallback(r.settings.systemFallback === true)).catch(() => {});
     initSpeech({
       onChange: setSpeaking,
       isPending: n => {

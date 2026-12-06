@@ -691,8 +691,14 @@ export interface SpeechSettings {
    * 某個語言留白就照原名念。英文時在翻譯之前替換,翻譯模型會保留英文的念法。
    */
   pronounce: SpeechPronounce[];
+  /**
+   * 角色的聲音(固定語音、本機語音合成)都產生不出來時,要不要改用系統語音。預設關:那一則不念(畫面上的通知照常)。
+   * engines 是空陣列(只用系統語音)時不看這個設定。
+   */
+  systemFallback: boolean;
 }
 export interface SpeechPronounce { name: string; zh: string; en: string }
+export interface SpeechRendered { audio: ArrayBuffer; mime: string; engine: SpeechEngineId }
 export interface SpeechEngineState {
   id: SpeechEngineId;
   /** 目前能不能用:clips 看有沒有角色錄了固定語音,local 看語音合成的狀態。 */
@@ -708,10 +714,11 @@ export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notif
 
 export interface NexusApi {
   /**
-   * 播報用:依引擎順序產生這則通知的聲音,回傳 WAV 與實際用的引擎;都沒有聲音時回傳 null(呼叫端改用系統語音)。
+   * 播報用:依引擎順序產生這則通知的聲音,回傳 WAV 與實際用的引擎;都沒有聲音時回傳 null(呼叫端改用系統語音),
+   * 或 { skip: true }(使用者關掉了「改用系統語音」,這則不念)。
    * text 是要念的整句(local 引擎用);clips 引擎依 notice 的事件挑固定語音。瀏覽器版回傳 null。
    */
-  speechRender(notice: SpeechNotice, text: string): Promise<{ audio: ArrayBuffer; mime: string; engine: SpeechEngineId } | null>;
+  speechRender(notice: SpeechNotice, text: string): Promise<SpeechRendered | { skip: true } | null>;
   speechSettings(): Promise<{ settings: SpeechSettings; engines: SpeechEngineState[]; clips: SpeechClipSet[] }>;
   speechSet(patch: Partial<SpeechSettings>): Promise<{ settings: SpeechSettings; engines: SpeechEngineState[]; clips: SpeechClipSet[] }>;
   /** 試聽一個角色某個事件的固定語音;沒有時回傳 null。 */
