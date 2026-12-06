@@ -497,9 +497,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 通話掛斷後:通話期間累積的白板通知合併補送
     core.onCallReleased = () => chiefNotifier?.tick();
     // 通話回覆的角色語音:用主控台的本機語音合成與總管角色的參考錄音;不能用時手機改用系統語音
-    // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路
+    // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路;
+    // NEXUS_FAKE_TTS_MS 是每個字元的合成耗時(毫秒),模擬本機合成的速度(實測英文約每字 0.3 秒 ≈ 每字元 50 毫秒)
+    const fakeTtsMs = Number(process.env.NEXUS_FAKE_TTS_MS) || 0;
     core.callVoice = testMode && process.env.NEXUS_FAKE_TTS === '1'
-      ? new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => fakeWav(Math.min(6, 3 + text.length * 0.05)) })
+      ? new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => { if (fakeTtsMs > 0) await new Promise(r => setTimeout(r, text.length * fakeTtsMs)); return fakeWav(Math.min(6, 3 + text.length * 0.05)); } })
       : new CallVoice({ lang: 'en', blocker: id => agentVoiceBlocker(id, 'en'), tts: (id, text) => voiceTts(id, text, 'en') });
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);

@@ -28,6 +28,23 @@ export interface CallVoiceInfo {
 interface Segment { text: string; audio: Buffer | null; failed: boolean }
 interface Job { callId: string; key: string; state: CallVoiceState; reason: string; segments: Segment[]; at: number; bytes: number; cancelled: boolean }
 
+/**
+ * 第一段的長度上限(白板 #55):手機只等第一段幾秒,等不到就整段改用系統語音;本機合成英文約每字 0.3 秒
+ * (RTX 4060 Ti 實測),220 字元的一段要 12 秒以上。第一段切短(英文約 15 個字、中文約 40 字),先念得出來,
+ * 後面的段落在手機念第一段時繼續合成。
+ */
+export const FIRST_SEGMENT_MAX_EN = 90;
+export const FIRST_SEGMENT_MAX = 40;
+
+/** 切段:第一段用較短的上限,其餘照一般上限重新合併。 */
+export function callSegments(text: string, lang: 'zh' | 'en'): string[] {
+  const max = lang === 'en' ? SEGMENT_MAX_EN : SEGMENT_MAX;
+  const first = lang === 'en' ? FIRST_SEGMENT_MAX_EN : FIRST_SEGMENT_MAX;
+  const short = splitSegments(text, first);
+  if (short.length <= 1) return short;
+  return [short[0], ...splitSegments(short.slice(1).join(lang === 'en' ? ' ' : ''), max)];
+}
+
 /** 結果保留多久(和通話結束後保留結果的時間一樣)。 */
 export const KEEP_MS = 10 * 60_000;
 /** 一通電話的音檔總量上限;超過的段落標成失敗(手機那段改用系統語音)。 */
@@ -65,7 +82,7 @@ export class CallVoice {
     const old = this.job;
     if (old && old.callId === callId && old.key === key) return;
     this.clear();
-    const parts = splitSegments(text, this.lang === 'en' ? SEGMENT_MAX_EN : SEGMENT_MAX);
+    const parts = callSegments(text, this.lang);
     const why = parts.length ? this.d.blocker(agentId) : '回覆沒有可以念的文字';
     const job: Job = { callId, key, state: why ? 'off' : 'generating', reason: why ?? '', segments: parts.map(t => ({ text: t, audio: null, failed: false })), at: this.now(), bytes: 0, cancelled: false };
     this.job = job;
