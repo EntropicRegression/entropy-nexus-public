@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
 const { speakable, splitSegments, SEGMENT_MAX, SEGMENT_MAX_EN, SPEAK_LIMIT } = await import('../src/shared/speakable.ts');
-const { CallVoice, KEEP_MS, MAX_BYTES } = await import('../src/main/call-voice.ts');
+const { CallVoice, KEEP_MS, MAX_BYTES, callSegments, FIRST_SEGMENT_MAX, FIRST_SEGMENT_MAX_EN } = await import('../src/main/call-voice.ts');
 const { CallHolds } = await import('../src/main/call-hold.ts');
 
 let passed = 0;
@@ -176,6 +176,27 @@ test('通話回合結束、記下回覆時觸發合成;deviceOf 查得到撥號�
   await h.hangup('call-0001-aaaa', 'dev1');
   assert.equal(h.deviceOf('call-0001-aaaa'), 'dev1', '結束後仍查得到(重送、取音檔)');
   assert.equal(h.deviceOf('nope-0000-xxxx'), null);
+});
+
+test('第一段切短(白板 #55):手機只等第一段幾秒,第一段要很快合成好;其餘照一般上限合併', async () => {
+  const en = 'All set. I asked Vesper to deploy the theme to the staging server, and the build passed on the first try. ' +
+    'Imare is still reviewing the mask fix, so I will report back once she is done. Nothing needs your approval right now.';
+  const segs = callSegments(en, 'en');
+  assert.ok(segs.length >= 2);
+  assert.ok(segs[0].length <= FIRST_SEGMENT_MAX_EN, `第一段不超過 ${FIRST_SEGMENT_MAX_EN} 字元:${segs[0]}`);
+  assert.ok(segs.slice(1).every(s => s.length <= SEGMENT_MAX_EN), '其餘段落不超過一般上限');
+  assert.ok(segs.slice(1).some(s => s.length > FIRST_SEGMENT_MAX_EN), '其餘段落照一般上限合併(不是每段都切短)');
+  assert.equal(segs.join(' ').replace(/\s+/g, ' '), en.replace(/\s+/g, ' '), '內容沒有遺漏');
+  const zh = '好了。'.repeat(5) + '我請 Vesper 把主題部署到測試機,建置一次就過了。Imare 還在看遮罩的修正,看完我再回報。現在沒有需要你授權的事。';
+  const zs = callSegments(zh, 'zh');
+  assert.ok(zs[0].length <= FIRST_SEGMENT_MAX && zs.every(s => s.length <= SEGMENT_MAX));
+  assert.equal(zs.join(''), zh);
+  assert.deepEqual(callSegments('Hi.', 'en'), ['Hi.'], '短回覆一段');
+  const calls = [];
+  const v = new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => { calls.push(text); return new Uint8Array(100).buffer; } });
+  v.start('c9', 'chief', en);
+  await settle();
+  assert.deepEqual(calls, segs, '合成照 callSegments 的切法');
 });
 
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
