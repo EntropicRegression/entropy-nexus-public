@@ -245,13 +245,13 @@ export async function voiceTts(target: string | { character: string }, text: str
   return character ? localTts(character, text, lang) : null;
 }
 
-/** 這個節點現在能不能用角色聲音合成(通話回覆的角色語音用);不能時回傳原因。 */
-export function agentVoiceBlocker(agentId: string): string | null {
+/** 這個節點現在能不能用角色聲音合成(通話回覆的角色語音用;lang 決定讀 voice.wav 還是 voice.en.wav);不能時回傳原因。 */
+export function agentVoiceBlocker(agentId: string, lang: 'zh' | 'en' = 'zh'): string | null {
   const st = localTtsState();
   if (!st.ready) return `主控台的語音合成不能用:${st.detail}`;
   const character = characterOf(agentId);
   if (!character) return '總管沒有選角色';
-  if (!voiceOf(character, 'zh')) return `角色「${character}」沒有參考錄音(voice.wav)`;
+  if (!voiceOf(character, lang)) return `角色「${character}」沒有${lang === 'en' ? '英文的' : ''}參考錄音(${lang === 'en' ? 'voice.en.wav' : 'voice.wav'})`;
   return null;
 }
 

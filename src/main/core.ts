@@ -36,6 +36,9 @@ import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } fro
 import type { Store } from './store';
 import { CallHolds } from './call-hold';
 import type { CallVoice } from './call-voice';
+
+/** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
+export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。)\n';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
@@ -1078,7 +1081,9 @@ export class Core {
     // 插話:轉接器送出時會回報「思考中」,但回合其實沒有重來;還原成插話前的狀態(例如正在執行的工具),之後的事件照常更新
     const before = BUSY.has(agent.state) ? { state: agent.state, detail: agent.detail } : null;
     // 改名、換角色之後的第一則指令順便告訴 agent;紀錄裡仍只留使用者原本的文字
-    session.send(this.takeNotice(agent) + this.takeChiefNotes(agent) + this.takeStatsNotice(agent) + text, images);
+    // 手機通話的回合:總管的回覆會用角色的英文聲音念出來,所以請它用簡短自然的英文、不要排版(使用者說中文也一樣用英文回答)
+    const callNote = from?.call ? CALL_VOICE_NOTE : '';
+    session.send(this.takeNotice(agent) + this.takeChiefNotes(agent) + this.takeStatsNotice(agent) + callNote + text, images);
     if (before && this.sessions.get(id) === session && agent.state === 'planning' && (agent.state !== before.state || agent.detail !== before.detail)) {
       this.onAdapterEvent(id, { type: 'state', state: before.state, detail: before.detail });
     }

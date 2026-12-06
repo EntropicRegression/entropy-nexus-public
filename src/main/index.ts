@@ -496,8 +496,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 通話回覆的角色語音:用主控台的本機語音合成與總管角色的參考錄音;不能用時手機改用系統語音
     // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路
     core.callVoice = testMode && process.env.NEXUS_FAKE_TTS === '1'
-      ? new CallVoice({ blocker: () => null, tts: async (_id, text) => fakeWav(Math.min(6, 3 + text.length * 0.05)) })
-      : new CallVoice({ blocker: id => agentVoiceBlocker(id), tts: (id, text) => voiceTts(id, text, 'zh') });
+      ? new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => fakeWav(Math.min(6, 3 + text.length * 0.05)) })
+      : new CallVoice({ lang: 'en', blocker: id => agentVoiceBlocker(id, 'en'), tts: (id, text) => voiceTts(id, text, 'en') });
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
     if (interop.error) console.error(interop.error);

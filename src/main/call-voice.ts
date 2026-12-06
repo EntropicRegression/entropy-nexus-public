@@ -1,4 +1,4 @@
-import { speakable, splitSegments } from '../shared/speakable';
+import { SEGMENT_MAX, SEGMENT_MAX_EN, speakable, splitSegments } from '../shared/speakable';
 
 /**
  * 通話回覆的角色語音(白板 #15):通話回合結束、記下回覆時,在背景用主控台的本機語音合成(總管角色的參考錄音)
@@ -11,12 +11,16 @@ export interface CallVoiceDeps {
   blocker(agentId: string): string | null;
   /** 用這個節點的角色聲音合成一段話;合成不出來回傳 null,出錯丟例外。 */
   tts(agentId: string, text: string): Promise<ArrayBuffer | null>;
+  /** 合成用的語言(通話回覆用英文:總管被要求用英文回覆,讀角色的 voice.en.wav);手機的系統語音退回時也照這個語系。 */
+  lang?: 'zh' | 'en';
   now?(): number;
 }
 
 export type CallVoiceState = 'off' | 'generating' | 'ready' | 'failed';
 export interface CallVoiceInfo {
   state: CallVoiceState;
+  /** 語言:手機退回系統語音時用(en → en-US、zh → zh-TW)。 */
+  lang: 'zh' | 'en';
   reason?: string;
   segments: Array<{ text: string; ready: boolean; failed: boolean }>;
 }
@@ -34,6 +38,8 @@ export class CallVoice {
   private job: Job | null = null;
 
   constructor(d: CallVoiceDeps) { this.d = d; }
+
+  get lang(): 'zh' | 'en' { return this.d.lang ?? 'zh'; }
 
   private now(): number { return this.d.now?.() ?? Date.now(); }
 
@@ -59,7 +65,7 @@ export class CallVoice {
     const old = this.job;
     if (old && old.callId === callId && old.key === key) return;
     this.clear();
-    const parts = splitSegments(text);
+    const parts = splitSegments(text, this.lang === 'en' ? SEGMENT_MAX_EN : SEGMENT_MAX);
     const why = parts.length ? this.d.blocker(agentId) : '回覆沒有可以念的文字';
     const job: Job = { callId, key, state: why ? 'off' : 'generating', reason: why ?? '', segments: parts.map(t => ({ text: t, audio: null, failed: false })), at: this.now(), bytes: 0, cancelled: false };
     this.job = job;
@@ -91,7 +97,7 @@ export class CallVoice {
   info(callId: string): CallVoiceInfo | null {
     const j = this.current(callId);
     if (!j) return null;
-    return { state: j.state, ...(j.reason ? { reason: j.reason } : {}), segments: j.segments.map(s => ({ text: s.text, ready: !!s.audio, failed: s.failed })) };
+    return { state: j.state, lang: this.lang, ...(j.reason ? { reason: j.reason } : {}), segments: j.segments.map(s => ({ text: s.text, ready: !!s.audio, failed: s.failed })) };
   }
 
   /** 第 index 段的 WAV;還沒好、失敗或沒有這一段時回傳 null。 */
