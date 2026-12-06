@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { clipKindsFor, clipMime, listClips, pickClip } from '../src/main/speech-clips.ts';
+import { clipKindsFor, clipLangsFor, clipMime, listClips, pickClip, withClipsFallback } from '../src/main/speech-clips.ts';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
@@ -76,6 +76,31 @@ test('英文固定語音放在 clips/en/:中文與英文各自分開,不會混�
   assert.ok(en.done[0].includes(join(dir, 'en')));
   // 英文資料夾沒有對應的錄音時回傳 null(播報那一層不會退回中文的 clips)
   assert.equal(pickClip(join(dir, 'en'), N.question), null);
+});
+
+test('白板 #32:只有英文參考錄音的角色,英文播報找不到 clips/en/ 時用 clips/;其他角色不變', () => {
+  assert.deepEqual(clipLangsFor('en', { zh: false, en: true }), ['en', 'zh'], '只有 voice.en.wav(例如 claude):clips/ 當英文');
+  assert.deepEqual(clipLangsFor('en', { zh: true, en: true }), ['en'], '中英都有:英文只找 clips/en/');
+  assert.deepEqual(clipLangsFor('en', { zh: true, en: false }), ['en'], '只有中文:不拿中文 clips 念英文播報');
+  assert.deepEqual(clipLangsFor('en', { zh: false, en: false }), ['en'], '沒有參考錄音:維持原狀');
+  assert.deepEqual(clipLangsFor('zh', { zh: false, en: true }), ['zh'], '中文播報不變');
+  // 實際挑檔:claude 的情況(英文錄音放在 clips/,沒有 clips/en/)
+  const root = mkdtempSync(join(tmpdir(), 'clipfb-'));
+  mkdirSync(join(root, 'clips'));
+  writeFileSync(join(root, 'clips', 'approval.mp3'), wav);
+  const dirOf = l => join(root, 'clips', ...(l === 'en' ? ['en'] : []));
+  const pick = (lang, voices) => { for (const l of clipLangsFor(lang, voices)) { const f = pickClip(dirOf(l), N.approval); if (f) return f; } return null; };
+  assert.equal(basename(pick('en', { zh: false, en: true })), 'approval.mp3');
+  assert.equal(pick('en', { zh: true, en: false }), null, '有中文錄音的角色不會拿 clips/ 念英文');
+});
+
+test('白板 #32:引擎清單補上固定語音當備援,只做一次,加在最後面', () => {
+  assert.deepEqual(withClipsFallback(['local'], false), ['local', 'clips'], '使用者只留本機語音合成:補在後面當備援');
+  const both = ['clips', 'local'];
+  assert.equal(withClipsFallback(both, false), both, '已經有就不動');
+  assert.deepEqual(withClipsFallback([], false), ['clips']);
+  const removed = ['local'];
+  assert.equal(withClipsFallback(removed, true), removed, '補過之後使用者再拿掉就照使用者的');
 });
 
 console.log(`通過 ${passed} 項`);

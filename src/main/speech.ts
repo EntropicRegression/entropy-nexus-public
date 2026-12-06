@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SPEECH_CLIP_KINDS, SPEECH_ENGINES, type SpeechClipKind, type SpeechClipSet, type SpeechEngineId, type SpeechEngineState, type SpeechLang, type SpeechNotice, type SpeechSettings } from '../shared/types';
 import { applyPronounce, englishSummary, normalizePronounce, normalizeSpeechLang, speechCharacters } from '../shared/speech-phrases';
 import type { Store } from './store';
 import { listCharacters, portraitsDir } from './portraits';
-import { clipMime, listClips, pickClip } from './speech-clips';
+import { clipLangsFor, clipMime, listClips, pickClip, withClipsFallback } from './speech-clips';
 import { localTranslate, localTts, localTtsState } from './voice';
 
 /**
@@ -51,7 +51,12 @@ const ENGINES: Record<SpeechEngineId, Engine> = {
       return n ? { ready: true, detail: `${n} 個角色有固定語音` } : { ready: false, detail: '還沒有角色錄固定語音(角色資料夾的 clips/)' };
     },
     render: async ({ character, notice, lang }) => {
-      const file = pickClip(clipDir(character, lang), notice);
+      // 只有英文參考錄音的角色,英文播報找不到 clips/en/ 時用 clips/(那些錄音是英文的)
+      // 只有英文播報才需要看參考錄音(中文播報一律只找 clips/),而且只看 wav 在不在,不讀逐字稿
+      const has = (l: 'zh' | 'en') => existsSync(join(portraitsDir(), character, l === 'en' ? 'voice.en.wav' : 'voice.wav'));
+      const langs = lang === 'en' ? clipLangsFor(lang, { zh: has('zh'), en: has('en') }) : [lang];
+      let file: string | null = null;
+      for (const l of langs) { file = pickClip(clipDir(character, l), notice); if (file) break; }
       if (!file) return null;
       return { audio: toArrayBuffer(readFileSync(file)), mime: clipMime(file) };
     },
@@ -80,6 +85,11 @@ export function initSpeechEngines(s: Store, roles: (agentId: string) => { own: s
     const saved = JSON.parse(s.getSetting('speech') ?? 'null');
     if (saved && typeof saved === 'object') settings = { engines: normalizeEngines(saved.engines), lang: normalizeSpeechLang(saved.lang), pronounce: normalizePronounce(saved.pronounce) };
   } catch { /* 設定壞了就用預設值 */ }
+  // 白板 #32:固定語音補回引擎清單最後面當備援(只做一次,之後使用者拿掉就照使用者的)
+  const migrated = s.getSetting('speech:clipsFallback') === '1';
+  const engines = withClipsFallback(settings.engines, migrated);
+  if (engines !== settings.engines) { settings = { ...settings, engines }; s.setSetting('speech', JSON.stringify(settings)); }
+  if (!migrated) s.setSetting('speech:clipsFallback', '1');
 }
 
 export const speechLang = (): SpeechLang => settings.lang;

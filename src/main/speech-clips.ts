@@ -50,3 +50,22 @@ export function pickClip(dir: string, n: SpeechNotice, rand: () => number = Math
 }
 
 export const clipMime = (file: string): string => (/\.mp3$/i.test(file) ? 'audio/mpeg' : 'audio/wav');
+
+/**
+ * 這次播報要依序找哪些固定語音資料夾的語言(白板 #32):中文找 clips/,英文找 clips/en/。
+ * 只有英文參考錄音(voice.en.wav 有、voice.wav 沒有)的角色,clips/ 裡的錄音當成英文,英文播報找不到 clips/en/ 時改找 clips/
+ * (例如總管角色 claude 的固定語音都是英文、放在 clips/)。有中文參考錄音的角色維持原本的行為。
+ */
+export function clipLangsFor(lang: 'zh' | 'en', voices: { zh: boolean; en: boolean }): Array<'zh' | 'en'> {
+  if (lang === 'en' && voices.en && !voices.zh) return ['en', 'zh'];
+  return [lang];
+}
+
+/**
+ * 引擎清單補上固定語音當備援(白板 #32):只做一次(migrated 為 true 時不動),加在最後面,
+ * 本機語音合成還沒準備好時,有固定語音的角色仍然是自己的聲音;使用者之後拿掉就照使用者的。
+ */
+export function withClipsFallback<T extends string>(engines: T[], migrated: boolean): T[] {
+  if (migrated || engines.includes('clips' as T)) return engines;
+  return [...engines, 'clips' as T];
+}
