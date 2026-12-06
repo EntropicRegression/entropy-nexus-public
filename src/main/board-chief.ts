@@ -79,6 +79,9 @@ export class ChiefNotifier {
     const chief = this.d.chief();
     if (!chief || (chief.state !== 'idle' && chief.state !== 'error') || chief.terminal || chief.queuePaused || this.d.held?.(chief.id)) return false;
     const now = this.now();
+    // 先拿掉累積期間被暫停的專案的變化:都被拿掉了就沒有要送的(也不必延後或跳「幾點會送」的通知)
+    for (const [id, c] of this.pending) if (this.d.settingsOf(c.item.projectId).paused) this.pending.delete(id);
+    if (!this.pending.size) { this.deferredUntil = 0; return false; }
     this.sent = this.sent.filter(t => now - t < 3600_000);
     if (this.sent.length >= MAX_PER_HOUR) {
       // 超過上限:不丟掉,等最早那一則滿一小時、窗口空出名額時合併送出(這段期間的變化都會收在同一則)
@@ -94,15 +97,14 @@ export class ChiefNotifier {
       }
       return false;
     }
-    // 只留下還沒暫停的專案(累積期間可能被暫停了)
-    const changes = [...this.pending.values()].filter(c => !this.d.settingsOf(c.item.projectId).paused);
+    const changes = [...this.pending.values()];
     this.pending.clear();
-    if (!changes.length) return false;
     try {
       this.d.enqueue(chief.id, formatNotice(changes, id => this.d.settingsOf(id)));
     } catch {
-      // 例如總管的佇列已滿或總管剛被刪除:變化放回去,等下一次再送
+      // 例如總管的佇列已滿或總管剛被刪除:變化放回去,等下一次再送(延後的時間點已經過了,清掉,下次超過上限時才會再說明)
       for (const c of changes) if (!this.pending.has(c.item.id)) this.pending.set(c.item.id, c);
+      this.deferredUntil = 0;
       return false;
     }
     this.sent.push(now);

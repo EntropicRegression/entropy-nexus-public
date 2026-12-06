@@ -191,7 +191,7 @@ test('通知總管:合併、略過總管自己的動作與提議、總管待命�
   assert.equal(sent.length, MAX_PER_HOUR + 1, '恢復後累積的變化馬上合併送出');
 });
 
-test('通知總管(白板 #26):超過每小時上限時延後合併,不丟掉;窗口空出來就送;手動暫停才會停', () => {
+test('通知總管(白板 #26):超過每小時上限時延後合併,不丟掉;窗口空出來就送;手動暫停才會停', async () => {
   const r = rig();
   let now = 1_000_000, timer = null, timerMs = 0;
   const sent = [];
@@ -236,6 +236,19 @@ test('通知總管(白板 #26):超過每小時上限時延後合併,不丟掉;�
   r.agents[0].state = 'idle';
   n.tick();
   assert.ok(sent.at(-1).includes('#30') && sent.at(-1).includes('#32'), '回到待命就送出');
+  // 延後期間專案被暫停:那些變化拿掉,沒有要送的就不延後、也不再跳「幾點會送」
+  now += 60_000;
+  n.onChange(item('p1', 50, { status: 'doing' }), item('p1', 50));
+  fire();
+  assert.ok(n.deferredUntil > 0, '窗口滿了先延後');
+  const notices = r.notified.length;
+  await r.svc.setProject('c:/p/anima', { paused: true });
+  now = n.deferredUntil + 1;
+  fire();
+  assert.equal(n.deferredUntil, 0, '全被暫停時清掉延後');
+  assert.ok(!sent.at(-1).includes('#50'), '暫停專案的變化不送');
+  assert.equal(r.notified.length, notices, '不再跳延後通知');
+  await r.svc.setProject('c:/p/anima', { paused: false });
   // 使用者手動暫停才真的停
   n.silenced = true;
   n.onChange(item('d1', 40, { status: 'doing' }), item('d1', 40));
