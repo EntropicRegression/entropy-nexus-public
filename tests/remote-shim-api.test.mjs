@@ -27,7 +27,7 @@ const access = readFileSync(new URL('../src/main/access.ts', import.meta.url), '
 const remote = readFileSync(new URL('../src/main/remote.ts', import.meta.url), 'utf8');
 const hold = readFileSync(new URL('../src/main/call-hold.ts', import.meta.url), 'utf8');
 const callPaths = [...new Set([...page.matchAll(/'(\/api\/call\/[a-z]+)'/g)].map(m => m[1]))].sort();
-assert.deepEqual(callPaths, ['/api/call/dial', '/api/call/hangup', '/api/call/say', '/api/call/status'], `手機版呼叫的通話端點:${callPaths.join(', ')}`);
+assert.deepEqual(callPaths, ['/api/call/audio', '/api/call/dial', '/api/call/hangup', '/api/call/say', '/api/call/status'], `手機版呼叫的通話端點:${callPaths.join(', ')}`);
 for (const p of callPaths) {
   assert.ok(access.includes(`'POST ${p}'`), `access.ts 沒有登記 POST ${p}(會被當成只有完整角色能用)`);
   assert.ok(remote.includes(`case '${p}'`), `remote.ts 沒有處理 ${p}`);

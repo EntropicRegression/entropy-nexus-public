@@ -36,6 +36,10 @@
       await wait(600);
     }
     log(sawCall ? '通過' : '不符', '桌面收到通話狀態');
+    // 白板 #29:通話的回合送給總管的文字前面有「用簡短英文回覆」的說明(假資料轉接器的 echo 會把實際送出的文字回吐成說明)
+    const hist = await window.nexus.getHistory(chief.id);
+    log(hist.some(e => e.type === 'note' && String(e.text).startsWith('[echo] send:') && String(e.text).includes('這是手機語音通話') && String(e.text).includes('英文')) ? '通過' : '不符', '通話回合送給總管的文字要求用英文回覆');
+    log(hist.some(e => e.type === 'message' && e.role === 'user' && String(e.text).includes('〔測試授權〕') && !String(e.text).includes('這是手機語音通話')) ? '通過' : '不符', '對話紀錄裡使用者說的話不含那段說明');
     const h = await window.nexus.getHistory(chief.id);
     log(h.some(e => e.type === 'message' && e.role === 'user' && e.text === '桌面在通話中送的指令') ? '通過' : '不符', '掛斷後排隊的桌面指令送出');
     log(done ? '瀏覽器已回報' : '等不到瀏覽器回報');

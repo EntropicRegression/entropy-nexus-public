@@ -73,7 +73,8 @@ app.whenReady().then(async () => {
     await click('[data-cdec="allow"]');
     check('允許後即時收到回覆', await until(`document.getElementById('callbody').textContent.includes('3 個檔案')`));
     check('回合結束回到「可以說話」並提示一通說一段', await until(`!!document.querySelector('.cphase.ready') && !document.getElementById('callcmd')`));
-    check('回覆完整後用系統語音念出來(zh-TW)', await until(`window.__tts.spoken.length === 1 && window.__tts.spoken[0].text.includes('3 個檔案') && window.__tts.spoken[0].lang === 'zh-TW'`, 10000));
+    // 通話回覆是英文(白板 #29):角色語音用不了時,手機的系統語音用英文語系
+    check('回覆完整後用系統語音念出來(角色語音用不了時退回 en-US)', await until(`window.__tts.spoken.length === 1 && window.__tts.spoken[0].text.includes('3 個檔案') && window.__tts.spoken[0].lang === 'en-US'`, 10000));
     check('念的時候有「停止念」', await until(`!!document.getElementById('callstop')`, 3000));
     await shot('phone-call-reply');
     await click('#callstop');
