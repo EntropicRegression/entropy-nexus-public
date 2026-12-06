@@ -5,7 +5,9 @@ import { BOARD_STATUS_LABEL, type BoardItem, type BoardProjectSettings } from '.
  * 白板變化 → 通知總管(docs/總任務白板規劃.md「流程」第 4 步)。
  * - 30 秒內的變化合併成一則,總管待命時才排進它的佇列(來源 board,不念);總管忙或休眠時先累積,等它待命再送。
  * - 總管自己做的動作、暫停中的專案、提議(還沒上白板)不通知。
- * - 防呆:一小時最多送 MAX_PER_HOUR 則;超過就停止通知並用系統通知告訴使用者,使用者在白板上恢復(resume)後再繼續。
+ * - 防呆:一小時最多送 MAX_PER_HOUR 則(避免總管被白板變化一直叫起來跑回合)。超過時**不丟掉**:變化繼續累積,
+ *   等一小時的窗口空出名額時合併成一則送出,並用系統通知告訴使用者一次(2026-12-06 白板 #26:原本是停止通知到使用者按恢復,
+ *   凌晨連續派工時第 9 則之後的待驗收全部沒送到總管)。silenced 只留給使用者手動暫停。
  */
 export interface ChiefNotifyDeps {
   chief(): AgentInfo | undefined;
@@ -31,8 +33,10 @@ export class ChiefNotifier {
   private pending = new Map<string, Change>();
   private timer: unknown = null;
   private sent: number[] = [];
-  /** 超過每小時上限後停止通知,直到使用者恢復。 */
+  /** 使用者手動暫停通知總管(白板上「恢復通知總管」解除)。 */
   silenced = false;
+  /** 超過每小時上限,延後到這個時間合併送出(0 表示沒有延後)。 */
+  deferredUntil = 0;
 
   constructor(d: ChiefNotifyDeps) { this.d = d; }
 
@@ -55,15 +59,17 @@ export class ChiefNotifier {
     this.timer = set(() => { this.timer = null; this.flush(); }, this.d.delayMs ?? 30000);
   }
 
-  /** 節點狀態有變時呼叫:總管剛回到待命、還有累積的通知,就試著送出。 */
+  /** 節點狀態有變時呼叫:總管剛回到待命、還有累積的通知,就試著送出(延後中的等時間到)。 */
   tick(): void {
-    if (this.pending.size && !this.timer) this.flush();
+    if (this.pending.size && !this.timer && this.now() >= this.deferredUntil) this.flush();
   }
 
-  /** 使用者恢復通知(超過上限停掉之後)。 */
+  /** 使用者恢復通知(手動暫停之後);順便清掉延後,累積的變化馬上合併送出。 */
   resume(): void {
     this.silenced = false;
     this.sent = [];
+    this.deferredUntil = 0;
+    if (this.timer) { (this.d.clearTimer ?? (t => clearTimeout(t as ReturnType<typeof setTimeout>)))(this.timer); this.timer = null; }
     this.tick();
   }
 
@@ -75,8 +81,17 @@ export class ChiefNotifier {
     const now = this.now();
     this.sent = this.sent.filter(t => now - t < 3600_000);
     if (this.sent.length >= MAX_PER_HOUR) {
-      this.silenced = true;
-      this.d.notifyUser('白板通知已暫停', `一小時內已經通知總管 ${MAX_PER_HOUR} 次,為了避免總管一直跑回合,先停止通知。請到白板看看,需要時按「恢復通知總管」。`);
+      // 超過上限:不丟掉,等最早那一則滿一小時、窗口空出名額時合併送出(這段期間的變化都會收在同一則)
+      const until = this.sent[0] + 3600_000;
+      if (!this.deferredUntil) {
+        const hhmm = new Date(until).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+        this.d.notifyUser('白板通知延後合併', `一小時內已經通知總管 ${MAX_PER_HOUR} 次,為了避免總管一直跑回合,接下來的白板變化會在 ${hhmm} 左右合併成一則再通知(不會漏掉)。急的話可以直接跟總管說。`);
+      }
+      this.deferredUntil = until;
+      if (!this.timer) {
+        const set = this.d.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+        this.timer = set(() => { this.timer = null; this.flush(); }, Math.max(1000, until - now));
+      }
       return false;
     }
     // 只留下還沒暫停的專案(累積期間可能被暫停了)
@@ -91,6 +106,7 @@ export class ChiefNotifier {
       return false;
     }
     this.sent.push(now);
+    this.deferredUntil = 0;
     return true;
   }
 }
