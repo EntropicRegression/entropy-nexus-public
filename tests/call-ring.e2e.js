@@ -13,11 +13,11 @@
     await window.nexus.setChief(chief.id);
     if (chief.state === 'sleeping') await window.nexus.wake(chief.id);
     const s0 = await window.nexus.ringSettings();
-    ok(s0.chiefAllowed === false && s0.dnd.enabled === false && s0.perHour === 3, '來電設定的預設值:不允許總管來電、勿擾關、每小時 3 次', JSON.stringify(s0));
+    ok(s0.chiefAllowed === false && s0.dnd.enabled === false && s0.perHour === 3 && s0.prepareSec === 90, '來電設定的預設值:不允許總管來電、勿擾關、每小時 3 次、準備最多 90 秒', JSON.stringify(s0));
     await window.nexus.remoteSet({ enabled: true });
     await wait(1500);
     const r0 = await window.nexus.ringTest();
-    ok(r0.status === 'fallback' && /沒有開著 App/.test(r0.message), '沒有 App 連線:不響,改用桌面通知', JSON.stringify(r0));
+    ok(r0.status === 'fallback' && /App 沒有連線/.test(r0.message), '沒有 App 連線:不響,改用桌面通知', JSON.stringify(r0));
     const st = await window.nexus.remoteStatus();
     log('PAIR', st.pairCode, chief.id, st.port, chief.name);
     const t0 = Date.now();
@@ -30,7 +30,7 @@
     log(done ? 'App 端已回報' : '等不到 App 端回報');
     const audit = await window.nexus.remoteAudit();
     const acts = audit.filter(e => String(e.action).startsWith('callRing:')).map(e => e.action);
-    for (const a of ['callRing:no-device', 'callRing:rang', 'callRing:declined', 'callRing:answered']) ok(acts.includes(a), `稽核紀錄有 ${a}`, acts.join(','));
+    for (const a of ['callRing:no-device', 'callRing:preparing', 'callRing:rang', 'callRing:declined', 'callRing:answered']) ok(acts.includes(a), `稽核紀錄有 ${a}`, acts.join(','));
   } catch (err) {
     log('失敗', err.message);
   }

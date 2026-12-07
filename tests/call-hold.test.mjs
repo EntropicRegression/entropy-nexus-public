@@ -307,5 +307,48 @@ test('#7 審查第 3 點:掛斷後保留結果(stuck、原因、接聽節點),�
   assert.throws(() => s.svc.status(CALL, 'dev1'), /沒有這通/);
 });
 
+test('來電的預約(白板 #88):總管忙碌時也能預約、新指令先排隊;接聽時撥號接手並再檢查;放掉後恢復', () => {
+  const r = rig();
+  r.chief.state = 'working';
+  assert.equal(r.svc.reserve('r1'), null, '總管在跑回合也能預約(回合不打斷)');
+  assert.equal(r.svc.heldBy('chief'), 'ring:r1', '預約期間新指令會排隊');
+  assert.equal(r.svc.reservedRing(), 'r1');
+  assert.match(r.svc.reserve('r2'), /另一通來電/);
+  // 總管還在跑就接聽:回明確原因,預約保留
+  let res = r.svc.dial(CALL, 'dev1', 'r1');
+  assert.equal(res.ok, false); assert.match(res.reason, /還在執行回合/);
+  assert.equal(r.svc.reservedRing(), 'r1');
+  r.chief.state = 'idle';
+  res = r.svc.dial(CALL, 'dev1', 'wrong');
+  assert.equal(res.ok, false); assert.match(res.reason, /換成新的一通/);
+  assert.deepEqual(r.svc.dial(CALL, 'dev1', 'r1'), { ok: true, phase: 'ready' }, '待命時接聽成功');
+  assert.equal(r.svc.reservedRing(), null, '撥號接手預約');
+  assert.equal(r.svc.heldBy('chief'), CALL);
+  r.svc.releaseReservation('r1');
+  assert.equal(r.svc.heldBy('chief'), CALL, '已經接手的預約放不掉');
+  // 來電結束後才接:說明來電已結束
+  const x = rig();
+  x.svc.reserve('r9');
+  const before = x.released;
+  x.svc.releaseReservation('r9');
+  assert.equal(x.svc.heldBy('chief'), null);
+  assert.equal(x.released, before + 1, '放掉時通知排隊的指令繼續送出');
+  res = x.svc.dial(CALL, 'dev1', 'r9');
+  assert.equal(res.ok, false); assert.match(res.reason, /來電已經結束/);
+  assert.match(rig({}).svc.reserve('a') ?? '', /^$/);
+  const y = rig(); y.svc.dial(CALL, 'dev1');
+  assert.match(y.svc.reserve('r1'), /正在通話/);
+});
+
+test('保險:來電的預約超過上限(7 分鐘)由 sweep 放掉,不讓總管的佇列卡住', () => {
+  const r = rig();
+  r.svc.reserve('r1');
+  r.tick(6 * 60_000); r.svc.sweep();
+  assert.equal(r.svc.reservedRing(), 'r1');
+  r.tick(2 * 60_000); r.svc.sweep();
+  assert.equal(r.svc.reservedRing(), null);
+  assert.equal(r.svc.heldBy('chief'), null);
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);

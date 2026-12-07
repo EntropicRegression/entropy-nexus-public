@@ -592,11 +592,43 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       quiet: () => s.getSetting('board:notifyQuiet') !== '0',
       ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
     });
-    // 來電:只響給前景開著 App 的手機;沒有就改用桌面通知(見 call-ring.ts)
+    // 來電(白板 #83、#88):先預約總管、等它待命、預先合成開場語音,就緒才響給連著(或剛連著)的手機;見 call-ring.ts
+    const ringGreetings = new Map<string, Buffer>();
+    let ringWoke = '';
+    const fakeRingTts = testMode && process.env.NEXUS_FAKE_TTS === '1';
     callRing = new CallRing({
       settings: () => ringSettings(),
       devices: () => ringDevices(),
       callActive: () => !!c.calls.view(),
+      reserve: id => c.calls.reserve(id),
+      release: id => { c.calls.releaseReservation(id); ringGreetings.delete(id); },
+      chiefReady: () => {
+        const id = c.snapshotChiefId();
+        const a = id ? c.agentById(id) : undefined;
+        if (!a) return '目前沒有設定總管';
+        if (a.state === 'sleeping') {
+          // 休眠的總管先喚醒(每通來電只叫一次)
+          const rid = callRing?.preparing() ?? '';
+          if (ringWoke !== rid) { ringWoke = rid; void c.wake(a.id).catch(() => {}); }
+          return '總管正在醒來';
+        }
+        if (a.state === 'lost') return '總管失聯了';
+        if (a.state === 'planning' || a.state === 'working') return '總管正在執行回合';
+        if (a.state === 'awaiting' || a.pendingApproval || a.pendingQuestion) return '總管在等授權或回答';
+        // 和撥號一樣的檢查(終端機、會議、協作流程、轉移……):響之前先確定接得起來
+        return c.callBlockerFor(a.id);
+      },
+      prepareVoice: async ringId => {
+        const id = c.snapshotChiefId();
+        if (!id) return '目前沒有設定總管';
+        if (!fakeRingTts) { const why = agentVoiceBlocker(id, 'en'); if (why) return why; }
+        const name = c.agentById(id)?.name || 'your chief';
+        const wav = fakeRingTts ? fakeWav(1.5) : await voiceTts(id, `Hi, this is ${name}. I'm ready to talk.`, 'en');
+        if (!wav || wav.byteLength <= 44) return '開場語音合成不出聲音';
+        ringGreetings.set(ringId, Buffer.from(wav));
+        for (const k of [...ringGreetings.keys()].slice(0, -4)) ringGreetings.delete(k);
+        return null;
+      },
       reasonError: r => {
         if (r.kind === 'board') {
           const it = bsvc.get(r.itemId);
@@ -611,7 +643,13 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       audit: (outcome, detail, ok) => { try { s.addAudit({ ts: Date.now(), deviceId: '', device: '主控台', role: 'desktop', action: `callRing:${outcome}`, agentId: '', agentName: '', detail: detail.slice(0, 200), ok }); } catch { /* 紀錄寫不進去不影響來電 */ } },
       chiefName: () => { const id = c.snapshotChiefId(); return (id && c.agentById(id)?.name) || '總管'; },
     });
-    attachCallRing(callRing, { get: ringSettings, set: setRingSettings });
+    // 接聽後的開場語音:來電 id → 通話 id(撥號接手預約時換手),手機用 /api/call/greeting 取
+    const callGreetings = new Map<string, Buffer>();
+    attachCallRing(callRing, {
+      get: ringSettings, set: setRingSettings,
+      adoptGreeting: (ringId, callId) => { const w = ringGreetings.get(ringId); ringGreetings.delete(ringId); if (w) { callGreetings.clear(); callGreetings.set(callId, w); } },
+      greeting: callId => callGreetings.get(callId) ?? null,
+    });
     // 總管的來電工具 call_user:只有總管,理由是白板項目(#12)或等授權的節點
     interop.callUser = (callerId, args) => {
       if (!c.isChief(callerId)) throw new Error('只有總管可以打給使用者。');
