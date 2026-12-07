@@ -49,8 +49,9 @@ function rig() {
     st.now = end;
     await flush();
   };
-  const rings = () => pushes.filter(p => p.msg.ring);
-  return { ring, st, pushes, notes, audits, reserved, released, advance, rings };
+  const rings = () => pushes.filter(p => p.msg.ring?.phase === 'ready');
+  const preps = () => pushes.filter(p => p.msg.ring?.phase === 'preparing');
+  return { ring, st, pushes, notes, audits, reserved, released, advance, rings, preps };
 }
 const board = id => ({ kind: 'board', itemId: id });
 const outcomes = r => r.audits.map(a => a.outcome);
@@ -78,7 +79,9 @@ test('準備流程:先預約總管,總管待命、語音確認後才響;響鈴�
   await r.advance(0);
   assert.equal(r.rings().length, 1, '總管待命、語音好了:響');
   const ev = r.rings()[0].msg.ring;
-  assert.deepEqual(Object.keys(ev).sort(), ['by', 'byName', 'expiresAt', 'ringId', 'text']);
+  assert.deepEqual(Object.keys(ev).sort(), ['by', 'byName', 'expiresAt', 'note', 'phase', 'ringId', 'text', 'ttlMs']);
+  assert.deepEqual([ev.phase, ev.ttlMs], ['ready', RING_TTL_MS]);
+  assert.ok(r.preps().length >= 1, '先送過準備中');
   assert.deepEqual([ev.ringId, ev.byName, ev.text], ['r1', 'Hestia', '有白板項目需要你處理']);
   assert.equal(ev.expiresAt, r.st.now + RING_TTL_MS);
   assert.deepEqual(outcomes(r), ['preparing', 'rang']);
@@ -233,6 +236,42 @@ test('保險:準備時出錯就放掉預約;沒響成的來電(含併入的事)�
   assert.equal(r.audits.at(-1).outcome, 'prep-timeout');
   assert.match(r.notes.at(-1).body, /另有 1 件事併在這通/);
   assert.equal(r.ring.ring('chief', board('i2')).status, 'preparing', '併入但沒響成的事也清掉冷卻');
+});
+
+test('兩個階段(白板 #89):先送準備中(寫等什麼)、等的東西變了就更新、就緒送 ready;準備失敗送原因;準備中可以拒接;連回來時補送準備中', async () => {
+  const r = rig();
+  r.st.chief = '總管正在執行回合';
+  r.st.voice = '語音合成載入中';
+  r.ring.ring('chief', board('i1'));
+  const p0 = r.preps()[0].msg.ring;
+  assert.deepEqual([p0.phase, p0.text, p0.ttlMs], ['preparing', '有白板項目需要你處理', 90_000]);
+  await r.advance(PREP_POLL_MS);
+  assert.equal(r.preps().at(-1).msg.ring.note, '總管正在執行回合', '告訴手機在等什麼');
+  r.st.chief = null;
+  await r.advance(PREP_POLL_MS);
+  assert.equal(r.preps().at(-1).msg.ring.note, '正在確認總管的角色語音');
+  const late = r.ring.ringingFor('phone');
+  assert.equal(late?.phase, 'preparing', '準備中連回來也補送');
+  assert.ok(late.ttlMs < 90_000);
+  assert.equal(r.ring.ringingFor('tablet'), null);
+  r.st.voice = null;
+  await r.advance(6_000);
+  assert.equal(r.rings().length, 1, '就緒送 ready');
+  r.ring.decline('r1');
+  const r2 = rig();
+  r2.st.settings.prepareSec = 20;
+  r2.st.chief = '總管正在執行回合';
+  r2.ring.ring('chief', board('i1'));
+  await r2.advance(21_000);
+  const end = r2.pushes.at(-1).msg.ringEnd;
+  assert.deepEqual([end.reason, /總管還沒待命/.test(end.detail)], ['failed', true], '準備失敗告訴手機原因');
+  const r3 = rig();
+  r3.st.chief = '總管正在執行回合';
+  r3.ring.ring('chief', board('i1'));
+  assert.equal(r3.ring.decline('r1'), true, '準備中可以拒接');
+  assert.deepEqual([r3.pushes.at(-1).msg.ringEnd.reason, r3.released, r3.ring.preparing()], ['declined', ['r1'], null]);
+  await r3.advance(5_000);
+  assert.equal(r3.rings().length, 0, '拒接後不會再響');
 });
 
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
