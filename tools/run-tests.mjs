@@ -38,6 +38,7 @@ const SUITES = [
   { name: 'speech-phrases', group: 'unit', min: 0.1, ...node('tests/speech-phrases.test.mjs') },
   { name: 'board', group: 'unit', min: 0.1, ...node('tests/board.test.mjs') },
   { name: 'board-chief', group: 'unit', min: 0.1, ...node('tests/board-chief.test.mjs') },
+  { name: 'desktop-status', group: 'unit', min: 0.1, ...node('tests/desktop-status.test.mjs') },
   { name: 'call-hold', group: 'unit', min: 0.1, ...node('tests/call-hold.test.mjs') },
   { name: 'call-voice', group: 'unit', min: 0.1, ...node('tests/call-voice.test.mjs') },
   { name: 'window-size', group: 'unit', min: 0.1, ...node('tests/window-size.test.mjs') },

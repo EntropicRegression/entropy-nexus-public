@@ -32,6 +32,7 @@ import { projectOf } from './project';
 import { externalUrl } from '../shared/external-url';
 import { BoardService } from './board';
 import { ChiefNotifier } from './board-chief';
+import { DESKTOP_STATUS_FILE, DesktopStatusWriter } from './desktop-status';
 import { boardTool } from './board-tools';
 import type { BoardProjectSettings, BoardStatus } from '../shared/board';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
@@ -64,6 +65,8 @@ let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
 let statsWriter: StatsWriter | null = null;
+/** 桌面狀態檔(白板 #77):給本機桌面小工具讀的計數與狀態,見 desktop-status.ts。 */
+let desktopStatusWriter: DesktopStatusWriter | null = null;
 /** 視窗與核心還沒準備好時收到的喚醒網址,準備好後再處理。 */
 let pendingWake: string | null = null;
 
@@ -491,7 +494,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好
     const interop = new Interop(dir);
     interopRef = interop;
-    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); } });
+    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); desktopStatusWriter?.request(); } });
     core.setMemoryVault(vault);
     core.callDeviceName = id => remoteDeviceName(id);
     // 通話掛斷後:通話期間累積的白板通知合併補送
@@ -545,9 +548,15 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       task: id => c.taskById(id),
       queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
-      changed: (prev, next) => chiefNotifier?.onChange(prev, next),
+      changed: (prev, next) => { chiefNotifier?.onChange(prev, next); desktopStatusWriter?.request(); },
     });
     core.attachBoard(boardSvc);
+    // 桌面狀態檔:寫在主控台資料夾,節點或白板變化時節流更新,關閉主控台時刪掉
+    {
+      const bs = boardSvc;
+      // 第一次寫在 core.init() 之後(節點載入時不廣播,這裡先寫會是 0 個節點)
+      desktopStatusWriter = new DesktopStatusWriter(join(app.getPath('userData'), DESKTOP_STATUS_FILE), { agents: () => c.agentList(), items: () => bs.list() });
+    }
     // 白板的系統通知(總管回報使用者、通知暫停):白板一律不念,只用系統通知
     const boardNotify = (title: string, body: string) => {
       if (testMode && process.env.NEXUS_TEST_NOTIFY !== '1') { console.log(`[board-notify] ${title}:${body}`); return; }
@@ -644,6 +653,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     await core.init();
     // 白板:上次關閉時還在進行或排隊的項目,依任務與佇列的實際狀態核對一次
     boardSvc?.reconcile();
+    void desktopStatusWriter?.flush();
+    desktopStatusWriter?.startHeartbeat();
     // 節點都載入之後才讀回流程(執行中的改成暫停,取消上次留在佇列裡的交辦)
     flowSvc.init();
     // 記憶庫統計(.nexus-stats.json,給管理 app 讀):啟動時寫一次,之後有變動最多每 5 秒寫一次
@@ -702,6 +713,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     stopRemote();
     vault?.unwatch();
     statsWriter?.stop();
+    desktopStatusWriter?.close();
     stopObserver();
     interopRef?.stop();
     // 協作流程先關(之後節點停下來的事件不再推進流程):中止核實並等子程序結束(最多 10 秒)再寫回狀態、清掉核實的臨時資料夾
