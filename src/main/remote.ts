@@ -9,6 +9,7 @@ import { needsRelocateOf, needsRestoreOf } from '../shared/types';
 import { actionOf, auditDetail, denial, filterSnapshot, filterUpdate, FULL, httpRule, normalizeAccess, rpcRule, visible, type Rule } from './access';
 import { allowAttachments } from './attachments';
 import type { Core } from './core';
+import { ringTargets, type CallRing, type RingPush, type RingSettings } from './call-ring';
 import { IMAGE_HEADERS, readAllowed } from './media';
 import { portraitFile } from './portraits';
 import page from './remote-page.html?raw';
@@ -39,7 +40,8 @@ interface Device { id: string; name: string; hash: string; createdAt: number; la
 interface Settings { enabled: boolean; lan: boolean; devices: Device[] }
 
 type Methods = Record<string, (...args: any[]) => unknown>;
-type Stream = ServerResponse & { deviceId?: string; full?: boolean };
+/** app:前景開著的 Android App 的連線(串流帶 app=1),來電只響給這種連線(白板 #83)。 */
+type Stream = ServerResponse & { deviceId?: string; full?: boolean; app?: boolean };
 
 /** 桌面畫面建置後的檔案(out/renderer)。開發模式沒有建置過時不存在,這時只提供手機版頁面。 */
 const rendererDir = join(__dirname, '../renderer');
@@ -271,6 +273,24 @@ export function remotePush(u: Update): void {
   }
 }
 
+// ---- 來電(白板 #83,src/main/call-ring.ts)----
+let callRing: CallRing | null = null;
+let ringConfig: { get(): RingSettings; set(patch: unknown): RingSettings } | null = null;
+export function attachCallRing(r: CallRing, config: { get(): RingSettings; set(patch: unknown): RingSettings }): void { callRing = r; ringConfig = config; }
+
+/** 現在可以響的裝置:前景 App 連著、角色完整或操作。 */
+export function ringDevices(): string[] {
+  const chief = core?.snapshotChiefId() ?? null;
+  return ringTargets([...streams].map(s => ({ deviceId: s.deviceId ?? '', app: !!s.app })),
+    settings.devices.map(d => { const a = accessOf(d); return { id: d.id, role: a.role, seesChief: !!chief && visible(a, rootOf(chief)) }; }));
+}
+
+/** 來電事件只送給這些裝置的前景 App 連線。 */
+export function remotePushRing(deviceIds: string[], msg: RingPush): void {
+  const line = `data: ${JSON.stringify(msg)}\n\n`;
+  for (const s of streams) if (s.app && s.deviceId && deviceIds.includes(s.deviceId)) s.write(line);
+}
+
 /** 只有桌面畫面才顯示的更新(外部觀察節點),另外推給完整介面。 */
 export function remotePushFull(u: Update): void {
   let line = '';
@@ -489,7 +509,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const stream: Stream = res;
     stream.deviceId = device.id;
     stream.full = url.searchParams.get('full') === '1';
+    stream.app = url.searchParams.get('app') === '1';
     streams.add(stream);
+    // App 剛連上時正在響、而且這支裝置可以響:補送(響鈴只發給響起當下的裝置清單之外,也讓重新連上的 App 看得到)
+    const ringing = stream.app ? callRing?.ringingFor(device.id) : null;
+    if (ringing) res.write(`data: ${JSON.stringify({ ring: ringing })}\n\n`);
     const beat = setInterval(() => res.write(': ping\n\n'), 20000);
     req.on('close', () => { clearInterval(beat); streams.delete(stream); });
     return;
@@ -537,7 +561,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     let out: unknown;
     try {
       switch (path) {
-        case '/api/call/dial': out = core.calls.dial(callId, device.id); break;
+        case '/api/call/dial':
+          out = core.calls.dial(callId, device.id);
+          // 響鈴中撥號 = 接聽這通來電
+          if ((out as { ok?: boolean }).ok !== false) callRing?.answered(device.id);
+          break;
+        // 來電(白板 #83):拒接;來電設定(勿擾、每小時上限、允許總管來電)讀取,完整角色才能修改
+        case '/api/call/ring/decline': out = { ok: callRing?.decline(typeof b.ringId === 'string' ? b.ringId : '') ?? false }; break;
+        case '/api/call/ring/settings':
+          if (!ringConfig) throw new Error('來電功能沒有啟用');
+          if (b.patch && typeof b.patch === 'object') {
+            if (access.role !== 'full') throw new Error('只有完整權限的裝置可以修改來電設定');
+            out = { ok: true, settings: ringConfig.set(b.patch) };
+            audit(device, access.role, 'callRingSettings', { id: '', name: '' }, JSON.stringify(b.patch).slice(0, 180), true);
+          } else out = { ok: true, settings: ringConfig.get() };
+          break;
         case '/api/call/say':
           if (typeof b.text !== 'string' || !b.text.trim()) { json(res, 400, { ok: false, reason: '沒有內容' }); return; }
           if (agentId) mark(agentId, false);

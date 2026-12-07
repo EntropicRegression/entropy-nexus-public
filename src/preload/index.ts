@@ -103,6 +103,9 @@ const api: NexusApi = {
   boardDispatchSuggestion: (id, agentId) => ipcRenderer.invoke('nexus:boardDispatchSuggestion', id, agentId),
   boardSkipSuggestion: id => ipcRenderer.invoke('nexus:boardSkipSuggestion', id),
   boardOptions: () => ipcRenderer.invoke('nexus:boardOptions'),
+  ringSettings: () => ipcRenderer.invoke('nexus:ringSettings'),
+  ringSetSettings: patch => ipcRenderer.invoke('nexus:ringSetSettings', patch),
+  ringTest: () => ipcRenderer.invoke('nexus:ringTest'),
   boardSetOptions: patch => ipcRenderer.invoke('nexus:boardSetOptions', patch),
   // 【只給驗收測試用】主行程只在 NEXUS_TEST_SCRIPT 模式註冊這個方法,平常呼叫會失敗
   boardTest: (action, args) => ipcRenderer.invoke('nexus:boardTest', action, args),

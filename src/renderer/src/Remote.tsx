@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AgentInfo, AuditEntry, RemoteAccess, RemoteRole, RemoteStatus } from '../../shared/types';
+import type { AgentInfo, AuditEntry, RemoteAccess, RemoteRole, RemoteStatus, RingSettingsView } from '../../shared/types';
 import { ObservePanel } from './Observe';
 
 const ROLE_LABEL: Record<RemoteRole, string> = { full: '完整', operator: '操作', viewer: '唯讀' };
@@ -9,6 +9,9 @@ const ROLE_HINT: Record<RemoteRole, string> = {
   viewer: '只能看範圍內節點的狀態與對話,不能下指令。',
 };
 const ACTION_LABEL: Record<string, string> = {
+  'callRing:rang': '來電(響了)', 'callRing:merged': '來電(併進正在響的)', 'callRing:answered': '來電(接聽)', 'callRing:superseded': '來電(另一支裝置先撥通)', 'callRing:refused': '來電(不符條件,沒響)', 'callRing:declined': '來電(拒接)',
+  'callRing:timeout': '來電(沒接,到期)', 'callRing:dnd': '來電(勿擾,改通知)', 'callRing:limited': '來電(超過上限,改通知)', 'callRing:no-device': '來電(手機沒連線,改通知)',
+  callRingDecline: '拒接來電', callRingSettings: '來電設定',
   pair: '配對', revoke: '撤銷裝置', setAccess: '修改權限', send: '送出指令', enqueue: '排隊', cancelQueued: '取消排隊', editQueued: '修改排隊', resumeQueue: '繼續佇列',
   approval: '回應授權', answer: '回答提問', interrupt: '中斷', sleep: '休眠', wake: '喚醒', create: '新增節點', remove: '終止節點', updateAgent: '修改節點',
   settings: '修改設定', setPersona: '編輯角色卡', attach: '上傳檔案', upload: '上傳附件', openTerminal: '終端機模式', closeTerminal: '離開終端機', openOldSession: '開啟舊 session',
@@ -155,6 +158,8 @@ export function RemotePanel({ onClose, embedded = false }: { onClose: () => void
           </div>
         ))}
 
+        <RingSection />
+
         <div className="remote-sub remote-log-head">
           <button className="ghost" onClick={() => setShowLog(v => !v)}>{showLog ? '▾' : '▸'} 操作紀錄</button>
           {showLog && <>
@@ -176,6 +181,42 @@ export function RemotePanel({ onClose, embedded = false }: { onClose: () => void
         )}
       </>}
     </div>
+  );
+}
+
+/**
+ * 來電(白板 #83):主控台主動打給手機。只響給前景開著 App、連著主控台的手機(角色完整或操作);
+ * 沒有就改用桌面通知。總管來電預設關,只能為了需要你處理的白板項目或待授權。
+ */
+function RingSection() {
+  const [s, setS] = useState<RingSettingsView | null>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { void window.nexus.ringSettings().then(setS).catch(() => {}); }, []);
+  if (!s) return null;
+  const save = (patch: Partial<RingSettingsView>) => { setMsg(''); window.nexus.ringSetSettings(patch).then(setS).catch(e => setMsg(String((e as Error)?.message ?? e))); };
+  const test = () => { setMsg(''); window.nexus.ringTest().then(r => setMsg(r.message)).catch(e => setMsg(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))); };
+  return (
+    <>
+      <div className="remote-sub">來電</div>
+      <p className="remote-note">主控台可以「打給」手機:手機要前景開著 App、連著主控台才會響(響 60 秒,接聽就是撥號給總管);App 沒開或沒連線時改用這台電腦的系統通知。只響給完整或操作權限的裝置,通話中不響。</p>
+      <label className="remote-toggle"><input type="checkbox" checked={s.chiefAllowed} onChange={e => save({ chiefAllowed: e.target.checked })} /><span>允許總管來電</span></label>
+      <p className="remote-note">開啟後,總管只會在兩種情況打給你:白板項目需要你處理(待驗收、卡住、提議、總管建議),或有節點在等你授權。同一件事 30 分鐘內只響一次,正在響時新的事併進同一通。</p>
+      <label className="remote-toggle"><input type="checkbox" checked={s.dnd.enabled} onChange={e => save({ dnd: { ...s.dnd, enabled: e.target.checked } })} /><span>勿擾時段</span></label>
+      <div className="remote-ring-row">
+        <input type="time" value={s.dnd.start} disabled={!s.dnd.enabled} onChange={e => e.target.value && save({ dnd: { ...s.dnd, start: e.target.value } })} aria-label="勿擾開始" />
+        <span>~</span>
+        <input type="time" value={s.dnd.end} disabled={!s.dnd.enabled} onChange={e => e.target.value && save({ dnd: { ...s.dnd, end: e.target.value } })} aria-label="勿擾結束" />
+        <span className="muted">(可跨午夜;勿擾時總管的來電改成通知)</span>
+      </div>
+      <div className="remote-ring-row">
+        <span>總管每小時最多來電</span>
+        <select value={s.perHour} onChange={e => save({ perHour: Number(e.target.value) })} aria-label="每小時上限">
+          {Array.from({ length: 20 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} 次</option>)}
+        </select>
+        <button onClick={test} title="響給前景開著 App 的手機(不受勿擾與上限限制)">打給手機</button>
+      </div>
+      {msg && <p className="remote-note">{msg}</p>}
+    </>
   );
 }
 

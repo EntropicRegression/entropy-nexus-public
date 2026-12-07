@@ -11,7 +11,7 @@ import { Interop } from './interop';
 import { initProcs, reapStale } from './procs';
 import { resolveLocal, revealLocal } from './reveal';
 import { windowSizes } from './window-size';
-import { initRemote, remoteAudit, remoteDeviceName, remoteNewCode, remotePairAccess, remotePush, remotePushFull, remoteRevoke, remoteSet, remoteSetDevice, remoteStatus, stopRemote } from './remote';
+import { attachCallRing, ringDevices, remotePushRing, initRemote, remoteAudit, remoteDeviceName, remoteNewCode, remotePairAccess, remotePush, remotePushFull, remoteRevoke, remoteSet, remoteSetDevice, remoteStatus, stopRemote } from './remote';
 import { initObserver, observedList, observeInstall, observeNewToken, observerSawAgent, observeStatus, observeTakeover, observeUninstall, stopObserver } from './hooks-observer';
 import { initWorktrees, inspectDir } from './worktree';
 import { Store } from './store';
@@ -34,7 +34,8 @@ import { BoardService } from './board';
 import { ChiefNotifier } from './board-chief';
 import { DESKTOP_STATUS_FILE, DesktopStatusWriter } from './desktop-status';
 import { boardTool } from './board-tools';
-import type { BoardProjectSettings, BoardStatus } from '../shared/board';
+import { needsUser, BOARD_STATUS_LABEL, type BoardProjectSettings, type BoardStatus } from '../shared/board';
+import { CallRing, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
 // 資料固定放在 %APPDATA%\entropy-nexus,開發模式與安裝版共用同一份;測試時可用 NEXUS_DATA_DIR 指到別處
@@ -59,6 +60,15 @@ let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
 let boardSvc: BoardService | null = null;
 let chiefNotifier: ChiefNotifier | null = null;
+/** 來電(白板 #83):主控台主動打給前景開著 App 的手機。 */
+let callRing: CallRing | null = null;
+const ringSettings = () => normalizeRingSettings((() => { try { return JSON.parse(store?.getSetting('callRing') ?? 'null'); } catch { return null; } })());
+/** 修改來電設定:不合法的值丟出錯誤(patchRingSettings),不會悄悄改回預設。 */
+const setRingSettings = (patch: unknown) => {
+  const next = patchRingSettings(ringSettings(), patch);
+  store?.setSetting('callRing', JSON.stringify(next));
+  return next;
+};
 /** 白板的全域選項(大白板工具列)。 */
 const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false });
 let flows: FlowService | null = null;
@@ -279,6 +289,14 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     boardDispatchSuggestion: (id: string, agentId?: string) => board().dispatchSuggestion(String(id ?? ''), typeof agentId === 'string' && agentId ? agentId : undefined),
     boardSkipSuggestion: (id: string) => board().skipSuggestion(String(id ?? '')),
     boardOptions: () => boardOptions(),
+    // 來電(白板 #83):設定與「打給手機」測試
+    ringSettings: () => ringSettings(),
+    ringSetSettings: (patch: unknown) => {
+      const next = setRingSettings(patch);
+      try { store?.addAudit({ ts: Date.now(), deviceId: '', device: '主控台', role: 'desktop', action: 'callRingSettings', agentId: '', agentName: '', detail: JSON.stringify(patch).slice(0, 180), ok: true }); } catch { /* 紀錄寫不進去不影響設定 */ }
+      return next;
+    },
+    ringTest: () => { if (!callRing) throw new Error('來電功能還沒準備好'); return callRing.ring('user', { kind: 'test' }); },
     boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => {
       const p = patch && typeof patch === 'object' ? patch : {};
       if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
@@ -574,6 +592,49 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       quiet: () => s.getSetting('board:notifyQuiet') !== '0',
       ...(Number(process.env.NEXUS_BOARD_NOTIFY_MS) > 0 ? { delayMs: Number(process.env.NEXUS_BOARD_NOTIFY_MS) } : {}),
     });
+    // 來電:只響給前景開著 App 的手機;沒有就改用桌面通知(見 call-ring.ts)
+    callRing = new CallRing({
+      settings: () => ringSettings(),
+      devices: () => ringDevices(),
+      callActive: () => !!c.calls.view(),
+      reasonError: r => {
+        if (r.kind === 'board') {
+          const it = bsvc.get(r.itemId);
+          if (!it || it.deleted) return '找不到這個白板項目';
+          return needsUser(it) ? null : `#${it.seq} 目前是「${it.proposal ? '提議' : BOARD_STATUS_LABEL[it.status]}」,不需要使用者處理`;
+        }
+        if (r.kind === 'approval') return c.agentList().some(a => a.pendingApproval?.requestId === r.requestId) ? null : '這個授權請求已經處理掉了';
+        return null;
+      },
+      push: (ids, msg) => remotePushRing(ids, msg),
+      notifyUser: boardNotify,
+      audit: (outcome, detail, ok) => { try { s.addAudit({ ts: Date.now(), deviceId: '', device: '主控台', role: 'desktop', action: `callRing:${outcome}`, agentId: '', agentName: '', detail: detail.slice(0, 200), ok }); } catch { /* 紀錄寫不進去不影響來電 */ } },
+      chiefName: () => { const id = c.snapshotChiefId(); return (id && c.agentById(id)?.name) || '總管'; },
+    });
+    attachCallRing(callRing, { get: ringSettings, set: setRingSettings });
+    // 總管的來電工具 call_user:只有總管,理由是白板項目(#12)或等授權的節點
+    interop.callUser = (callerId, args) => {
+      if (!c.isChief(callerId)) throw new Error('只有總管可以打給使用者。');
+      const item = typeof args.item === 'string' ? args.item.trim() : '';
+      const node = typeof args.node === 'string' ? args.node.trim() : '';
+      if (!!item === !!node) throw new Error('請擇一指定:item(需要使用者處理的白板項目,例如 "#12")或 node(在等授權的節點名稱或 id)。');
+      let reason: RingReason;
+      if (item) {
+        const seq = Number(item.replace(/^#/, ''));
+        const it = bsvc.list().find(x => x.seq === seq);
+        if (!it) throw new Error(`找不到白板項目 ${item}`);
+        reason = { kind: 'board', itemId: it.id };
+      } else {
+        // 頂層節點優先;子代理在等授權時也可以用它的名稱或 id
+        const list = c.agentList();
+        const a = list.find(x => !x.parentId && (x.id === node || x.name === node)) ?? list.find(x => x.id === node || x.name === node);
+        if (!a) throw new Error(`找不到節點「${node}」`);
+        if (!a.pendingApproval) throw new Error(`「${a.name}」沒有在等授權`);
+        reason = { kind: 'approval', requestId: a.pendingApproval.requestId };
+      }
+      if (!callRing) throw new Error('來電功能還沒準備好');
+      return Promise.resolve(callRing.ring('chief', reason).message);
+    };
     interop.boardTool = (callerId, name, args) => boardTool({
       board: bsvc,
       isChief: id => c.isChief(id),

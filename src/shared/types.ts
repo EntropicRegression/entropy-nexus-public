@@ -710,6 +710,9 @@ export interface SpeechClipSet { character: string; counts: Partial<Record<Speec
 
 /** preload 暴露給畫面的介面。 */
 /** 白板的全域選項(大白板工具列)。notifyQuiet:精簡通知總管(白板 #42,預設開)。 */
+/** 來電設定(白板 #83,src/main/call-ring.ts 的 RingSettings)。 */
+export interface RingSettingsView { chiefAllowed: boolean; dnd: { enabled: boolean; start: string; end: string }; perHour: number }
+
 export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean }
 
 export interface NexusApi {
@@ -919,6 +922,11 @@ export interface NexusApi {
   boardSkipSuggestion(id: string): Promise<BoardItem>;
   /** 白板的全域選項:總管可不可以喚醒/休眠節點、精簡通知總管(純進度不通知)、通知總管是否被手動暫停。 */
   boardOptions(): Promise<BoardOptions>;
+  /** 來電設定(白板 #83):允許總管來電、勿擾時段、每小時上限。 */
+  ringSettings(): Promise<RingSettingsView>;
+  ringSetSettings(patch: Partial<RingSettingsView>): Promise<RingSettingsView>;
+  /** 「打給手機」測試:響給前景開著 App 的手機;沒有就改用桌面通知。 */
+  ringTest(): Promise<{ status: 'rang' | 'merged' | 'fallback'; ringId?: string; message: string }>;
   /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
   boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }): Promise<BoardOptions>;
   /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
