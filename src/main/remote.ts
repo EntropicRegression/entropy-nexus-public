@@ -41,7 +41,7 @@ interface Settings { enabled: boolean; lan: boolean; devices: Device[] }
 
 type Methods = Record<string, (...args: any[]) => unknown>;
 /** app:前景開著的 Android App 的連線(串流帶 app=1),來電只響給這種連線(白板 #83)。 */
-type Stream = ServerResponse & { deviceId?: string; full?: boolean; app?: boolean };
+type Stream = ServerResponse & { deviceId?: string; full?: boolean; app?: boolean; bg?: boolean };
 
 /** 桌面畫面建置後的檔案(out/renderer)。開發模式沒有建置過時不存在,這時只提供手機版頁面。 */
 const rendererDir = join(__dirname, '../renderer');
@@ -275,20 +275,27 @@ export function remotePush(u: Update): void {
 
 // ---- 來電(白板 #83,src/main/call-ring.ts)----
 let callRing: CallRing | null = null;
-let ringConfig: { get(): RingSettings; set(patch: unknown): RingSettings } | null = null;
-export function attachCallRing(r: CallRing, config: { get(): RingSettings; set(patch: unknown): RingSettings }): void { callRing = r; ringConfig = config; }
+interface RingConfig { get(): RingSettings; set(patch: unknown): RingSettings; adoptGreeting(ringId: string, callId: string): void; greeting(callId: string): Buffer | null }
+let ringConfig: RingConfig | null = null;
+export function attachCallRing(r: CallRing, config: RingConfig): void { callRing = r; ringConfig = config; }
+/** App 串流(前景或背景)剛斷線的時間;斷線幾分鐘內仍算可以響(連回來時補送),白板 #88。 */
+const ringRecent = new Map<string, number>();
+const RING_RECENT_MS = 3 * 60_000;
 
 /** 現在可以響的裝置:前景 App 連著、角色完整或操作。 */
 export function ringDevices(): string[] {
   const chief = core?.snapshotChiefId() ?? null;
-  return ringTargets([...streams].map(s => ({ deviceId: s.deviceId ?? '', app: !!s.app })),
+  const now = Date.now();
+  for (const [id, t] of ringRecent) if (now - t > RING_RECENT_MS) ringRecent.delete(id);
+  const conns = [...[...streams].map(s => ({ deviceId: s.deviceId ?? '', app: !!s.app, bg: !!s.bg })), ...[...ringRecent.keys()].map(id => ({ deviceId: id, app: false, recent: true }))];
+  return ringTargets(conns,
     settings.devices.map(d => { const a = accessOf(d); return { id: d.id, role: a.role, seesChief: !!chief && visible(a, rootOf(chief)) }; }));
 }
 
 /** 來電事件只送給這些裝置的前景 App 連線。 */
 export function remotePushRing(deviceIds: string[], msg: RingPush): void {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
-  for (const s of streams) if (s.app && s.deviceId && deviceIds.includes(s.deviceId)) s.write(line);
+  for (const s of streams) if ((s.app || s.bg) && s.deviceId && deviceIds.includes(s.deviceId)) s.write(line);
 }
 
 /** 只有桌面畫面才顯示的更新(外部觀察節點),另外推給完整介面。 */
@@ -510,12 +517,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     stream.deviceId = device.id;
     stream.full = url.searchParams.get('full') === '1';
     stream.app = url.searchParams.get('app') === '1';
+    // bg=1:App 的背景通知連線(前景服務),來電也送給它(白板 #88)
+    stream.bg = url.searchParams.get('bg') === '1';
     streams.add(stream);
+    if (stream.app || stream.bg) ringRecent.delete(device.id);
     // App 剛連上時正在響、而且這支裝置可以響:補送(響鈴只發給響起當下的裝置清單之外,也讓重新連上的 App 看得到)
-    const ringing = stream.app ? callRing?.ringingFor(device.id) : null;
+    const ringing = stream.app || stream.bg ? callRing?.ringingFor(device.id) : null;
     if (ringing) res.write(`data: ${JSON.stringify({ ring: ringing })}\n\n`);
     const beat = setInterval(() => res.write(': ping\n\n'), 20000);
-    req.on('close', () => { clearInterval(beat); streams.delete(stream); });
+    req.on('close', () => { clearInterval(beat); streams.delete(stream); if (stream.app || stream.bg) ringRecent.set(device.id, Date.now()); });
     return;
   }
 
@@ -561,11 +571,27 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     let out: unknown;
     try {
       switch (path) {
-        case '/api/call/dial':
-          out = core.calls.dial(callId, device.id);
-          // 響鈴中撥號 = 接聽這通來電
-          if ((out as { ok?: boolean }).ok !== false) callRing?.answered(device.id);
+        case '/api/call/dial': {
+          // 響鈴中撥號 = 接聽這通來電:撥號接手來電的預約(帶 ringId 時會檢查這通來電還在),開場語音換到這通電話
+          const rid = core.calls.reservedRing();
+          const ringId = typeof b.ringId === 'string' && b.ringId ? b.ringId : undefined;
+          out = core.calls.dial(callId, device.id, ringId);
+          if ((out as { ok?: boolean }).ok !== false) {
+            if (rid && core.calls.reservedRing() !== rid) ringConfig?.adoptGreeting(rid, callId);
+            callRing?.answered(device.id);
+            out = { ...(out as object), greeting: !!ringConfig?.greeting(callId) };
+          }
           break;
+        }
+        // 接聽後的開場語音(白板 #88):只給撥這通電話的裝置
+        case '/api/call/greeting': {
+          if (core.calls.deviceOf(callId) !== device.id) throw new Error('這通電話不是這支裝置撥的');
+          const wav = ringConfig?.greeting(callId) ?? null;
+          if (!wav) { json(res, 404, { ok: false, reason: '這通電話沒有開場語音' }); return; }
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(wav);
+          return;
+        }
         // 來電(白板 #83):拒接;來電設定(勿擾、每小時上限、允許總管來電)讀取,完整角色才能修改
         case '/api/call/ring/decline': out = { ok: callRing?.decline(typeof b.ringId === 'string' ? b.ringId : '') ?? false }; break;
         case '/api/call/ring/settings':

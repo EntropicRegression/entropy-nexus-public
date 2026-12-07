@@ -117,6 +117,7 @@ const HTTP: Record<string, Rule> = {
   'POST /api/call/audio': operate('agent', false),
   // 來電(白板 #83):拒接不限節點範圍;設定讀取所有角色可以,修改在 remote.ts 再限完整角色
   'POST /api/call/ring/decline': operate(),
+  'POST /api/call/greeting': operate('agent', false),
   'POST /api/call/ring/settings': read(),
 };
 
@@ -129,7 +130,7 @@ const ACTION: Record<string, string> = {
   '/api/opensession': 'openOldSession', '/api/persona': 'setPersona', '/api/revert': 'revertTask', '/api/commit': 'commitTask',
   '/api/merge': 'mergeWorktree', '/api/settings': 'settings', '/api/update': 'updateAgent', '/api/attach': 'attach',
   '/api/call/dial': 'callDial', '/api/call/say': 'callSay', '/api/call/status': 'callStatus', '/api/call/hangup': 'callHangup', '/api/call/audio': 'callAudio',
-  '/api/call/ring/decline': 'callRingDecline', '/api/call/ring/settings': 'callRingSettings',
+  '/api/call/ring/decline': 'callRingDecline', '/api/call/greeting': 'callGreeting', '/api/call/ring/settings': 'callRingSettings',
 };
 export const actionOf = (path: string): string => ACTION[path] ?? path.replace(/^\/api\//, '');
 

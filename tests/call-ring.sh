@@ -8,7 +8,7 @@ T="$(cygpath -u "$TEMP")/nexus-callring-$$-$RANDOM"
 mkdir -p "$T/shots" "$T/profile"
 PORT=$((40000 + RANDOM % 9000))
 LOG="$T/run.log"
-export NEXUS_FAKE=1 NEXUS_FAKE_ECHO=1 NEXUS_REMOTE_PORT=$PORT NEXUS_HOOKS_PORT=$((PORT + 1)) NEXUS_DATA_DIR="$(cygpath -w "$T/profile")" NEXUS_TEST_DIR="$(cygpath -w "$T/shots")" \
+export NEXUS_FAKE=1 NEXUS_FAKE_ECHO=1 NEXUS_FAKE_TTS=1 NEXUS_REMOTE_PORT=$PORT NEXUS_HOOKS_PORT=$((PORT + 1)) NEXUS_DATA_DIR="$(cygpath -w "$T/profile")" NEXUS_TEST_DIR="$(cygpath -w "$T/shots")" \
   NEXUS_TEST_SCRIPT="$(pwd -W)/tests/call-ring.e2e.js"
 echo "暫存資料夾:$(cygpath -w "$T"),遠端連接埠 $PORT"
 NEXUS_FAKE_NO_ERRORS=1 timeout 300 ./node_modules/electron/dist/electron.exe . > "$LOG" 2>&1 &

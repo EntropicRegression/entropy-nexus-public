@@ -9,8 +9,8 @@ const ROLE_HINT: Record<RemoteRole, string> = {
   viewer: '只能看範圍內節點的狀態與對話,不能下指令。',
 };
 const ACTION_LABEL: Record<string, string> = {
-  'callRing:rang': '來電(響了)', 'callRing:merged': '來電(併進正在響的)', 'callRing:answered': '來電(接聽)', 'callRing:superseded': '來電(另一支裝置先撥通)', 'callRing:refused': '來電(不符條件,沒響)', 'callRing:declined': '來電(拒接)',
-  'callRing:timeout': '來電(沒接,到期)', 'callRing:dnd': '來電(勿擾,改通知)', 'callRing:limited': '來電(超過上限,改通知)', 'callRing:no-device': '來電(手機沒連線,改通知)',
+  'callRing:preparing': '來電(準備中)', 'callRing:prep-timeout': '來電(準備逾時,改通知)', 'callRing:rang': '來電(響了)', 'callRing:merged': '來電(併進正在響的)', 'callRing:answered': '來電(接聽)', 'callRing:superseded': '來電(另一支裝置先撥通)', 'callRing:refused': '來電(不符條件,沒響)', 'callRing:declined': '來電(拒接)',
+  'callRing:timeout': '來電(沒接,到期)', 'callRing:dnd': '來電(勿擾,改通知)', 'callRing:limited': '來電(超過上限,改通知)', 'callRing:no-device': '來電(手機沒連線,改通知)', callGreeting: '來電開場語音',
   callRingDecline: '拒接來電', callRingSettings: '來電設定',
   pair: '配對', revoke: '撤銷裝置', setAccess: '修改權限', send: '送出指令', enqueue: '排隊', cancelQueued: '取消排隊', editQueued: '修改排隊', resumeQueue: '繼續佇列',
   approval: '回應授權', answer: '回答提問', interrupt: '中斷', sleep: '休眠', wake: '喚醒', create: '新增節點', remove: '終止節點', updateAgent: '修改節點',
@@ -198,7 +198,7 @@ function RingSection() {
   return (
     <>
       <div className="remote-sub">來電</div>
-      <p className="remote-note">主控台可以「打給」手機:手機要前景開著 App、連著主控台才會響(響 60 秒,接聽就是撥號給總管);App 沒開或沒連線時改用這台電腦的系統通知。只響給完整或操作權限的裝置,通話中不響。</p>
+      <p className="remote-note">主控台可以「打給」手機。打之前先準備:預約總管(新的指令先排隊,正在跑的回合不打斷)、等總管待命、確認總管的角色語音能合成;都就緒才響,所以接起來一定撥得通。準備超過上限就不響,改用這台電腦的系統通知並寫明原因。手機要開著 App 或開了背景通知(連著主控台)才會響,響 60 秒;只響給完整或操作權限的裝置,通話中不響。</p>
       <label className="remote-toggle"><input type="checkbox" checked={s.chiefAllowed} onChange={e => save({ chiefAllowed: e.target.checked })} /><span>允許總管來電</span></label>
       <p className="remote-note">開啟後,總管只會在兩種情況打給你:白板項目需要你處理(待驗收、卡住、提議、總管建議),或有節點在等你授權。同一件事 30 分鐘內只響一次,正在響時新的事併進同一通。</p>
       <label className="remote-toggle"><input type="checkbox" checked={s.dnd.enabled} onChange={e => save({ dnd: { ...s.dnd, enabled: e.target.checked } })} /><span>勿擾時段</span></label>
@@ -213,7 +213,11 @@ function RingSection() {
         <select value={s.perHour} onChange={e => save({ perHour: Number(e.target.value) })} aria-label="每小時上限">
           {Array.from({ length: 20 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n} 次</option>)}
         </select>
-        <button onClick={test} title="響給前景開著 App 的手機(不受勿擾與上限限制)">打給手機</button>
+        <span>準備最多</span>
+        <select value={s.prepareSec} onChange={e => save({ prepareSec: Number(e.target.value) })} aria-label="準備上限">
+          {[15, 30, 60, 90, 120, 180, 300].map(n => <option key={n} value={n}>{n} 秒</option>)}
+        </select>
+        <button onClick={test} title="先預約總管、等它待命並確認語音,就緒後響給連著的手機(不受勿擾與上限限制)">打給手機</button>
       </div>
       {msg && <p className="remote-note">{msg}</p>}
     </>

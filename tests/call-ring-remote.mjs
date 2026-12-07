@@ -48,6 +48,7 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
     if (pr.status !== 200) throw new Error(`配對失敗 ${pr.status}`);
     const token = pr.body.token;
     const app = await listen(token, '?app=1');
+    const bg = await listen(token, '?bg=1');
     const web = await listen(token, '');
     await wait(600);
 
@@ -55,9 +56,10 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
     check('App 讀得到來電設定', s.status === 200 && s.body?.settings?.chiefAllowed === false, s);
 
     const r1 = await rpc(token, 'ringTest');
-    check('打給手機:響了', r1.status === 200 && r1.body?.result?.status === 'rang', r1);
-    const ev = (await until(() => app.out.find(x => x.ring)))?.ring;
-    check('App 的連線收到響鈴', !!ev, app.out);
+    check('打給手機:先進入準備(預約總管、等待命、確認語音)', r1.status === 200 && r1.body?.result?.status === 'preparing', r1);
+    const ev = (await until(() => app.out.find(x => x.ring), 15000))?.ring;
+    check('就緒後 App 的前景連線收到響鈴', !!ev, app.out);
+    check('背景通知的連線(bg=1)也收到響鈴', !!(await until(() => bg.out.find(x => x.ring?.ringId === ev?.ringId))), bg.out);
     check('響鈴內容只有 ringId、發起者、短說明、到期時間', !!ev && JSON.stringify(Object.keys(ev).sort()) === JSON.stringify(['by', 'byName', 'expiresAt', 'ringId', 'text']) && ev.text === '測試來電' && ev.expiresAt - Date.now() <= 60_000, ev);
     check('不是 App 的連線(網頁)收不到響鈴', !web.out.some(x => x.ring || x.ringEnd), web.out);
     const busy = await rpc(token, 'ringTest');
@@ -76,16 +78,22 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
 
     const r2 = await rpc(token, 'ringTest');
     const ev2 = r2.body?.result?.ringId;
-    check('再打一次', r2.body?.result?.status === 'rang', r2);
+    check('再打一次', r2.body?.result?.status === 'preparing', r2);
+    check('第二通就緒後響', !!(await until(() => app.out.find(x => x.ring?.ringId === ev2), 15000)), app.out);
+    const stale = await post(token, '/api/call/dial', { callId: 'c-ring-stale-' + Date.now().toString(36), ringId: 'r-not-this-one' });
+    check('帶錯的來電 id 接聽:回明確原因', stale.body?.ok === false && /換成新的一通|已經結束/.test(stale.body?.reason ?? ''), stale);
     const callId = 'c-ring-test-' + Date.now().toString(36);
-    const dial = await post(token, '/api/call/dial', { callId });
-    check('撥號給總管', dial.status === 200 && dial.body?.ok !== false, dial);
+    const dial = await post(token, '/api/call/dial', { callId, ringId: ev2 });
+    check('接聽(帶來電 id 撥號給總管)', dial.status === 200 && dial.body?.ok !== false, dial);
+    check('接聽後有開場語音可以播', dial.body?.greeting === true, dial);
+    const g = await fetch(base + '/api/call/greeting', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId }) });
+    check('取得開場語音(WAV)', g.status === 200 && (g.headers.get('content-type') ?? '').includes('audio/wav') && (await g.arrayBuffer()).byteLength > 44, g.status);
     check('撥號就是接聽:響鈴結束(接聽)', !!(await until(() => app.out.find(x => x.ringEnd?.ringId === ev2 && x.ringEnd.reason === 'answered'))), app.out);
     const r3 = await rpc(token, 'ringTest');
     check('通話中不響', r3.status !== 200 && /通話/.test(JSON.stringify(r3.body)), r3);
     await post(token, '/api/call/hangup', { callId });
     await wait(800);
-    app.stop(); web.stop();
+    app.stop(); bg.stop(); web.stop();
     await post(token, '/api/send', { id: chiefId, text: '來電檢查完成' });
   } catch (e) {
     bad++;

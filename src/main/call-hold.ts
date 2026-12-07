@@ -65,6 +65,8 @@ export const STOP_RETRY_MS = 3000;
 export const STOP_MAX_MS = 30_000;
 /** 休眠的總管喚醒最久等多久;超過就結束這通電話並回原因。 */
 export const WAKE_MAX_MS = 90_000;
+/** 來電預約最久保留多久(準備最多 5 分鐘 + 響 1 分鐘,再多留一點);超過就由 sweep 放掉,不讓總管的佇列卡住。 */
+export const RESERVE_MAX_MS = 7 * 60_000;
 const MAX_TEXT = 4000;
 const CALL_ID = /^[\w-]{8,80}$/;
 
@@ -72,6 +74,11 @@ export class CallHolds {
   private d: CallDeps;
   private hold: CallHold | null = null;
   private ended = new Map<string, EndedCall>();
+  /**
+   * 來電的預約(白板 #88):主控台準備打給手機時先把總管預約起來,新的指令先排隊、不開新回合
+   * (正在跑的回合不打斷);手機撥號(接聽)時由 dial 接手,拒接、到期或準備失敗時由 releaseReservation 放掉。
+   */
+  private reserved: { ringId: string; agentId: string; at: number } | null = null;
 
   constructor(d: CallDeps) { this.d = d; }
 
@@ -79,8 +86,34 @@ export class CallHolds {
 
   /** 這個節點被哪一通電話預約(沒有就是 null);Core.send 與 pump 用。 */
   heldBy(agentId: string): string | null {
-    return this.hold && this.hold.agentId === agentId ? this.hold.callId : null;
+    if (this.hold) return this.hold.agentId === agentId ? this.hold.callId : null;
+    return this.reserved && this.reserved.agentId === agentId ? `ring:${this.reserved.ringId}` : null;
   }
+
+  /** 為來電預約總管(不檢查總管忙不忙:正在跑的回合照跑,之後的指令排隊)。不能預約時回傳原因。 */
+  reserve(ringId: string): string | null {
+    if (this.hold) return '總管正在通話';
+    if (this.reserved && this.reserved.ringId !== ringId) return '正在準備另一通來電';
+    const chiefId = this.d.chiefId();
+    const a = chiefId ? this.d.agent(chiefId) : undefined;
+    if (!a || a.parentId) return '目前沒有設定總管';
+    if (this.reserved) return null;
+    this.reserved = { ringId, agentId: a.id, at: this.now() };
+    this.d.note(a.id, '主控台準備打給手機:總管的新指令先排隊,等來電接聽、拒接或取消後再送出。');
+    return null;
+  }
+
+  /** 放掉來電的預約(已經被撥號接手、或不是這一通時不做事);排隊的指令接著送出。 */
+  releaseReservation(ringId: string): void {
+    const r = this.reserved;
+    if (!r || r.ringId !== ringId) return;
+    this.reserved = null;
+    this.d.note(r.agentId, '來電沒有接通,排隊的指令繼續送出。');
+    this.d.changed(this.view(), true);
+  }
+
+  /** 目前預約總管的來電 id(沒有就是 null)。 */
+  reservedRing(): string | null { return this.reserved?.ringId ?? null; }
 
   /** 給畫面的目前通話(卡片顯示「通話中」、對話視窗的強制掛斷)。 */
   view(): CallView | null {
@@ -99,7 +132,7 @@ export class CallHolds {
    * 撥號(同步,中間沒有 await,單執行緒下就是原子的):通過時把總管預約給這通電話。
    * 同一個 callId 再撥一次回傳同一筆的目前狀態;已結束的回「已掛斷」。
    */
-  dial(callId: string, deviceId: string): DialResult {
+  dial(callId: string, deviceId: string, ringId?: string): DialResult {
     this.prune();
     if (!CALL_ID.test(callId)) return { ok: false, reason: 'callId 格式不正確' };
     const done = this.ended.get(callId);
@@ -111,13 +144,19 @@ export class CallHolds {
       return { ok: true, phase: h.phase };
     }
     if (h) return { ok: false, reason: h.deviceId === deviceId ? '這支裝置還有一通沒掛斷的電話,請先掛斷' : '總管正在和別的裝置通話' };
+    // 接聽來電:帶著來電 id 撥號時,這通來電的預約要還在(到期、被拒接或取消就說清楚)
+    const r = this.reserved;
+    if (ringId && (!r || r.ringId !== ringId)) return { ok: false, reason: r ? '這通來電已經換成新的一通,請接最新的來電' : '這通來電已經結束(到期、被拒接或取消),可以直接撥號給總管' };
     const chiefId = this.d.chiefId();
     const a = chiefId ? this.d.agent(chiefId) : undefined;
     if (!a || a.parentId) return { ok: false, reason: '目前沒有設定總管' };
+    if (r && r.agentId !== a.id) return { ok: false, reason: '來電準備好之後總管換人了,請直接撥號給現在的總管' };
     const why = this.d.blocker(a.id);
     if (why) return { ok: false, reason: `總管現在不能接:${why}` };
     if (a.state === 'lost') return { ok: false, reason: '總管失聯了,請在電腦上處理' };
-    if (a.state !== 'idle' && a.state !== 'error' && a.state !== 'sleeping') return { ok: false, reason: '總管正在忙,請稍後再撥' };
+    if (a.state !== 'idle' && a.state !== 'error' && a.state !== 'sleeping') return { ok: false, reason: r ? '總管還在執行回合(來電還在準備,或總管又開始工作了),請等手機響了再接' : '總管正在忙,請稍後再撥' };
+    // 撥號接手來電的預約(預約期間排隊的指令要等這通電話掛斷才送)
+    if (r) this.reserved = null;
     const now = this.now();
     this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null, said: null, endReason: null };
     this.d.note(a.id, `手機「${this.d.deviceName(deviceId)}」撥號給總管,通話期間其他指令會先排隊。`);
@@ -291,9 +330,11 @@ export class CallHolds {
     this.emit(true);
   }
 
-  /** 定時呼叫:手機超過 2 分鐘沒查詢就當成掛斷;總管被刪除時直接釋放。 */
+  /** 定時呼叫:手機超過 2 分鐘沒查詢就當成掛斷;總管被刪除時直接釋放;來電的預約超過上限就放掉(保險)。 */
   sweep(): void {
     this.prune();
+    const r = this.reserved;
+    if (r && this.now() - r.at > RESERVE_MAX_MS) this.releaseReservation(r.ringId);
     const h = this.hold;
     if (!h || h.phase === 'ending') return;
     if (!this.d.agent(h.agentId)) { h.endReason = '總管已經不在面板上'; this.release(h); return; }

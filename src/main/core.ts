@@ -1006,10 +1006,10 @@ export class Core {
       if (origin === 'autopilot') return;
       if (source === 'desktop' || source === 'remote') {
         this.pushQueue(agent, text, images, source, from);
-        this.onAdapterEvent(id, { type: 'note', text: '總管通話中,這句指令已排隊,掛斷後自動送出。' });
+        this.onAdapterEvent(id, { type: 'note', text: held.startsWith('ring:') ? '主控台正在準備打給手機,這句指令已排隊,來電結束後自動送出。' : '總管通話中,這句指令已排隊,掛斷後自動送出。' });
         return true;
       }
-      throw new Error(`「${agent.name}」正在通話中,請稍後再試。`);
+      throw new Error(held.startsWith('ring:') ? `「${agent.name}」正在準備接手機來電,請稍後再試。` : `「${agent.name}」正在通話中,請稍後再試。`);
     }
     // 執行中送出 = 插話。以下情況改成排隊,回合完成後自動送出:
     // 後台不支援插話(Antigravity 回合中收到的訊息不一定會處理)、已經按了中斷(插話會清掉中斷記號,回合會被誤判成正常結束或出錯)、
@@ -1292,9 +1292,12 @@ ${text}
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
     if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
     if (this.flowHolding?.(id)) return '協作流程正在使用';
-    if (this.calls.heldBy(id)) return '正在通話';
+    if (this.calls.heldBy(id)) return this.calls.heldBy(id)!.startsWith('ring:') ? '正在準備接手機來電' : '正在通話';
     return null;
   }
+
+  /** 來電準備用(白板 #88):和撥號一樣的檢查,響之前先確定接得起來。 */
+  callBlockerFor(id: string): string | null { return this.callBlocker(id); }
 
   /** 總管能不能接手機通話:終端機、轉移或終止、協作流程、會議、正在送出、待授權或待回答時不行;能接時回傳 null。 */
   private callBlocker(id: string): string | null {
