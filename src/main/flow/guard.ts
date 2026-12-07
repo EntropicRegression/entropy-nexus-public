@@ -295,7 +295,8 @@ export function fingerprintDiff(before: Record<string, string>, after: Record<st
 
 /** 主控台設定資料夾頂層會被節點當成設定動手腳的檔案(副檔名);主控台自己一直在寫的資料庫與程序清單不算。 */
 const DATA_FILE = /\.(?:json|ya?ml|md|txt|js|cjs|mjs|ts|ps1|bat|cmd|sh|exe|dll|node|ini|toml)$/i;
-const DATA_SKIP = /^(?:children\.json|.*\.tmp.*|.*\.db(?:-wal|-shm|-journal)?)$/i;
+// 主控台自己一直寫的檔案不算:子代理清單、暫存檔、資料庫、桌面狀態檔(白板 #77,節點或白板一變就重寫)
+const DATA_SKIP = /^(?:children\.json|desktop-status\.json|.*\.tmp.*|.*\.db(?:-wal|-shm|-journal)?)$/i;
 
 export interface GuardFingerprintInput {
   flowsDir: string;

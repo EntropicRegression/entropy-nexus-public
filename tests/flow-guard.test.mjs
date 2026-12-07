@@ -204,15 +204,17 @@ test('資料夾指紋:flows/、主控台設定資料夾頂層的設定檔、建�
     writeFileSync(join(data, 'settings.json'), '{}');
     writeFileSync(join(data, 'nexus.db'), 'db');
     writeFileSync(join(data, 'children.json'), '[]');
+    writeFileSync(join(data, 'desktop-status.json'), '{}');
     writeFileSync(join(repo, 'release', 'old.exe'), 'x');
     writeFileSync(join(repo, 'release', 'win-unpacked', 'resources', 'app', 'main.js'), '1');
     const fp = () => guardFingerprint({ flowsDir: flows, repoDirs: [repo, repo], dataDir: data });
     const before = fp();
-    assert.ok(before['data/settings.json'] && !before['data/nexus.db'] && !before['data/children.json'], JSON.stringify(before));
+    assert.ok(before['data/settings.json'] && !before['data/nexus.db'] && !before['data/children.json'] && !before['data/desktop-status.json'], JSON.stringify(before));
     writeFileSync(join(flows, 'evil.yaml'), 'id: evil\n');
     writeFileSync(join(data, 'settings.json'), '{"x":1}');
     writeFileSync(join(data, 'nexus.db'), 'db2');
     writeFileSync(join(data, 'children.json'), '[1]');
+    writeFileSync(join(data, 'desktop-status.json'), '{"ts":2}');
     writeFileSync(join(repo, 'release', 'old.exe'), 'xyz');
     mkdirSync(join(repo, 'dist'));
     writeFileSync(join(repo, 'dist', 'app.js'), '1');
