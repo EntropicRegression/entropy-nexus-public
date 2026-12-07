@@ -43,7 +43,7 @@ const MAX_DEPTH = 3;
 const MAX_PROMPT = 20000;
 const MAX_REPLY = 30000;
 export const INTEROP_SERVER = 'nexus';
-export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power'];
+export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user'];
 
 /** 轉接器啟動 CLI 時用來掛上工具的資訊。 */
 export interface InteropOptions {
@@ -347,6 +347,18 @@ const TOOL_DEFS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'call_user',
+    description: '只有總管可以用:打電話給使用者的手機(手機要前景開著 App 才會響,否則改成桌面通知)。只能在兩種情況使用:有白板項目需要使用者處理(待驗收、卡住、提議、總管建議),或有節點在等授權;擇一指定 item 或 node。使用者要先在主控台開啟「允許總管來電」;勿擾時段、每小時上限、同一件事 30 分鐘內只響一次。不符條件時會回錯誤,請改用 board_act 的 notify_user。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: '需要使用者處理的白板項目編號,例如 "#12"。' },
+        node: { type: 'string', description: '在等授權的節點名稱或 id。' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export class Interop {
@@ -367,6 +379,8 @@ export class Interop {
   stepReport: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
   /** 總任務白板的工具(board_view、board_act、node_power);由 index.ts 接上 src/main/board-tools.ts。 */
   boardTool: ((callerId: string, name: string, args: Record<string, unknown>) => Promise<string>) | null = null;
+  /** 總管打給使用者的手機(call_user,白板 #83);由 index.ts 接上 src/main/call-ring.ts。 */
+  callUser: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'interop');
@@ -567,6 +581,10 @@ export class Interop {
         if (params?.name === 'memory_draft') {
           if (!this.memoryDraft) throw new Error('記憶草稿功能沒有啟用。');
           return text(await this.memoryDraft(callerId, args));
+        }
+        if (params?.name === 'call_user') {
+          if (!this.callUser) throw new Error('來電功能沒有啟用。');
+          return text(await this.callUser(callerId, args));
         }
         if (params?.name === 'board_view' || params?.name === 'board_act' || params?.name === 'node_power') {
           if (!this.boardTool) throw new Error('白板功能沒有啟用。');
