@@ -30,11 +30,17 @@ export const PREP_POLL_MS = 1000;
 export const VOICE_RETRY_MS = 5000;
 
 export type RingReason = { kind: 'board'; itemId: string } | { kind: 'approval'; requestId: string } | { kind: 'test' };
-export interface RingEvent { ringId: string; by: 'chief' | 'user'; byName: string; text: string; expiresAt: number }
+/**
+ * 響鈴事件(白板 #89 起分兩個階段):preparing(準備中,note 是等什麼,例如「總管正在執行回合」;手機顯示「準備中」、接聽鈕停用)
+ * 與 ready(就緒,手機響鈴、可以接聽)。ttlMs 是這個階段從現在起最多多久(手機用它倒數,不依賴兩邊的時鐘);
+ * 不含任務內容。
+ */
+export interface RingEvent { ringId: string; by: 'chief' | 'user'; byName: string; text: string; phase: 'preparing' | 'ready'; note: string; ttlMs: number; expiresAt: number }
 export type RingOutcome = 'preparing' | 'rang' | 'merged' | 'answered' | 'superseded' | 'declined' | 'timeout' | 'prep-timeout' | 'dnd' | 'limited' | 'no-device' | 'refused';
 export interface RingResult { status: 'preparing' | 'merged' | 'fallback'; ringId?: string; message: string }
-export type RingEndReason = 'answered' | 'superseded' | 'declined' | 'timeout';
-export type RingPush = { ring: RingEvent } | { ringEnd: { ringId: string; reason: RingEndReason } };
+/** failed:準備沒有成功(detail 是原因,例如總管還沒待命、角色語音不能用)。 */
+export type RingEndReason = 'answered' | 'superseded' | 'declined' | 'timeout' | 'failed';
+export type RingPush = { ring: RingEvent } | { ringEnd: { ringId: string; reason: RingEndReason; detail?: string } };
 
 export interface RingDeps {
   settings(): RingSettings;
@@ -96,6 +102,8 @@ interface Prep {
   /** 這通來電代表的事件(含併進來的);沒響成就清掉它們的冷卻,讓之後還能再打。 */
   keys: string[];
   voiceOk: boolean; voiceBusy: boolean; voiceTriedAt: number; voiceError: string; chiefWhy: string;
+  /** 準備中的事件與收到它的裝置(手機顯示「準備中」)。 */
+  ev: RingEvent; devices: string[];
 }
 interface Active { ev: RingEvent; devices: string[]; timer: unknown }
 
@@ -120,7 +128,13 @@ export class CallRing {
   preparing(): string | null { return this.prep?.ringId ?? null; }
 
   /** 響給這支裝置的響鈴(App 重新連上串流時補送;不是響給它的不補,免得接了也收不掉)。 */
-  ringingFor(deviceId: string): RingEvent | null { return this.active?.devices.includes(deviceId) ? this.active.ev : null; }
+  ringingFor(deviceId: string): RingEvent | null {
+    if (this.active) return this.active.devices.includes(deviceId) ? this.active.ev : null;
+    const p = this.prep;
+    if (!p || !p.devices.includes(deviceId)) return null;
+    const left = Math.max(1000, p.ev.expiresAt - this.now());
+    return { ...p.ev, ttlMs: left };
+  }
 
   /**
    * 來電。不符條件時丟出說明清楚的錯誤(也寫紀錄);勿擾、超過上限、沒有裝置時回傳 fallback(已改用桌面通知);
@@ -165,12 +179,17 @@ export class CallRing {
       this.rang = this.rang.filter(t => now - t < 3600_000);
       if (this.rang.length >= s.perHour) return this.fallback(key, text, 'limited', `一小時內已經打了 ${s.perHour} 次(上限)`);
     }
-    if (!this.d.devices().length) return this.fallback(key, text, 'no-device', '手機的 App 沒有連線主控台');
+    const devices = this.d.devices();
+    if (!devices.length) return this.fallback(key, text, 'no-device', '手機的 App 沒有連線主控台');
     const ringId = this.d.newId?.() ?? `r-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const err = this.d.reserve(ringId);
     if (err) throw new Error(`不能預約總管:${err}`);
     if (key) this.recent.set(key, now);
-    this.prep = { ringId, by, text, startedAt: now, timer: null, keys: key ? [key] : [], voiceOk: false, voiceBusy: false, voiceTriedAt: -Infinity, voiceError: '', chiefWhy: '' };
+    const prepMs = s.prepareSec * 1000;
+    const ev: RingEvent = { ringId, by, byName: by === 'chief' ? this.d.chiefName?.() || '總管' : '主控台', text, phase: 'preparing', note: '準備中', ttlMs: prepMs, expiresAt: now + prepMs };
+    this.prep = { ringId, by, text, startedAt: now, timer: null, keys: key ? [key] : [], voiceOk: false, voiceBusy: false, voiceTriedAt: -Infinity, voiceError: '', chiefWhy: '', ev, devices };
+    // 先告訴手機「準備中」(接聽鈕停用),就緒時再送 ready
+    this.d.push(devices, { ring: ev });
     this.d.audit('preparing', `${by === 'chief' ? '總管' : '使用者'}:${text}(等總管待命、確認語音)`, true);
     this.step();
     return { status: 'preparing', ringId, message: `正在準備來電:等總管待命、確認角色語音能用(最多 ${s.prepareSec} 秒),就緒後手機才會響。${by === 'chief' ? '總管要先結束目前的回合(回覆完就好),來電才會響。' : ''}` };
@@ -194,7 +213,9 @@ export class CallRing {
       if (p.timer) this.clear(p.timer);
       this.forget(p);
       try { this.d.release(p.ringId); } catch { /* 放不掉就算了 */ }
-      this.d.audit('prep-timeout', `${p.text}:準備時出錯(${String((e as Error)?.message ?? e)})`, false);
+      const why = `準備時出錯(${String((e as Error)?.message ?? e)})`;
+      try { this.d.push(p.devices, { ringEnd: { ringId: p.ringId, reason: 'failed', detail: why } }); } catch { /* 送不出去就算了 */ }
+      this.d.audit('prep-timeout', `${p.text}:${why}`, false);
     }
   }
 
@@ -219,6 +240,12 @@ export class CallRing {
       });
     }
     if (chiefWhy === null && p.voiceOk) { this.startRinging(p); return; }
+    // 等的東西變了就告訴手機(例如從「總管正在執行回合」變成「正在確認總管的角色語音」)
+    const note = chiefWhy ?? '正在確認總管的角色語音';
+    if (note !== p.ev.note) {
+      p.ev = { ...p.ev, note, ttlMs: Math.max(1000, p.ev.expiresAt - now) };
+      this.d.push(p.devices, { ring: p.ev });
+    }
     if (now - p.startedAt >= limitMs) {
       const why = [chiefWhy ? `總管還沒待命(${chiefWhy})` : '', !p.voiceOk ? `總管的角色語音不能用(${p.voiceError || '合成沒有在時間內完成'})` : ''].filter(Boolean).join(';');
       this.prep = null;
@@ -226,6 +253,7 @@ export class CallRing {
       this.d.release(p.ringId);
       const more = p.keys.length > 1 ? `(另有 ${p.keys.length - 1} 件事併在這通)` : '';
       this.d.notifyUser('Nexus 來電沒有響', `${p.text}${more}。準備 ${Math.round(limitMs / 1000)} 秒仍沒就緒:${why}。`);
+      this.d.push(p.devices, { ringEnd: { ringId: p.ringId, reason: 'failed', detail: why } });
       this.d.audit('prep-timeout', `${p.text}:${why}`, false);
       return;
     }
@@ -234,16 +262,18 @@ export class CallRing {
 
   private startRinging(p: Prep): void {
     this.prep = null;
-    const devices = this.d.devices();
-    if (!devices.length) {
+    // 準備時收到「準備中」的裝置也要收到就緒(就算它此刻剛好斷線,連回來時補送)
+    const devices = [...new Set([...p.devices, ...this.d.devices()])];
+    if (!this.d.devices().length) {
       this.forget(p);
       this.d.release(p.ringId);
+      this.d.push(p.devices, { ringEnd: { ringId: p.ringId, reason: 'failed', detail: '準備好時手機的 App 沒有連線主控台' } });
       this.d.notifyUser('Nexus 來電改成通知', `${p.text}。手機的 App 沒有連線主控台。`);
       this.d.audit('no-device', `${p.text}:準備好時手機的 App 沒有連線主控台`, false);
       return;
     }
     const now = this.now();
-    const ev: RingEvent = { ringId: p.ringId, by: p.by, byName: p.by === 'chief' ? this.d.chiefName?.() || '總管' : '主控台', text: p.text, expiresAt: now + RING_TTL_MS };
+    const ev: RingEvent = { ...p.ev, phase: 'ready', note: '', ttlMs: RING_TTL_MS, expiresAt: now + RING_TTL_MS };
     this.active = { ev, devices, timer: this.set(() => this.end('timeout'), RING_TTL_MS) };
     if (p.by === 'chief') this.rang.push(now);
     this.d.push(devices, { ring: ev });
@@ -252,6 +282,16 @@ export class CallRing {
 
   /** 手機拒接。ringId 不是目前這通時回傳 false。 */
   decline(ringId: string): boolean {
+    // 準備中就拒接:取消準備、放掉預約(這件事算處理過,冷卻照算)
+    const p = this.prep;
+    if (p && p.ringId === ringId) {
+      this.prep = null;
+      if (p.timer) this.clear(p.timer);
+      this.d.release(p.ringId);
+      this.d.push(p.devices, { ringEnd: { ringId, reason: 'declined' } });
+      this.d.audit('declined', `${p.ev.byName}:${p.text}(準備中拒接)`, false);
+      return true;
+    }
     if (!this.active || this.active.ev.ringId !== ringId) return false;
     this.end('declined');
     return true;
@@ -259,11 +299,16 @@ export class CallRing {
 
   /** 有裝置撥號成功(撥號已接手預約):響給這支裝置的算接聽;別的裝置先撥通了,這通響鈴也收掉。準備中被撥號就取消準備。 */
   answered(deviceId: string): void {
-    if (this.prep) { const p = this.prep; this.prep = null; if (p.timer) this.clear(p.timer); this.d.audit('superseded', `${p.text}(準備中有裝置先撥通了)`, true); return; }
+    if (this.prep) {
+      const p = this.prep; this.prep = null; if (p.timer) this.clear(p.timer);
+      this.d.push(p.devices, { ringEnd: { ringId: p.ringId, reason: 'superseded' } });
+      this.d.audit('superseded', `${p.text}(準備中有裝置先撥通了)`, true);
+      return;
+    }
     if (this.active) this.end(this.active.devices.includes(deviceId) ? 'answered' : 'superseded', true);
   }
 
-  private end(reason: RingEndReason, adopted = false): void {
+  private end(reason: Exclude<RingEndReason, 'failed'>, adopted = false): void {
     const a = this.active;
     if (!a) return;
     this.active = null;

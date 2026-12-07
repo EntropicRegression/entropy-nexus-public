@@ -57,10 +57,12 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
 
     const r1 = await rpc(token, 'ringTest');
     check('打給手機:先進入準備(預約總管、等待命、確認語音)', r1.status === 200 && r1.body?.result?.status === 'preparing', r1);
-    const ev = (await until(() => app.out.find(x => x.ring), 15000))?.ring;
-    check('就緒後 App 的前景連線收到響鈴', !!ev, app.out);
-    check('背景通知的連線(bg=1)也收到響鈴', !!(await until(() => bg.out.find(x => x.ring?.ringId === ev?.ringId))), bg.out);
-    check('響鈴內容只有 ringId、發起者、短說明、到期時間', !!ev && JSON.stringify(Object.keys(ev).sort()) === JSON.stringify(['by', 'byName', 'expiresAt', 'ringId', 'text']) && ev.text === '測試來電' && ev.expiresAt - Date.now() <= 60_000, ev);
+    const prep = (await until(() => app.out.find(x => x.ring?.phase === 'preparing'), 8000))?.ring;
+    check('先收到「準備中」(接聽鈕停用用)', !!prep, app.out);
+    const ev = (await until(() => app.out.find(x => x.ring?.phase === 'ready'), 15000))?.ring;
+    check('就緒後 App 的前景連線收到響鈴(ready)', !!ev && ev.ringId === prep?.ringId, app.out);
+    check('背景通知的連線(bg=1)也收到響鈴', !!(await until(() => bg.out.find(x => x.ring?.ringId === ev?.ringId && x.ring.phase === 'ready'))), bg.out);
+    check('響鈴內容只有 ringId、發起者、短說明、階段、等待說明與時間', !!ev && JSON.stringify(Object.keys(ev).sort()) === JSON.stringify(['by', 'byName', 'expiresAt', 'note', 'phase', 'ringId', 'text', 'ttlMs']) && ev.text === '測試來電' && ev.ttlMs === 60_000, ev);
     check('不是 App 的連線(網頁)收不到響鈴', !web.out.some(x => x.ring || x.ringEnd), web.out);
     const busy = await rpc(token, 'ringTest');
     check('同時只有一通:響鈴中再打會被擋下', busy.status !== 200 && /正在響/.test(JSON.stringify(busy.body)), busy);
@@ -79,7 +81,7 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
     const r2 = await rpc(token, 'ringTest');
     const ev2 = r2.body?.result?.ringId;
     check('再打一次', r2.body?.result?.status === 'preparing', r2);
-    check('第二通就緒後響', !!(await until(() => app.out.find(x => x.ring?.ringId === ev2), 15000)), app.out);
+    check('第二通就緒後響', !!(await until(() => app.out.find(x => x.ring?.ringId === ev2 && x.ring.phase === 'ready'), 15000)), app.out);
     const stale = await post(token, '/api/call/dial', { callId: 'c-ring-stale-' + Date.now().toString(36), ringId: 'r-not-this-one' });
     check('帶錯的來電 id 接聽:回明確原因', stale.body?.ok === false && /換成新的一通|已經結束/.test(stale.body?.reason ?? ''), stale);
     const callId = 'c-ring-test-' + Date.now().toString(36);
