@@ -27,6 +27,7 @@ import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
 import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
+import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
 import { addFrontMatterField, nodeProfilePath } from './memory-write';
@@ -138,6 +139,12 @@ export class Core {
   private watchdogTimer: NodeJS.Timeout | null = null;
   private lastEvent = new Map<string, number>();
   private maxActive = 4;
+  /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
+  private idleSleep = { on: false, minutes: IDLE_SLEEP_DEFAULT };
+  /** 只給測試:主行程在測試模式才設,覆蓋門檻(毫秒),並讓看門狗每秒檢查。 */
+  private idleSleepTestMs = 0;
+  /** 正在自動休眠的節點(sleep 是非同步的,期間狀態還是待命,避免下一次檢查重複處理)。 */
+  private idleSleeping = new Set<string>();
   private quotaStop = 0;
   /** 子代理 → 子節點的對應,鍵是「父節點 id:subId」。子節點只存在記憶體,不寫進 agents 資料表。 */
   private subs = new Map<string, string>();
@@ -261,6 +268,7 @@ export class Core {
     if (Number.isInteger(stop) && stop >= 0 && stop <= 100) this.quotaStop = stop;
     const saved = Number(this.store.getSetting('maxActive'));
     if (Number.isInteger(saved) && saved >= 1) this.maxActive = saved;
+    this.idleSleep = { on: this.store.getSetting('idleSleepOn') === '1', minutes: clampIdleMinutes(this.store.getSetting('idleSleepMinutes') ?? IDLE_SLEEP_DEFAULT) };
     try {
       const budgets = JSON.parse(this.store.getSetting('dailyBudget') ?? '{}') as Record<string, unknown>;
       for (const backend of Object.keys(this.adapters) as Backend[]) { const v = normalizeBudget(budgets?.[backend]); if (v !== null) this.budgets.set(backend, v); }
@@ -291,6 +299,7 @@ export class Core {
       capabilities: [...this.capabilities.values()],
       autopilot: this.autopilot,
       maxActive: this.maxActive,
+      idleSleep: this.idleSleep,
       quotaStop: this.quotaStop,
       tasks: [...this.tasks.values()],
       usage: [...this.usage.values()],
@@ -1505,6 +1514,23 @@ ${text}
     this.schedulePump();
   }
 
+  /** 設定閒置自動休眠:分鐘數夾進 60 以上;只傳其中一項時另一項不變。 */
+  setIdleSleep(patch: { on?: boolean; minutes?: number }): void {
+    const next = { on: typeof patch.on === 'boolean' ? patch.on : this.idleSleep.on, minutes: patch.minutes === undefined ? this.idleSleep.minutes : clampIdleMinutes(patch.minutes) };
+    this.idleSleep = next;
+    this.store.setSetting('idleSleepOn', next.on ? '1' : '0');
+    this.store.setSetting('idleSleepMinutes', String(next.minutes));
+    this.broadcast({ idleSleep: next });
+  }
+
+  /** 只給測試:用毫秒覆蓋閒置門檻(主行程只在測試模式呼叫),看門狗改成每秒檢查。 */
+  setIdleSleepTestMs(ms: number): void {
+    if (!(ms > 0)) return;
+    this.idleSleepTestMs = ms;
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = setInterval(() => this.watchdogTick(), 1000);
+  }
+
   setAutopilot(on: boolean): void {
     this.autopilot = on;
     this.broadcast({ autopilot: on });
@@ -2307,6 +2333,7 @@ ${section}
   /** 失聯偵測:行程還在但太久沒有任何事件。之後若又收到事件,狀態會自然恢復。 */
   private watchdogTick(): void {
     const now = Date.now();
+    this.idleSleepTick(now);
     for (const agent of this.agents.values()) {
       if (agent.state !== 'planning' && agent.state !== 'working') continue;
       if (!this.sessions.has(agent.id)) continue;
@@ -2315,6 +2342,20 @@ ${section}
       const mins = Math.max(1, Math.round(STALL_MS / 60000));
       this.onAdapterEvent(agent.id, { type: 'error', message: `超過 ${mins} 分鐘沒有收到任何回應。可以繼續等待,或按「重新連線」重啟這個節點。` });
       this.onAdapterEvent(agent.id, { type: 'state', state: 'lost', detail: '久未回應' });
+    }
+  }
+
+  /** 閒置自動休眠:開啟時,待命超過門檻的頂層節點自動休眠(排除條件見 shouldAutoSleep 與 sleepBlocker)。 */
+  private idleSleepTick(now: number): void {
+    if (!this.idleSleep.on) return;
+    const thresholdMs = this.idleSleepTestMs || this.idleSleep.minutes * 60000;
+    for (const agent of [...this.agents.values()]) {
+      if (agent.parentId || agent.state !== 'idle' || this.idleSleeping.has(agent.id)) continue;
+      if (!shouldAutoSleep(agent, { now, thresholdMs, isChief: agent.id === this.chiefId, blocker: this.sleepBlocker(agent.id) ?? linkBlocker(this.links, agent.id) })) continue;
+      const text = this.idleSleepTestMs ? `閒置超過 ${Math.max(1, Math.round(thresholdMs / 1000))} 秒(測試門檻)` : `閒置超過 ${this.idleSleep.minutes} 分鐘`;
+      this.onAdapterEvent(agent.id, { type: 'note', text: `${text},主控台自動讓它休眠;白板派工會自動喚醒。` });
+      this.idleSleeping.add(agent.id);
+      void this.sleep(agent.id).catch(() => { /* 休眠失敗就維持待命,下次檢查再試 */ }).finally(() => this.idleSleeping.delete(agent.id));
     }
   }
 
