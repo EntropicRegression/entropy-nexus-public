@@ -145,6 +145,7 @@ export class Core {
   private current = new Map<string, string>();
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
   private chiefStatsSent = { text: '', at: 0 };
+  private endCaptures = new Map<string, Promise<void>>();
   private cases: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown } | null = null;
   /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
   private board: BoardHooks | null = null;
@@ -1887,19 +1888,21 @@ ${text}
   snapshotChiefId(): string | null { return this.chiefId; }
 
   /** 記錄任務寫成了哪份判例、或正在等節點撰寫。 */
-  patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean }): void {
+  patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean; caseSuggested?: string }): void {
     const task = this.tasks.get(taskId);
     if (!task) return;
     if (patch.caseId !== undefined) task.caseId = patch.caseId;
+    if (patch.caseSuggested !== undefined) task.caseSuggested = patch.caseSuggested;
     if (patch.casePending !== undefined) { if (patch.casePending) task.casePending = true; else delete task.casePending; }
     this.pushTask(task);
   }
 
   /** 判例的偵測與填欄位用:任務期間節點說了幾則話、失敗幾次(錯誤事件,加上這次是重試上一次失敗的同一句指令)。 */
-  caseFacts(task: TaskInfo): { agentMessages: number; failures: number } {
+  caseFacts(task: TaskInfo): { agentMessages: number; failures: number; files: number } {
     const events = this.store.agentEventsBetween(task.agentId, task.startedAt, task.endedAt ?? Date.now());
     const prev = [...this.tasks.values()].filter(t => t.agentId === task.agentId && t.startedAt < task.startedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
     return {
+      files: task.changes?.files ?? 0,
       agentMessages: events.filter(e => e.type === 'message' && e.role === 'agent').length,
       failures: events.filter(e => e.type === 'error').length + (prev && prev.status === 'failed' && prev.title === task.title ? 1 : 0),
     };
@@ -2140,7 +2143,9 @@ ${section}
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
     if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }
-    void this.captureEnd(task);
+    const endCapture = this.captureEnd(task);
+    this.endCaptures.set(task.id, endCapture);
+    void endCapture.finally(() => { if (this.endCaptures.get(task.id) === endCapture) this.endCaptures.delete(task.id); });
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }
     return task;
@@ -2174,7 +2179,11 @@ ${section}
           this.speakEnd(agent, ended);
           // 判例:正常完成的任務是不是困難任務,是的話請承辦節點把解法寫下來。
           // 協作流程的交辦不偵測:否則判例服務會在流程中途對節點排入「撰寫判例」的指令
-          if (ended?.status === 'done' && !ended.from?.flow) this.cases?.onTaskEnded(ended);
+          // 等結束快照算完再判斷,「有沒有真的改檔案」才有資料
+          if (ended?.status === 'done' && !ended.from?.flow) {
+            const done = ended;
+            void (this.endCaptures.get(done.id) ?? Promise.resolve()).catch(() => {}).then(() => this.cases?.onTaskEnded(done));
+          }
         } else if (e.state === 'error') {
           this.speakEnd(agent, this.finishTask(agent.id, 'failed', e.detail ?? ''), 'error');
         } else if (e.state === 'lost') {

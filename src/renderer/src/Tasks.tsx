@@ -47,9 +47,9 @@ function CaseMark({ task, status }: { task: TaskInfo; status: string }) {
   const mark = () => { setMsg(''); void window.nexus.markCase(task.id).catch(e => setMsg(String((e as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))); };
   return (
     <>
-      <span className="task-verdict-btn task-case-btn need-op" role="button" tabIndex={0} title="請承辦節點把這個任務的解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)"
+      <span className={`task-verdict-btn task-case-btn need-op${task.caseSuggested ? ' suggested' : ''}`} role="button" tabIndex={0} title={task.caseSuggested ? `建議記成判例(${task.caseSuggested},但沒有改到檔案,所以沒有自動請節點寫)。按下去等於「記下這個解法」:請承辦節點把解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)` : '請承辦節點把這個任務的解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)'}
         onClick={e => { e.stopPropagation(); mark(); }}
-        onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); mark(); } }}>記下這個解法</span>
+        onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); mark(); } }}>{task.caseSuggested ? '建議記成判例' : '記下這個解法'}</span>
       {msg && <span className="task-case-err">{msg}</span>}
     </>
   );

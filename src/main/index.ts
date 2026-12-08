@@ -19,7 +19,7 @@ import { MemoryVault } from './memory-vault';
 import { safeName, writeMemory } from './memory-write';
 import { CaseService } from './cases';
 import { DraftService } from './memory-draft';
-import { CASE_DAILY_CAP, detectCandidate } from '../shared/case-candidates';
+import { CASE_DAILY_CAP, detectCandidate, suggestedReasons } from '../shared/case-candidates';
 import { attachArchive, findArchive } from './memory-archive';
 import { flushHeat } from './vault-sidecar';
 import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
@@ -70,7 +70,7 @@ const setRingSettings = (patch: unknown) => {
   return next;
 };
 /** 白板的全域選項(大白板工具列)。 */
-const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false });
+const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false, caseLegacy: store?.getSetting('case:legacyTriggers') === '1' });
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -303,10 +303,11 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
       return next;
     },
     ringTest: () => { if (!callRing) throw new Error('來電功能還沒準備好'); return callRing.ring('user', { kind: 'test' }); },
-    boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => {
+    boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }) => {
       const p = patch && typeof patch === 'object' ? patch : {};
       if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
       if (typeof p.notifyQuiet === 'boolean') store?.setSetting('board:notifyQuiet', p.notifyQuiet ? '1' : '0');
+      if (typeof p.caseLegacy === 'boolean') store?.setSetting('case:legacyTriggers', p.caseLegacy ? '1' : '0');
       if (p.resumeNotify) chiefNotifier?.resume();
       return boardOptions();
     },
@@ -548,6 +549,9 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       request: (agentId, text) => c.enqueue(agentId, text, [], 'case'),
       patchTask: (id, patch) => c.patchTaskCase(id, patch),
       detect: detectCandidate,
+      suggested: suggestedReasons,
+      // 設定開關:還原舊的自動觸發規則(預設用較嚴的新規則)
+      legacyTriggers: () => s.getSetting('case:legacyTriggers') === '1',
       write: writeMemory,
       safeName,
       backendLabel: b => BACKEND_LABEL[b],

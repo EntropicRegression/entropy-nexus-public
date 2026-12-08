@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CASE_DAILY_CAP, CASE_MIN_AGENT_MESSAGES, CASE_MIN_MINUTES, detectCandidate, notCandidateReason } from '../src/shared/case-candidates.ts';
+import { CASE_DAILY_CAP, CASE_MIN_AGENT_MESSAGES, CASE_MIN_MINUTES, detectCandidate, notCandidateReason, suggestedReasons } from '../src/shared/case-candidates.ts';
 import { formatCommentsPrompt } from '../src/shared/review.ts';
 import { CASE_DECLINE, CASE_PROMPT_LEAD, CASE_SECTIONS, CaseService, PENDING_RETRY_MS, caseIdFromPath, formatCaseId, formatCasePrompt, nextCaseId, parseCaseId, parseSubmission, suggestPrecedents } from '../src/main/cases.ts';
 import { safeName, writeMemory } from '../src/main/memory-write.ts';
@@ -20,9 +20,51 @@ const mkTask = (over = {}) => ({
   status: 'done', note: '', startedAt: 1_000_000, endedAt: 1_000_000 + 5 * MIN, steps: [], subs: [], source: 'desktop', project: { id: 'c:/work/demo', name: 'demo' },
   ...over,
 });
-const detect = (task, extra = {}) => detectCandidate({ task, agentMessages: 0, failures: 0, ...extra });
+// files 預設 1:舊測試關心的是各項門檻,不是有沒有改檔案;沒改檔案的情形在下面另外測
+const detect = (task, extra = {}) => detectCandidate({ task, agentMessages: 0, failures: 0, files: 1, ...extra });
 
 // ---- 候選偵測
+test('候選(較嚴的新規則):耗時、對話多沒改檔案不自動寫;失敗後成功與審查打回照舊自動', () => {
+  const slow = mkTask({ endedAt: 1_000_000 + 45 * MIN });
+  assert.deepEqual(detect(slow, { files: 0 }), []);
+  assert.equal(detect(slow, { files: 2 }).length, 1);
+  assert.deepEqual(detect(mkTask(), { files: 0, agentMessages: 20 }), []);
+  assert.match(detect(mkTask(), { files: 0, failures: 1 })[0], /失敗 1 次/);
+  const prompt = formatCommentsPrompt({ title: '原本的任務', comments: [{ path: null, row: null, side: null, line: null, text: '請補測試' }], files: [] });
+  assert.match(detect(mkTask({ title: prompt.replace(/\s+/g, ' ').trim().slice(0, 200) }), { files: 0 })[0], /審查被打回/);
+  // 沒有 files 欄位視為沒改檔案
+  assert.deepEqual(detectCandidate({ task: slow, agentMessages: 0, failures: 0 }), []);
+});
+test('候選:legacy 開關還原舊規則(沒改檔案也自動)', () => {
+  const slow = mkTask({ endedAt: 1_000_000 + 45 * MIN });
+  assert.equal(detect(slow, { files: 0, legacy: true }).length, 1);
+  assert.equal(detect(mkTask(), { files: 0, legacy: true, agentMessages: 20 }).length, 1);
+});
+test('建議記成判例:舊規則會寫、新規則不寫的才建議', () => {
+  const slow = mkTask({ endedAt: 1_000_000 + 45 * MIN });
+  const base = { agentMessages: 0, failures: 0, files: 0 };
+  assert.match(suggestedReasons({ task: slow, ...base })[0], /45 分鐘/);
+  assert.match(suggestedReasons({ task: mkTask(), ...base, agentMessages: 20 })[0], /20 則/);
+  assert.deepEqual(suggestedReasons({ task: slow, ...base, files: 1 }), []);
+  assert.deepEqual(suggestedReasons({ task: slow, ...base, failures: 1 }), []);
+  assert.deepEqual(suggestedReasons({ task: slow, ...base, legacy: true }), []);
+  assert.deepEqual(suggestedReasons({ task: mkTask(), ...base }), []);
+  assert.deepEqual(suggestedReasons({ task: mkTask({ endedAt: 1_000_000 + 45 * MIN, caseId: '2026-0001' }), ...base }), []);
+});
+test('自動請求:沒改檔案的長任務不送節點,任務打上建議;legacy 開關下照舊送', () => {
+  const s = setup();
+  const t = s.add({ endedAt: 1_000_000 + 45 * MIN });
+  s.factsOf.set(t.id, { agentMessages: 0, failures: 0, files: 0 });
+  const r = s.svc.onTaskEnded(t);
+  assert.equal(r.requested, false);
+  assert.equal(s.requests.length, 0);
+  assert.match(t.caseSuggested, /45 分鐘/);
+  const l = setup({ legacy: true });
+  const t2 = l.add({ endedAt: 1_000_000 + 45 * MIN });
+  l.factsOf.set(t2.id, { agentMessages: 0, failures: 0, files: 0 });
+  assert.equal(l.svc.onTaskEnded(t2).requested, true);
+  assert.equal(t2.caseSuggested, undefined);
+});
 test('候選:耗時超過 30 分鐘才算(剛好 30 分鐘不算)', () => {
   assert.equal(CASE_MIN_MINUTES, 30);
   assert.deepEqual(detect(mkTask({ endedAt: 1_000_000 + 30 * MIN })), []);
@@ -102,7 +144,9 @@ function setup(opts = {}) {
     task: id => tasks.get(id),
     agent: id => agents.get(id),
     changedFiles: async id => files.get(id) ?? [],
-    facts: t => factsOf.get(t.id) ?? { agentMessages: 0, failures: 0 },
+    facts: t => factsOf.get(t.id) ?? { agentMessages: 0, failures: 0, files: 1 },
+    ...(opts.legacy ? { legacyTriggers: () => true } : {}),
+    suggested: suggestedReasons,
     request: (agentId, text) => { if (opts.requestThrows) throw new Error('佇列已滿'); requests.push({ agentId, text }); },
     patchTask: (id, patch) => { const t = tasks.get(id); if (!t) return; Object.assign(t, patch); if (patch.casePending === false) delete t.casePending; },
     detect: detectCandidate,
