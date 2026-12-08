@@ -26,7 +26,7 @@ import { normalizePath, projectKindFromPath, projectOf } from './project';
 import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
-import { excludeSuspectSpend } from '../shared/spend-suspect';
+import { addTaskCost, excludeSuspectSpend, suspectCumulative } from '../shared/spend-suspect';
 import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
@@ -334,12 +334,23 @@ export class Core {
     return this.current.get(agentId);
   }
 
+  /** 儲存的疑似累計任務(修正前的舊紀錄,集合不會再增加);依週起點快取,啟動後每週只讀一次資料庫。 */
+  private suspectCache: { from: string; tasks: TaskInfo[] } | null = null;
+
   /** 每日花費,扣掉修正前紀錄裡疑似累計值的任務(白板 #138;資料表裡的原始紀錄不改)。 */
   private spendExcludingSuspects(from: string): SpendRow[] {
     const since = new Date(`${from}T00:00:00`).getTime() - 86400_000;
-    const byId = new Map<string, TaskInfo>();
-    try { for (const t of this.store.loadTasksForStats(since, 100000)) byId.set(t.id, t); } catch { /* 讀不到就不扣 */ }
-    for (const t of this.tasks.values()) if (t.startedAt >= since) byId.set(t.id, t);
+    if (this.suspectCache?.from !== from) {
+      let stored: TaskInfo[] = [];
+      try { stored = this.store.loadTasksForStats(since, 100000).filter(t => suspectCumulative(t)); } catch { /* 讀不到就不扣 */ }
+      this.suspectCache = { from, tasks: stored };
+    }
+    // 記憶體裡的任務以最新狀態為準(升級前就在跑的任務花費還會增加),取代快取裡同 id 的那筆
+    const byId = new Map<string, TaskInfo>(this.suspectCache.tasks.map(t => [t.id, t]));
+    for (const t of this.tasks.values()) {
+      if (t.startedAt < since) continue;
+      if (suspectCumulative(t)) byId.set(t.id, t); else byId.delete(t.id);
+    }
     return excludeSuspectSpend(this.store.spendSince(from), [...byId.values()], localDate);
   }
 
@@ -1704,7 +1715,7 @@ ${text}
       this.scheduleDashboard();
       const task = this.tasks.get(this.current.get(agent.id) ?? '') ?? [...this.tasks.values()].filter(t => t.agentId === agent.id).sort((a, b) => b.startedAt - a.startedAt)[0];
       if (task) {
-        task.cost = { tokens: (task.cost?.tokens ?? 0) + add.tokens, usd: (task.cost?.usd ?? 0) + add.usd, settled: true };
+        task.cost = addTaskCost(task.cost, add);
         this.pushTask(task);
       }
       if (!e.context) this.broadcast({ agent: { ...agent } });

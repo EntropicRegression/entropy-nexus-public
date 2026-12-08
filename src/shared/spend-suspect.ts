@@ -46,3 +46,12 @@ export function excludeSuspectSpend<R extends SpendKeyRow>(rows: R[], tasks: Arr
     return c ? { ...r, tokens: Math.max(0, r.tokens - c.tokens), usd: Math.max(0, r.usd - c.usd) } : r;
   });
 }
+
+/**
+ * 把一筆回合花費加進任務的花費。只有任務原本沒有花費、或原本就是修正後記帳(settled)時才標 settled;
+ * 升級前就在跑的任務已帶未 settled 的(可能是累計值的)花費,加了新的也維持未標記,疑似判定照舊,不會被漂白。
+ */
+export function addTaskCost(prev: TaskCost | undefined, add: Spent): TaskCost {
+  const clean = !prev || prev.settled === true;
+  return { tokens: (prev?.tokens ?? 0) + add.tokens, usd: (prev?.usd ?? 0) + add.usd, ...(clean ? { settled: true } : {}) };
+}

@@ -1,7 +1,7 @@
 // 驗收:修正前花費紀錄的「疑似累計」判斷與排除(白板 #138,src/shared/spend-suspect.ts、node-stats、儀表花費)。
 // 用法:node --no-warnings tests/spend-suspect.test.mjs
 import assert from 'node:assert/strict';
-import { suspectCumulative, excludeSuspectSpend, SUSPECT_CLAUDE_USD, SUSPECT_CUMULATIVE_TOKENS } from '../src/shared/spend-suspect.ts';
+import { addTaskCost, suspectCumulative, excludeSuspectSpend, SUSPECT_CLAUDE_USD, SUSPECT_CUMULATIVE_TOKENS } from '../src/shared/spend-suspect.ts';
 import { computeNodeStats } from '../src/shared/node-stats.ts';
 
 let passed = 0;
@@ -54,6 +54,14 @@ test('儀表花費:依日期、後台、節點扣掉疑似累計任務,不低於
   assert.deepEqual(out.map(r => [r.tokens, r.usd]), [[1000, 10], [500, 1], [0, 0]]);
   assert.equal(rows[0].usd, 170);
   assert.equal(excludeSuspectSpend(rows, [], D), rows);
+});
+
+test('addTaskCost:新任務與已 settled 的任務維持 settled;升級前的未標記花費不被漂白', () => {
+  assert.deepEqual(addTaskCost(undefined, { tokens: 5, usd: 1 }), { tokens: 5, usd: 1, settled: true });
+  assert.deepEqual(addTaskCost({ tokens: 5, usd: 1, settled: true }, { tokens: 5, usd: 1 }), { tokens: 10, usd: 2, settled: true });
+  const old = addTaskCost({ tokens: 0, usd: 160 }, { tokens: 100, usd: 0.1 });
+  assert.equal(old.settled, undefined);
+  assert.equal(suspectCumulative({ backend: 'claude', cost: old }), true);
 });
 
 console.log(`${passed} 項通過`);
