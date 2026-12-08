@@ -486,7 +486,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
-  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
+  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
   const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
@@ -504,6 +504,11 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
         {opts && (
           <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
             <input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點
+          </label>
+        )}
+        {opts && (
+          <label className="bd-option" title="預設:任務耗時超過 30 分鐘、或節點回覆至少 15 則,還要真的改了檔案(或中途失敗後成功)才自動請節點寫判例,其餘改在任務卡顯示「建議記成判例」。開啟時回到舊規則:只憑耗時或回覆數就自動請節點寫。">
+            <input type="checkbox" checked={opts.caseLegacy} onChange={e => setOptions({ caseLegacy: e.target.checked })} />判例沿用舊的自動觸發規則
           </label>
         )}
         {opts && (

@@ -26,6 +26,10 @@ export interface CandidateInput {
   /** 覆寫門檻(測試與 NEXUS_CASE_MIN_MINUTES 用);省略時用預設常數。 */
   minMinutes?: number;
   minMessages?: number;
+  /** 任務實際改了幾個檔案(task.changes.files);省略當作 0。 */
+  files?: number;
+  /** true 時沿用舊規則:耗時與對話回合多不需要真的改檔案(設定裡的開關)。 */
+  legacy?: boolean;
 }
 
 /** 任務不適合當候選的原因;null 表示可以進一步判斷。 */
@@ -39,15 +43,44 @@ export function notCandidateReason(task: CandidateInput['task']): string | null 
   return null;
 }
 
-/** 候選的理由(中文,會寫進請節點撰寫的提示詞);空陣列表示不是候選。 */
+/** 各項理由;weak 的兩項(耗時、對話回合多)只憑時間與話量,沒有改檔案時不足以自動請節點寫。 */
+function collectReasons(input: CandidateInput): Array<{ text: string; weak: boolean }> {
+  const { task } = input;
+  const out: Array<{ text: string; weak: boolean }> = [];
+  const minutes = ((task.endedAt as number) - task.startedAt) / 60000;
+  if (minutes > (input.minMinutes ?? CASE_MIN_MINUTES)) out.push({ text: `耗時約 ${Math.round(minutes)} 分鐘`, weak: true });
+  if (input.failures > 0) out.push({ text: `中途失敗 ${input.failures} 次後才成功`, weak: false });
+  if (REVIEW_RESEND.test(task.title)) out.push({ text: '審查被打回後修好', weak: false });
+  if (input.agentMessages >= (input.minMessages ?? CASE_MIN_AGENT_MESSAGES)) out.push({ text: `對話回合多(${input.agentMessages} 則)`, weak: true });
+  return out;
+}
+
+/**
+ * 候選的理由(中文,會寫進請節點撰寫的提示詞);空陣列表示不會自動請節點寫。
+ * 預設(較嚴):耗時、對話回合多還要真的改了檔案才算;失敗後成功、審查被打回後修好照舊自動。
+ * legacy 為 true 時回到舊規則。要不要寫仍由節點自己判斷,這裡只決定「自動送不送去問它」。
+ */
 export function detectCandidate(input: CandidateInput): string[] {
   if (notCandidateReason(input.task) !== null) return [];
-  const { task } = input;
-  const reasons: string[] = [];
-  const minutes = ((task.endedAt as number) - task.startedAt) / 60000;
-  if (minutes > (input.minMinutes ?? CASE_MIN_MINUTES)) reasons.push(`耗時約 ${Math.round(minutes)} 分鐘`);
-  if (input.failures > 0) reasons.push(`中途失敗 ${input.failures} 次後才成功`);
-  if (REVIEW_RESEND.test(task.title)) reasons.push('審查被打回後修好');
-  if (input.agentMessages >= (input.minMessages ?? CASE_MIN_AGENT_MESSAGES)) reasons.push(`對話回合多(${input.agentMessages} 則)`);
-  return reasons;
+  const touched = (input.files ?? 0) > 0;
+  return collectReasons(input).filter(r => input.legacy || !r.weak || touched).map(r => r.text);
+}
+
+/** 舊規則會自動寫、新規則不再自動寫的理由:任務卡改顯示「建議記成判例」,由使用者決定要不要記。 */
+export function suggestedReasons(input: CandidateInput): string[] {
+  if (notCandidateReason(input.task) !== null) return [];
+  if (input.legacy || (input.files ?? 0) > 0) return [];
+  const rs = collectReasons(input);
+  // 只要還有強理由,任務本來就會自動送去,不需要再建議
+  if (rs.some(r => !r.weak)) return [];
+  return rs.map(r => r.text);
+}
+
+/**
+ * 任務改了幾個檔案:結束快照算完的 git 任務用快照的數字;changes 是 null(快照逾時、大資料夾、模擬節點)、
+ * 非 git 或還沒算完時,取快照數字與事件推得的檔案數較大者,避免真的改過檔的任務被當成沒改。
+ */
+export function caseFileCount(changes: { git: boolean; end: string | null; files: number } | null | undefined, eventFiles: number): number {
+  if (changes && changes.git && changes.end !== null) return changes.files;
+  return Math.max(changes?.files ?? 0, eventFiles);
 }

@@ -219,6 +219,8 @@ export interface TaskInfo {
   caseId?: string;
   /** 已請承辦節點撰寫判例、還在等它提交。 */
   casePending?: boolean;
+  /** 舊規則會自動寫成判例、新規則改為建議的理由(任務卡顯示「建議記成判例」);沒有值表示沒有建議。 */
+  caseSuggested?: string;
 }
 export type TaskVerdict = 'accepted' | 'rejected' | null;
 
@@ -718,7 +720,7 @@ export interface SpeechClipSet { character: string; counts: Partial<Record<Speec
 /** 來電設定(白板 #83,src/main/call-ring.ts 的 RingSettings)。 */
 export interface RingSettingsView { chiefAllowed: boolean; dnd: { enabled: boolean; start: string; end: string }; perHour: number; prepareSec: number }
 
-export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean }
+export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean; /** 判例:還原舊的自動觸發規則(耗時、對話多不需要改檔案)。 */ caseLegacy: boolean }
 
 export interface NexusApi {
   /**
@@ -935,7 +937,7 @@ export interface NexusApi {
   /** 「打給手機」測試:響給前景開著 App 的手機;沒有就改用桌面通知。 */
   ringTest(): Promise<{ status: 'preparing' | 'merged' | 'fallback'; ringId?: string; message: string }>;
   /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
-  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }): Promise<BoardOptions>;
+  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }): Promise<BoardOptions>;
   /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
   boardTest?(action: string, args?: Record<string, unknown>): Promise<unknown>;
   onUpdate(cb: (u: Update) => void): () => void;

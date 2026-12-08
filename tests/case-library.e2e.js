@@ -68,9 +68,16 @@
     ok(!afterCase.caseId && !afterCase.casePending, '判例請求本身不會變成候選(沒有再請求第二次)', JSON.stringify(afterCase));
     ok((await caseTasks(A.id)).length === 1, '沒有連鎖的判例請求');
 
-    // ---- 耗時超過門檻
+    // ---- 耗時超過門檻但沒改檔案:不自動請節點寫,任務打上「建議記成判例」
     const t2 = await run(A.id, '〔測試執行:2500〕長時間任務');
-    ok((await withCase(t2.id)).caseId === caseId(3), '耗時超過門檻的任務也請節點寫判例(0003)');
+    const t2s = await until('任務帶建議', async () => { const t = await task(t2.id); return t.caseSuggested ? t : null; }, 10000);
+    await wait(2500);
+    const t2b0 = await task(t2.id);
+    ok(t2s.caseSuggested.includes('分鐘') && !t2b0.caseId && !t2b0.casePending && (await caseTasks(A.id)).length === 1, '只有耗時、沒改檔案的任務不自動請節點寫,改為建議', JSON.stringify(t2b0));
+
+    // ---- 中途失敗後才成功(第二份自動判例)
+    const t2b = await run(A.id, '〔測試中途出錯〕第二件');
+    ok((await withCase(t2b.id)).caseId === caseId(3), '失敗後成功的任務請節點寫判例(0003)');
     await until('第二份判例請求結束', async () => (await caseTasks(A.id)).length === 2 && (await caseTasks(A.id))[1].endedAt !== null);
     await idle(A.id);
 
@@ -104,10 +111,11 @@
 
     // ---- 任務面板:案號標籤與按鈕
     // 用任務的完整標題精確比對:判例請求的提示詞會引用原任務的標題,用「包含」會找到判例請求那張卡
-    const titleOf = { '登入逾時問題': t1.title, '快速任務': q.title };
+    const titleOf = { '登入逾時問題': t1.title, '快速任務': q.title, '長時間任務': t2.title };
     const card = key => [...document.querySelectorAll('.tasks-list .task')].find(el => el.querySelector('.task-title')?.textContent === (titleOf[key] ?? key));
     ok(await until('任務卡出現案號標籤', () => card('登入逾時問題')?.querySelector('.task-case')?.textContent.includes(`判例 ${caseId(2)}`), 10000), '任務卡顯示「判例 案號」標籤', card('登入逾時問題')?.textContent);
     ok(/未確認/.test(card('登入逾時問題')?.querySelector('.task-case')?.textContent ?? ''), '標籤顯示狀態未確認');
+    ok(card('長時間任務')?.querySelector('.task-case-btn')?.textContent === '建議記成判例', '沒改檔案的長任務任務卡顯示「建議記成判例」徽章', card('長時間任務')?.textContent);
     ok(Boolean(card('快速任務')?.querySelector('.task-case-btn')) && !card('登入逾時問題')?.querySelector('.task-case-btn'), '沒有判例的已結束任務有「記下這個解法」按鈕,有判例的沒有');
     ok(card('快速任務')?.querySelector('.task-case-btn')?.textContent === '記下這個解法', '按鈕文字');
     card('快速任務').querySelector('.task-case-btn').click();

@@ -658,6 +658,7 @@ a.md-link.md-web:hover, a.md-link.md-web:focus-visible { background: rgba(63, 21
 .task-verdict-btn { padding: 0 7px; font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line); cursor: pointer; }
 .task-verdict-btn:hover { color: var(--text); border-color: var(--dim); }
 .task-verdict-btn.v-accepted.on { color: var(--ok, #6fe08d); border-color: var(--ok, #6fe08d); }
+.task-verdict-btn.task-case-btn.suggested { color: var(--accent); border-color: var(--accent); }
 .task-verdict-btn.v-rejected.on { color: var(--bad); border-color: var(--bad); }
 .task-verdict { flex-wrap: wrap; align-items: center; }
 .task-case { font: 11px var(--mono); color: var(--accent, #7aa2f7); border: 1px solid var(--line); padding: 0 7px; }
