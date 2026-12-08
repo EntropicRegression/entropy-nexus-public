@@ -11,7 +11,7 @@ const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
 // ---- 假的核心 ----
-function rig() {
+function rig(extra = {}) {
   const db = new Map(), settings = new Map(), queued = [], cancelled = [], updates = [], tasks = new Map();
   let full = false;
   let t = 1000;
@@ -33,6 +33,7 @@ function rig() {
     cancelQueued: (agentId, queuedId) => { cancelled.push(queuedId); svc.queueCancelled(queuedId); },
     broadcast: u => updates.push(u),
     now: () => (t += 10),
+    ...extra,
   });
   return { svc, db, settings, queued, cancelled, updates, agents, tasks, setFull: v => { full = v; } };
 }
@@ -245,6 +246,37 @@ test('修改時值沒變不記紀錄', async () => {
   assert.equal(svc.get(a.id).log.length, n);
   svc.update(a.id, { priority: 'high' });
   assert.equal(svc.get(a.id).log.length, n + 1);
+});
+
+test('派給休眠節點:呼叫自動喚醒並寫進紀錄;沒喚醒時寫進最新回報;退回時保留退回意見(白板 #128)', async () => {
+  const calls = [];
+  let answer = { woke: true, text: '承辦節點「Hagemi」在休眠,已自動喚醒,醒來後開工。' };
+  const { svc } = rig({ autoWake: (id, actor) => { calls.push([id, actor.kind]); const a = id === 'a2' ? answer : null; if (a === 'throw') throw new Error('x'); return a; } });
+  const a = await svc.create({ projectId: 'c:/lobby', title: '喚醒測試' });
+  const woke = svc.assign(a.id, 'a2');
+  assert.deepEqual(calls.at(-1), ['a2', 'user']);
+  assert.equal(woke.status, 'assigned');
+  assert.match(woke.log.at(-1).text, /已自動喚醒/);
+  assert.equal(woke.lastReport, '', '喚醒成功不改最新回報');
+  // 待命的節點:不喚醒、不多寫紀錄
+  const b = await svc.create({ projectId: 'c:/p/anima', title: '待命節點' });
+  const n = svc.assign(b.id, 'a1');
+  assert.equal(n.log.at(-1).kind, 'assigned');
+  // 沒喚醒:原因寫進紀錄與最新回報
+  answer = { woke: false, text: '承辦節點「Hagemi」在休眠,沒有自動喚醒:使用者鎖定了這個節點的休眠。' };
+  const c = await svc.create({ projectId: 'c:/lobby', title: '鎖定' });
+  const locked = svc.assign(c.id, 'a2', { kind: 'chief', id: 'h', name: 'Hestia' });
+  assert.deepEqual(calls.at(-1), ['a2', 'chief']);
+  assert.equal(locked.status, 'assigned');
+  assert.match(locked.lastReport, /沒有自動喚醒:使用者鎖定/);
+  // 退回:最新回報保留退回意見
+  const r = svc.assign(c.id, 'a2', undefined, { reject: '補測試' });
+  assert.match(r.lastReport, /退回意見:補測試/);
+  assert.match(r.log.at(-1).text, /沒有自動喚醒/);
+  // 喚醒丟錯不影響派出
+  answer = 'throw';
+  const d = await svc.create({ projectId: 'c:/lobby', title: '丟錯' });
+  assert.equal(svc.assign(d.id, 'a2').status, 'assigned');
 });
 
 test('純函式:等你處理、同時進行、排序、輸入整理', () => {

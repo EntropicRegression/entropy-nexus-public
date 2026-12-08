@@ -99,6 +99,8 @@ export interface AgentInfo {
   queued: QueuedPrompt[];
   /** 佇列暫停的原因(例如回合出錯、被中斷、達到額度上限);null 表示沒有暫停。 */
   queuePaused: string | null;
+  /** 使用者鎖定休眠(白板 #128):白板派工不會自動喚醒,總管也不能用 node_power 喚醒;使用者自己按喚醒不受影響。沒有值等於 false。 */
+  sleepLock?: boolean;
 }
 
 /** 排在節點佇列裡、還沒送出的一句指令。 */
@@ -765,7 +767,7 @@ export interface NexusApi {
    */
   send(id: string, text: string, images?: string[]): Promise<void>;
   /** 修改節點的名稱、角色、模型或權限模式。換模型或權限模式會重新啟動 session(對話內容保留)。 */
-  updateAgent(id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode }): Promise<AgentInfo>;
+  updateAgent(id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode; sleepLock?: boolean }): Promise<AgentInfo>;
   pickFiles(): Promise<string[]>;
   /** 把剪貼簿貼上的圖片存成暫存檔(只收圖片、有大小上限),回傳檔案路徑。 */
   savePastedImage(mime: string, data: ArrayBuffer): Promise<string>;
