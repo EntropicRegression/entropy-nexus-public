@@ -590,7 +590,7 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
   const sameDir = cwd.trim() ? agents.filter(a => !a.parentId && norm(a.cwd) === norm(cwd)) : [];
   const create = async () => {
     try {
-      const made = await window.nexus.createAgent({ isolate, name, character, model, backend, cwd, permissionMode: cap?.approvals === false ? 'ask' : mode, ...(chief ? { chief: true } : {}) });
+      const made = await window.nexus.createAgent({ isolate, name, character, model, backend, cwd, permissionMode: mode, ...(chief ? { chief: true } : {}) });
       // 接回封存的記憶失敗不影響節點建立
       if (archive && attach) await window.nexus.attachMemoryArchive(made.id, archive.path).catch(() => null);
       onDone();
@@ -660,7 +660,16 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
       </label>
       {sameDir.length > 0 && !isolate && <div className="form-warn">這個資料夾已有節點「{sameDir.map(a => a.name).join('、')}」。多個節點同時修改同一個資料夾會互相覆寫,變更檢視也會混在一起。</div>}
       {cap?.approvals === false
-        ? <label>權限模式<span className="note warn">這個後台不支援在視窗內授權,新增後不會詢問你。</span></label>
+        ? (
+          <label>呼叫節點與開會
+            <select value={mode} onChange={e => setMode(e.target.value as PermissionMode)}>
+              <option value="ask">每次詢問</option>
+              <option value="auto">自動(不先問你)</option>
+            </select>
+            <span className="note warn">這個後台不支援在視窗內授權:它自己的動作照「允許的工具」白名單,其餘自動拒絕。這裡只決定它呼叫其他節點或召開會議前要不要先問你。</span>
+            {chief && mode === 'auto' && <span className="note warn">總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。</span>}
+          </label>
+        )
         : (
           <label>權限模式
             <select value={mode} onChange={e => setMode(e.target.value as PermissionMode)}>

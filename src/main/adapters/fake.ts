@@ -56,7 +56,8 @@ export class FakeAdapter implements Adapter {
       available: true,
       simulated: true,
       version: null,
-      approvals: true,
+      // 測試用:NEXUS_FAKE_NO_APPROVALS 列出的後台(逗號分隔)扮演不能在視窗內授權的後台(例如無視窗模式的 Antigravity)
+      approvals: !(process.env.NEXUS_FAKE_NO_APPROVALS ?? '').split(',').includes(this.backend),
       interrupt: true,
       resume: true,
       fork: true,

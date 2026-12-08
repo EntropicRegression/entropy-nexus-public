@@ -33,6 +33,13 @@
     log(hb.some(e => e.type === 'message' && e.role === 'user' && e.text.startsWith('(主控台:這則指令來自節點「Alpha」(Claude Code)') && e.text.includes('請幫我看一下這段設計。')) ? '通過' : '不符', '被呼叫的節點註明是誰呼叫的');
     log(seen.some(s => s.startsWith('Beta:允許:awaiting')) && seen.some(s => s.startsWith('Beta:拒絕')) ? '通過' : '不符', '每次詢問的節點要經過授權,且顯示在待授權');
     log(!seen.some(s => s.startsWith('Alpha:')) ? '通過' : '不符', '自動模式的節點不問');
+    // Gamma 扮演不能在視窗內授權的後台(interop.sh 設 NEXUS_FAKE_NO_APPROVALS=antigravity):權限模式只管呼叫節點與開會,可以切換、不重新啟動
+    const notes = async () => (await window.nexus.getHistory(C.id)).filter(e => e.type === 'note').map(e => e.text);
+    const n0 = (await notes()).length;
+    const upd = await window.nexus.updateAgent(C.id, { permissionMode: 'auto' });
+    await wait(800);
+    const added = (await notes()).slice(n0);
+    log(upd.permissionMode === 'auto' && added.some(t => t.includes('呼叫節點與開會改為「自動')) && !added.some(t => t.includes('重新啟動')) ? '通過' : '不符', '不能在視窗內授權的後台可以把呼叫節點改成自動,不重新啟動', JSON.stringify(added));
     log(done ? '主控台端結束' : '等不到用戶端回報');
   } catch (err) {
     log('失敗', err.message);

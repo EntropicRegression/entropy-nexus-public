@@ -1379,8 +1379,11 @@ ${text}
     if (patch.permissionMode !== undefined && patch.permissionMode !== 'ask' && patch.permissionMode !== 'auto') throw new Error('不正確的權限模式');
     const mode = patch.permissionMode ?? agent.permissionMode;
     const modeChanged = mode !== agent.permissionMode;
-    if (modeChanged && this.capabilities.get(agent.backend)?.approvals === false) throw new Error(`${BACKEND_LABEL[agent.backend]} 在主控台不支援在視窗內授權,切換權限模式沒有作用。`);
-    if ((modelChanged || modeChanged) && (BUSY.has(agent.state) || agent.terminal)) throw new Error(`節點還在執行或在終端機模式,等它停下來再換${modelChanged ? '模型' : '權限模式'}。`);
+    // 不能在視窗內授權的後台(無視窗模式的 Antigravity)自己的動作照白名單,不看權限模式;權限模式只決定它呼叫節點、開會前要不要先問使用者,
+    // 所以切換時不必停下節點,也不必重新啟動 session
+    const interopOnly = this.capabilities.get(agent.backend)?.approvals === false;
+    const restart = modelChanged || (modeChanged && !interopOnly);
+    if (restart && (BUSY.has(agent.state) || agent.terminal)) throw new Error(`節點還在執行或在終端機模式,等它停下來再換${modelChanged ? '模型' : '權限模式'}。`);
     if (patch.name !== undefined && patch.name.trim() && patch.name.trim() !== agent.name) { agent.name = patch.name.trim(); this.addNotice(id, 'name'); }
     if (patch.character !== undefined && patch.character !== agent.character) {
       // 新舊角色都沒有角色卡時只是換立繪,不必通知 agent
@@ -1396,8 +1399,8 @@ ${text}
       if (t.agentId === id && (t.agentName !== agent.name || t.model !== agent.model)) { t.agentName = agent.name; if (t.endedAt === null) t.model = agent.model; this.pushTask(t); }
     }
     this.broadcast({ agent: { ...agent } });
-    if (modeChanged) this.onAdapterEvent(id, { type: 'note', text: `權限模式改為「${mode === 'auto' ? '自動執行' : '每次詢問'}」。` });
-    if ((modelChanged || modeChanged) && this.sessions.has(id)) {
+    if (modeChanged) this.onAdapterEvent(id, { type: 'note', text: interopOnly ? `呼叫節點與開會改為「${mode === 'auto' ? '自動(不先問你)' : '每次詢問'}」。` : `權限模式改為「${mode === 'auto' ? '自動執行' : '每次詢問'}」。` });
+    if (restart && this.sessions.has(id)) {
       await this.stopSession(id);
       this.onAdapterEvent(id, { type: 'note', text: modelChanged ? `模型改為 ${agent.model || '預設'},重新啟動 session。` : '重新啟動 session 套用新的權限模式,對話內容保留。' });
       this.onAdapterEvent(id, { type: 'state', state: 'planning', detail: '續接中' });
