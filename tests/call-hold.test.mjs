@@ -350,5 +350,52 @@ test('保險:來電的預約超過上限(7 分鐘)由 sweep 放掉,不讓總管�
   assert.equal(r.svc.heldBy('chief'), null);
 });
 
+test('通話中的後續通知(白板 #96):總管回完才送、回覆照樣交給語音;使用者仍可說一次;掛斷時沒送的改走佇列', async () => {
+  const replies = [], fallback = [];
+  let reply = '好的,已經請 Imare 處理。';
+  const r = rig({ replyOf: () => reply, replied: (callId, agentId, text) => replies.push(text), fallback: (id, text) => fallback.push(text) });
+  r.svc.dial(CALL, 'dev1');
+  assert.equal(r.svc.followUpOpen('chief'), true);
+  assert.equal(r.svc.followUpOpen('other'), false);
+  assert.equal(r.svc.followUp('other', 'x'), false, '不是通話中的節點不收');
+  const s = await r.svc.say(CALL, 'dev1', '請 Imare 修遮罩');
+  // 總管還在回(talking):通知先排著
+  assert.equal(r.svc.followUp('chief', '(主控台:節點回報。)Imare 完成了'), true);
+  assert.equal(r.sent.length, 1, '回合中不插送');
+  r.ended.add(s.taskId); reply = '好的,已經請 Imare 處理。';
+  r.svc.taskEnded(s.taskId);
+  await new Promise(res => setImmediate(res));
+  assert.equal(r.sent.length, 2, '回完上一段就接著送通知');
+  assert.match(r.sent[1].text, /Imare 完成了/);
+  assert.equal(r.sent[1].callId, CALL, '用通話身分送(回覆會用語音念)');
+  reply = 'Imare finished the mask fix.';
+  r.ended.add('task2');
+  r.svc.taskEnded('task2');
+  assert.equal(r.svc.status(CALL, 'dev1').reply, 'Imare finished the mask fix.', '手機查得到新的回覆');
+  assert.deepEqual(replies, ['好的,已經請 Imare 處理。', 'Imare finished the mask fix.'], '兩段回覆都交給語音合成');
+  await assert.rejects(r.svc.say(CALL, 'dev1', '再說一次'), /只能說一次/, '使用者一通仍只能說一次');
+  // 使用者還沒說話時收到通知:先排著(不擋使用者那一次說話,手機也要說過話才念回覆),使用者說完、總管回完再處理
+  const x = rig({ replyOf: () => 'ok' });
+  x.svc.dial(CALL2, 'dev1');
+  x.svc.followUp('chief', '白板更新');
+  await new Promise(res => setImmediate(res));
+  assert.equal(x.sent.length, 0, '使用者還沒說話:通知先排著');
+  const xs = await x.svc.say(CALL2, 'dev1', '我想問進度');
+  assert.equal(x.sent[0].text, '我想問進度', '使用者那一次說話照常');
+  x.ended.add(xs.taskId); x.svc.taskEnded(xs.taskId);
+  await new Promise(res => setImmediate(res));
+  assert.equal(x.sent.length, 2);
+  assert.equal(x.sent[1].text, '白板更新', '回完才處理通知');
+  assert.equal((await x.svc.say(CALL2, 'dev1', '我想問進度')).taskId, xs.taskId, '重送同一段話回使用者那一段的任務');
+  // 掛斷時還沒送的通知改走一般佇列
+  const y = rig({ fallback: (id, text) => fallback.push(text) });
+  y.svc.dial(CALL, 'dev1');
+  const t = await y.svc.say(CALL, 'dev1', '幫我看白板');
+  y.svc.followUp('chief', '沒送到的通知');
+  y.ended.add(t.taskId);
+  await y.svc.hangup(CALL, 'dev1');
+  assert.ok(fallback.includes('沒送到的通知'), '掛斷後改走佇列');
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);

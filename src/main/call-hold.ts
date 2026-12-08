@@ -32,6 +32,8 @@ export interface CallDeps {
   changed(view: CallView | null, released: boolean): void;
   /** 這通電話的回合結束、記下回覆時(角色語音在背景開始合成)。 */
   replied?(callId: string, agentId: string, reply: string): void;
+  /** 掛斷時沒送進通話的通知,改走一般的佇列。 */
+  fallback?(agentId: string, text: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
 }
@@ -41,6 +43,10 @@ interface CallHold {
   taskId: string | null; reply: string | null; lastSeen: number; startedAt: number;
   /** 正在送出的 say(掛斷要等它有結果,才知道有沒有開出任務要停)。 */
   saying: Promise<unknown> | null;
+  /** 通話中要讓總管接著處理的通知(節點回報、白板更新);總管回完上一段才送,回覆照樣念給手機。 */
+  followUps: string[];
+  /** 使用者那一段話開出的任務(重送同一段話時回這個,不會回成後續通知的任務)。 */
+  sayTaskId: string | null;
   /** 這通電話說過的那段話(手機重送同一段時回原本的任務,不當成第二次)。 */
   said: string | null;
   /** 進行中的掛斷;重複掛斷等同一個結果。 */
@@ -158,7 +164,7 @@ export class CallHolds {
     // 撥號接手來電的預約(預約期間排隊的指令要等這通電話掛斷才送)
     if (r) this.reserved = null;
     const now = this.now();
-    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null, said: null, endReason: null };
+    this.hold = { callId, agentId: a.id, deviceId, phase: a.state === 'sleeping' ? 'waking' : 'ready', taskId: null, reply: null, lastSeen: now, startedAt: now, saying: null, ending: null, said: null, endReason: null, followUps: [], sayTaskId: null };
     this.d.note(a.id, `手機「${this.d.deviceName(deviceId)}」撥號給總管,通話期間其他指令會先排隊。`);
     if (a.state === 'sleeping') {
       // 休眠中的總管直接喚醒接聽(使用者 2026-12-05 裁示);回到待命後由 agentState 改成 ready
@@ -184,12 +190,13 @@ export class CallHolds {
     if (!body) throw new Error('沒有內容');
     // 手機沒收到回應而重送同一段話:回原本的任務(送出還在路上就等它)
     if (h.said === body) {
-      if (h.taskId) return { taskId: h.taskId };
-      if (h.saying) { await h.saying; if (h.taskId) return { taskId: h.taskId }; }
+      if (h.sayTaskId) return { taskId: h.sayTaskId };
+      if (h.saying) { await h.saying; if (h.sayTaskId) return { taskId: h.sayTaskId }; }
     }
     if (h.phase === 'waking') throw new Error('總管還在醒來,請稍候');
     if (h.phase !== 'ready') throw new Error(h.phase === 'ending' ? '這通電話正在掛斷' : '總管還在回覆上一段');
-    if (h.taskId) throw new Error('第一階段一通電話只能說一次,請掛斷後再撥');
+    // 使用者這一通只能說一次(第一階段);總管自己接著處理通知的回合不算
+    if (h.said) throw new Error('第一階段一通電話只能說一次,請掛斷後再撥');
     h.phase = 'talking';
     h.said = body;
     this.emit();
@@ -200,13 +207,14 @@ export class CallHolds {
       if (this.hold === h) {
         // 掛斷中的 hangup 會等 saying,再負責停下這個任務
         h.taskId = taskId;
+        h.sayTaskId = taskId;
         // 回合在送出回來之前就結束了(taskEnded 那時還不知道 taskId)
         if (h.phase === 'talking' && this.d.taskEnded(taskId)) this.taskEnded(taskId);
       } else this.d.interrupt(h.agentId);
       return { taskId };
     } catch (e) {
-      if (this.hold === h && !h.taskId) h.said = null;
-      if (this.hold === h && h.phase === 'talking') { h.phase = 'ready'; this.emit(); }
+      if (this.hold === h && !h.sayTaskId) h.said = null;
+      if (this.hold === h && h.phase === 'talking') { h.phase = 'ready'; this.emit(); void this.runFollowUp(h); }
       throw e;
     } finally {
       h.saying = null;
@@ -256,7 +264,7 @@ export class CallHolds {
       return;
     }
     if (h.phase !== 'waking') return;
-    if (state === 'idle') { h.phase = 'ready'; this.emit(); }
+    if (state === 'idle') { h.phase = 'ready'; this.emit(); void this.runFollowUp(h); }
     // 喚醒途中出錯:不能當成可以說話(送出去也會失敗),結束這通並告訴手機原因
     else if (state === 'error') this.endNow(h, '總管喚醒後出錯,請在電腦上看一下');
   }
@@ -277,6 +285,54 @@ export class CallHolds {
     h.phase = 'ready';
     this.emit();
     if (h.reply) { try { this.d.replied?.(h.callId, h.agentId, h.reply); } catch { /* 語音合成的問題不影響通話 */ } }
+    // 回合中累積的通知(節點回報、白板更新):接著讓總管處理
+    void this.runFollowUp(h);
+  }
+
+  /** 這個節點正在通話,而且通知可以送進這通電話(還沒在掛斷)。 */
+  followUpOpen(agentId: string): boolean {
+    const h = this.hold;
+    return !!h && h.agentId === agentId && h.phase !== 'ending';
+  }
+
+  /**
+   * 通話中收到要總管處理的通知(白板更新、節點回報):放進這通電話,總管回完目前這段就接著處理,
+   * 回覆照樣用語音念給手機(白板 #96:通話中總管能自己接著做下一步並回報)。不是這通電話的節點時回傳 false。
+   */
+  followUp(agentId: string, text: string): boolean {
+    const h = this.hold;
+    if (!h || !this.followUpOpen(agentId)) return false;
+    h.followUps.push(String(text ?? '').slice(0, MAX_TEXT));
+    void this.runFollowUp(h);
+    return true;
+  }
+
+  /**
+   * 送出累積的通知。要等使用者這一通先說過話(手機只在說過話之後才念回覆,也不會擋到使用者那一次說話);
+   * 使用者還沒說話就掛斷時,release 會把通知改走一般佇列。
+   */
+  private async runFollowUp(h: CallHold): Promise<void> {
+    if (this.hold !== h || h.phase !== 'ready' || h.saying || !h.said || !h.followUps.length) return;
+    const texts = h.followUps.splice(0);
+    const body = texts.join('\n\n').slice(0, MAX_TEXT);
+    h.phase = 'talking';
+    // 新的回覆出來前先清掉上一段(手機看到的是「回覆中」,不會把舊的當新的)
+    h.reply = null;
+    this.emit();
+    const sending = this.d.send(h.agentId, body, h.callId);
+    h.saying = sending.catch(() => {});
+    try {
+      const taskId = await sending;
+      if (this.hold !== h) { this.d.interrupt(h.agentId); return; }
+      h.taskId = taskId;
+      if (h.phase === 'talking' && this.d.taskEnded(taskId)) this.taskEnded(taskId);
+    } catch {
+      // 送不進通話(例如總管剛好出錯):通知改走一般佇列,不要弄丟
+      for (const t of texts) { try { this.d.fallback?.(h.agentId, t); } catch { /* 送不出去就算了 */ } }
+      if (this.hold === h && h.phase === 'talking') { h.phase = 'ready'; this.emit(); }
+    } finally {
+      h.saying = null;
+    }
   }
 
   /**
@@ -325,6 +381,8 @@ export class CallHolds {
   private release(h: CallHold, stuck = false): void {
     if (this.hold !== h) return;
     this.hold = null;
+    // 掛斷時還沒送進通話的通知:改走一般的佇列,掛斷後照常交給總管
+    for (const t of h.followUps.splice(0)) { try { this.d.fallback?.(h.agentId, t); } catch { /* 送不出去就算了 */ } }
     this.ended.set(h.callId, { at: this.now(), agentId: h.agentId, deviceId: h.deviceId, reason: h.endReason ?? '已掛斷', stuck, reply: h.reply, said: h.said, taskId: h.taskId });
     this.d.note(h.agentId, '通話結束,排隊的指令繼續送出。');
     this.emit(true);

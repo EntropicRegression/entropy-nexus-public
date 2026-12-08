@@ -1,0 +1,16 @@
+// 驗收:節點回報的文字(白板 #96,src/main/interop.ts 的 reportText)。對方做完、呼叫者沒有接著等時補給呼叫者。
+// 用法:在 app 資料夾執行 node tests/interop-report.test.mjs(Node 22.18 以上可直接載入 .ts)
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
+const { reportText, REPORT_GRACE_MS, REPORT_WAIT_MS } = await import('../src/main/interop.ts');
+
+const done = reportText('Imare', '修遮罩', 'done', '修好了,測試通過。', '');
+assert.ok(done.startsWith('(主控台:節點回報。這不是使用者的新指令。)'), '標明不是使用者的指令');
+assert.match(done, /你先前交給「Imare」的工作\(修遮罩\)已經完成,它的答覆:\n\n修好了,測試通過。/);
+assert.match(done, /請依結果決定下一步/, '請它接著決定下一步');
+const failed = reportText('Orin', '', 'failed', '', '回合出錯');
+assert.match(failed, /你先前交給「Orin」的工作沒有完成:回合出錯/);
+assert.match(reportText('Orin', '', 'done', '', ''), /沒有留下文字答覆/);
+assert.ok(REPORT_GRACE_MS > 0 && REPORT_WAIT_MS >= 10 * 60_000);
+console.log('[ok] 節點回報的文字\n\n1 項通過');

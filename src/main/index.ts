@@ -585,8 +585,9 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     chiefNotifier = new ChiefNotifier({
       chief: () => { const id = c.snapshotChiefId(); return id ? c.agentById(id) : undefined; },
       settingsOf: id => bsvc.settingsOf(id),
-      enqueue: (agentId, text) => c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' }),
-      held: agentId => !!c.calls.heldBy(agentId),
+      // 總管在通話中:白板通知送進這通電話(總管接著處理、回覆念給手機),不等掛斷(白板 #96)
+      enqueue: (agentId, text) => (c.calls.followUp(agentId, text) ? 'call' : c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' })),
+      held: agentId => !!c.calls.heldBy(agentId) && !c.calls.followUpOpen(agentId),
       notifyUser: boardNotify,
       // 白板 #42:精簡通知(純進度不叫醒總管、重複不列、待驗收/卡住快路徑),預設開
       quiet: () => s.getSetting('board:notifyQuiet') !== '0',
