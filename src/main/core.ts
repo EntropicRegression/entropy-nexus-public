@@ -40,6 +40,7 @@ import type { CallVoice } from './call-voice';
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
 export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。交給其他節點的工作用 ask_node 送出就會立即返回,通話中不提供 wait_reply,不要在這個回合等它做完:先用一句話說明已經安排就結束回合,節點的回報和白板更新會在通話中自動送給你,到時再接著處理並用一兩句回報。)\n';
 import type { MemoryVault } from './memory-vault';
+import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
@@ -1032,10 +1033,9 @@ export class Core {
       }
     }
     // 額度上限:這家後台的額度用到設定的百分比就不再送出新指令
-    if (!BUSY.has(agent.state) && this.quotaStop > 0) {
-      const worst = usageWindowsFor(agent.model, this.usage.get(agent.backend)?.windows ?? []).reduce<UsageWindow | null>((m, w) => (!m || w.used > m.used ? w : m), null);
-      if (worst && worst.used * 100 >= this.quotaStop) {
-        const what = `${BACKEND_LABEL[agent.backend]} 的${worst.group ? `「${worst.group}」` : ''}${worst.label}額度已用 ${Math.round(worst.used * 100)}%,達到你設定的上限 ${this.quotaStop}%`;
+    if (!BUSY.has(agent.state)) {
+      const what = this.quotaReached(agent);
+      if (what) {
         if (fromQueue) {
           // 佇列送出時被擋:這筆留在佇列開頭並暫停,等使用者調整後按佇列的「繼續」
           this.requeue(agent, fromQueue);
@@ -1112,7 +1112,7 @@ export class Core {
 - 交辦之前,先用一句話說明你要交給誰、做什麼;判斷不出來、或指令聽起來不完整時,先問使用者,不要猜。
 - 除非使用者明確要你自己做,或沒有合適的節點,否則不要自己改檔案或執行指令。
 - 拿到結果後簡短回報重點(你的回覆會被念出來):做了什麼、結果如何、有沒有需要使用者決定的事。
-- 總任務白板:用 board_view 看各專案的項目、成員與管理模式;用 board_act 新增(create)、分派(assign,附 reason)、驗收(accept)、退回(reject)、修改(update)與回報使用者(notify_user)。使用者管理的專案你只能「建議」:create 會變成提議、assign 會變成「總管建議給 X」,等使用者按;共同管理的專案你和使用者權限相同,可以直接派出與驗收,但要守同時進行上限。白板有變化時主控台會通知你,請看情況派下一筆或回報使用者,沒事就簡短回覆;白板的事一律不用念出來。需要時可以用 node_power 喚醒休眠中的節點再派工作,或讓閒置的節點休眠(使用者可以關掉這個權限)。
+- 總任務白板:用 board_view 看各專案的項目、成員與管理模式;用 board_act 新增(create)、分派(assign,附 reason)、驗收(accept)、退回(reject)、修改(update)與回報使用者(notify_user)。使用者管理的專案你只能「建議」:create 會變成提議、assign 會變成「總管建議給 X」,等使用者按;共同管理的專案你和使用者權限相同,可以直接派出與驗收,但要守同時進行上限。白板有變化時主控台會通知你,請看情況派下一筆或回報使用者,沒事就簡短回覆;白板的事一律不用念出來。白板派給休眠中的節點時主控台會自動喚醒它(使用者鎖定休眠或額度到上限時不會,項目上會寫原因),不必先用 node_power;node_power 用來在白板以外喚醒節點,或讓閒置的節點休眠(使用者可以關掉這個權限)。
 - 長期記憶:交辦前可以用 memory_search 查有沒有相關的專案知識、使用者偏好、節點側寫與已確認的判例(標「可能過時」的要先對照現況);搜尋只給摘要,真的要採用某則記憶時再用 memory_read 讀全文。只有你能用 memory_write 寫入:節點的特長(kind 為 node,title 填節點名稱)、專案知識、使用者偏好;只寫日後真的用得到、一兩句講得清楚的事,不要寫金鑰或密碼。節點特長的第一行必須是最重要的一句話(上面的節點清單只顯示特長的前 80 個字)。專案知識可以用 subtype 標 decision(決策)或 bookmark(書籤:還沒做完、要回來處理的事);新的記憶取代舊的時,用 supersedes 填舊檔的路徑。使用者在對話視窗按「儲存這段記憶」產生的草稿是未確認的,在使用者確認前你查不到,也不要去找。${stats ? `
 
 ${stats}` : ''}`;
@@ -1354,6 +1354,34 @@ ${text}
     return null;
   }
 
+  /** 這家後台(依節點的模型)的額度用到使用者設定的上限了沒有;到了回傳說明,沒設上限或還沒到是 null。 */
+  private quotaReached(agent: AgentInfo): string | null {
+    if (this.quotaStop <= 0) return null;
+    const worst = usageWindowsFor(agent.model, this.usage.get(agent.backend)?.windows ?? []).reduce<UsageWindow | null>((m, w) => (!m || w.used > m.used ? w : m), null);
+    if (!worst || worst.used * 100 < this.quotaStop) return null;
+    return `${BACKEND_LABEL[agent.backend]} 的${worst.group ? `「${worst.group}」` : ''}${worst.label}額度已用 ${Math.round(worst.used * 100)}%,達到你設定的上限 ${this.quotaStop}%`;
+  }
+
+  /**
+   * 白板派工的自動喚醒(白板 #128):承辦節點在休眠才動作,醒來後佇列裡的交辦自動送出。
+   * 不喚醒的情況:正在轉移或終止(wakeBlocker)、使用者鎖定休眠、這家後台的額度到了上限、總管派的而使用者關掉了「總管可以喚醒/休眠節點」。
+   * 回傳要寫進白板項目的結果;節點沒在休眠時是 null。
+   */
+  autoWakeForBoard(id: string, opts: { byChief: boolean; chiefPower: boolean }): { woke: boolean; text: string } | null {
+    const agent = this.agents.get(id);
+    if (!agent || agent.parentId || agent.state !== 'sleeping') return null;
+    const why = this.wakeBlocker(id)
+      ?? (agent.sleepLock ? '使用者鎖定了這個節點的休眠' : null)
+      ?? this.quotaReached(agent)
+      ?? (opts.byChief && !opts.chiefPower ? '使用者關掉了「總管可以喚醒/休眠節點」' : null);
+    if (why) return { woke: false, text: `承辦節點「${agent.name}」在休眠,沒有自動喚醒:${why}。交辦還在它的佇列裡,手動喚醒後就會開工。` };
+    // 佇列暫停中(先前出錯、被中斷或額度上限):醒來也不會送出,不喚醒,請使用者處理
+    if (agent.queuePaused) return { woke: false, text: `承辦節點「${agent.name}」在休眠,沒有自動喚醒:它的佇列暫停中(${agent.queuePaused})。喚醒節點並按佇列的「繼續」後才會開工。` };
+    this.onAdapterEvent(id, { type: 'note', text: '白板派來了工作,主控台自動喚醒這個節點,醒來後開工。' });
+    void this.wake(id).catch(() => {});
+    return { woke: true, text: `承辦節點「${agent.name}」在休眠,已自動喚醒,醒來後開工。` };
+  }
+
   async sleep(id: string): Promise<void> {
     if (!this.agents.has(id) || this.agents.get(id)?.parentId) return;
     this.dropSubsOf(id);
@@ -1375,7 +1403,7 @@ ${text}
   }
 
   /** 修改節點的名稱、角色、模型或權限模式。換模型或權限模式要重新啟動 session,對話內容由 CLI 的續接功能保留。 */
-  async updateAgent(id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode }): Promise<AgentInfo> {
+  async updateAgent(id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode; sleepLock?: boolean }): Promise<AgentInfo> {
     const agent = this.agents.get(id);
     if (!agent || agent.parentId) throw new Error('找不到這個節點');
     const model = patch.model !== undefined ? patch.model.trim() : agent.model;
@@ -1397,6 +1425,7 @@ ${text}
     }
     agent.model = model;
     agent.permissionMode = mode;
+    if (typeof patch.sleepLock === 'boolean') { if (patch.sleepLock) agent.sleepLock = true; else delete agent.sleepLock; }
     this.store.updateAgentMeta(agent);
     // 任務面板上這個節點的任務也跟著改名
     for (const t of this.tasks.values()) {
@@ -1658,8 +1687,10 @@ ${text}
       this.broadcast({ usage: u });
       this.trackBudget(u);
     }
-    if (e.spent && (e.spent.tokens > 0 || (e.spent.usd ?? 0) > 0)) {
-      const add = { tokens: Math.max(0, e.spent.tokens), usd: Math.max(0, e.spent.usd ?? 0) };
+    // 花費(白板 #138):有累計值的依這段 session 存下的基準取差,拿不到基準時用估算值(src/main/spend.ts)
+    const settled = e.spent ? this.settleSpent(agent, e.spent) : null;
+    if (settled && (settled.tokens > 0 || settled.usd > 0)) {
+      const add = { tokens: settled.tokens, usd: settled.usd };
       agent.spent = { tokens: agent.spent.tokens + add.tokens, usd: agent.spent.usd + add.usd };
       this.store.updateAgent(agent);
       // 依日期累計,儀表才算得出今天與本週的花費
@@ -1686,6 +1717,24 @@ ${text}
     if (BUSY.has(this.agents.get(task.agentId)?.state ?? 'idle')) throw new Error('節點還在執行,等它停下來再操作。');
     return { task, cwd, base: c.base, end: c.end };
   }
+
+  /** 把轉接器回報的用量換算成這一回合的值,並記下這段 session 最新的累計值當下次的基準(白板 #138)。 */
+  private settleSpent(agent: AgentInfo, spent: SpendReport): { tokens: number; usd: number } {
+    if (!spent.total) return settleSpend(spent, null);
+    const sid = agent.sessionId;
+    // 還不知道 session id(新對話的 id 還沒回報)時,先把基準記在記憶體裡,以節點為單位
+    // (id 回報之後,資料庫還沒有這段 session 的紀錄就沿用記憶體裡的基準,不會把前幾回合再算一次)
+    let base: SpendMetrics | null = this.spendBase.get(agent.id) ?? null;
+    if (sid) { try { base = this.store.sessionSpend(sid) ?? base; } catch { /* 讀不到基準就沿用 */ } }
+    const r = settleSpend(spent, base);
+    if (r.next) {
+      if (sid) { this.spendBase.delete(agent.id); try { this.store.setSessionSpend(sid, r.next); } catch { /* 記不下來下次就用估算 */ } }
+      else this.spendBase.set(agent.id, { ...base, ...r.next });
+    }
+    return r;
+  }
+  /** 還不知道 session id 時的花費基準(節點 id → 累計值)。 */
+  private spendBase = new Map<string, SpendMetrics>();
 
   /** 還原任務的修改。之後又被改過的檔案會跳過。 */
   async revertTask(taskId: string, paths: string[] | null): Promise<RevertResult> {

@@ -9,6 +9,7 @@ import { listClaudeSessions } from '../sessions';
 import { track, untrack } from '../procs';
 import { pathOnlyNote, type Adapter, type AdapterSession, type Emit, type StartOptions } from './adapter';
 import { claudeContent } from './claude-content';
+import { estimateClaudeTurnUsd } from '../spend';
 
 type Json = Record<string, any>;
 
@@ -167,9 +168,11 @@ class ClaudeSession implements AdapterSession {
   private background = new Set<string>();
   /** 等待使用者作答的提問:request id → 提問工具原本的參數。 */
   private questions = new Map<string, Json>();
-  private costSeen = 0;
+  /** 這個行程開的是全新的 session(不是接回或分支):花費記帳沒有基準時,累計金額就是這一回合的(白板 #138)。 */
+  private readonly fresh: boolean;
 
   constructor(private bin: string, private opts: StartOptions, private emit: Emit) {
+    this.fresh = !opts.sessionId && !opts.forkFrom;
     this.reportUsage();
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
@@ -299,13 +302,13 @@ class ClaudeSession implements AdapterSession {
 
   /** 從回合結果估算記憶空間:最後一次請求送進模型的 token 數,對上模型的上限。 */
   private reportContext(m: Json): void {
-    // 花費:金額是這個行程的累計值,所以取與上次的差;token 是這一回合的用量
+    // 花費(白板 #138):total_cost_usd 是整段 session 的累計(--resume 接回的新行程也包含過去的金額),交給主控台依 session 的基準取差;
+    // 拿不到基準時用這一回合的 token 估算。token 是這一回合的用量
     const total = Number(m.total_cost_usd) || 0;
-    const usd = total >= this.costSeen ? total - this.costSeen : total;
-    this.costSeen = total;
     const u = m.usage ?? {};
     const tokens = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0) + (Number(u.output_tokens) || 0);
-    if (tokens > 0 || usd > 0) this.emit({ type: 'usage', spent: { tokens, usd } });
+    const estimate = estimateClaudeTurnUsd(m);
+    if (tokens > 0 || total > 0) this.emit({ type: 'usage', spent: { tokens, ...(total > 0 ? { total: { usd: total } } : {}), fresh: this.fresh, ...(estimate !== undefined ? { estimate: { usd: estimate } } : {}) } });
     const last = Array.isArray(m.usage?.iterations) ? m.usage.iterations.at(-1) : m.usage;
     const max = Object.values((m.modelUsage ?? {}) as Record<string, Json>).map(v => Number(v?.contextWindow) || 0).sort((a, b) => b - a)[0] ?? 0;
     if (!last || !max) return;

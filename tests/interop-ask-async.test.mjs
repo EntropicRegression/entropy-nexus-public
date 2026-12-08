@@ -80,7 +80,7 @@ function setup(backend = 'claude') {
   const ask = i['askNode']('chief', 'Imare', '慢慢做');
   await new Promise(r => orig(r, 50));
   globalThis.setTimeout = orig;
-  assert.ok(timers.includes(105_000), `等待計時器用 Codex 的上限(看到 ${timers.join(',')})`);
+  assert.ok(timers.some(ms => ms > 100_000 && ms <= 105_000), `等待計時器用 Codex 的上限,扣掉已花的時間(看到 ${timers.join(',')})`);
   const p = pendingOf();
   p.parts.push('好了');
   i['finish'](p, 'done', '');
