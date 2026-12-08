@@ -200,6 +200,33 @@
     btn(dr2, '略過').click();
     await until('P3 略過', async () => !(await item(P3.id)).suggestion, 5000);
 
+    // 派給休眠節點自動喚醒(白板 #128):醒來後佇列裡的交辦自動送出;鎖定休眠時不喚醒,項目寫原因
+    const D = await mk('Thalia', 'nexus-ui');
+    const agentOf = async id => (await window.nexus.getSnapshot()).agents.find(x => x.id === id);
+    await until('Thalia 待命', async () => (await agentOf(D.id))?.state === 'idle');
+    await window.nexus.sleep(D.id);
+    await until('Thalia 休眠', async () => (await agentOf(D.id))?.state === 'sleeping');
+    const pB = (await st()).projects.find(p => p.name === 'nexus-ui');
+    const W1 = await window.nexus.boardCreate({ projectId: pB.id, title: '派給休眠節點會自動喚醒' });
+    await window.nexus.boardAssign(W1.id, D.id);
+    const w1 = await item(W1.id);
+    ok(w1.log.some(l => /已自動喚醒/.test(l.text)), '派給休眠節點:項目紀錄寫「已自動喚醒」', JSON.stringify(w1.log.map(l => l.text)));
+    await until('Thalia 醒來開工', async () => { const i = await item(W1.id); return i.status === 'doing' || i.status === 'review'; });
+    ok(true, '休眠節點醒來後自動開工');
+    await until('W1 結束', async () => (await item(W1.id)).status === 'review', 30000);
+    await until('Thalia 待命(W1 後)', async () => (await agentOf(D.id))?.state === 'idle');
+    await window.nexus.updateAgent(D.id, { sleepLock: true });
+    ok((await agentOf(D.id))?.sleepLock === true, '節點設定可以鎖定休眠');
+    await window.nexus.sleep(D.id);
+    await until('Thalia 再次休眠', async () => (await agentOf(D.id))?.state === 'sleeping');
+    const W2 = await window.nexus.boardCreate({ projectId: pB.id, title: '鎖定休眠時不喚醒' });
+    await window.nexus.boardAssign(W2.id, D.id);
+    await wait(1500);
+    const w2 = await item(W2.id);
+    ok((await agentOf(D.id))?.state === 'sleeping' && w2.status === 'assigned', '鎖定休眠的節點不會被喚醒,項目維持已指派', JSON.stringify({ state: (await agentOf(D.id))?.state, status: w2.status }));
+    ok(/沒有自動喚醒:使用者鎖定了這個節點的休眠/.test(w2.lastReport), '項目寫明沒有喚醒的原因', w2.lastReport);
+    await window.nexus.boardSetStatus(W2.id, 'shelved');
+
     await window.nexus.interrupt(A.id).catch(() => {});
     await window.nexus.interrupt(B.id).catch(() => {});
     log(bad ? `有 ${bad} 項不符` : '全部通過');
