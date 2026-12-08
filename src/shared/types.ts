@@ -200,8 +200,8 @@ export interface TaskInfo {
   steps: TaskStep[];
   /** 這個任務期間呼叫的子代理。 */
   subs: TaskSub[];
-  /** 這個任務的花費。 */
-  cost?: Spent;
+  /** 這個任務的花費。settled 為 true 表示由修正後的記帳算出(白板 #138);沒有的是修正前的紀錄,可能把累計值記成這一回合(見 src/shared/spend-suspect.ts)。 */
+  cost?: Spent & { settled?: boolean };
   /** 檔案變更摘要;假資料節點或舊資料沒有這個欄位。 */
   changes?: TaskChanges | null;
   /** 這個任務的指令是從哪裡送出的;舊資料沒有這個欄位。 */

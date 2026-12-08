@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AgentInfo, TaskInfo, TaskStatus, TaskVerdict } from '../../shared/types';
 import { sourceLabel } from '../../shared/collab';
+import { suspectCumulative } from '../../shared/spend-suspect';
 import type { FlowRunView } from '../../shared/flow';
 import { BACKEND_COLOR, hex } from './theme';
 import { FlowCards } from './Flow';
@@ -157,7 +158,7 @@ export function TaskPanel({ tasks, chiefId, agents, selectedId, onSelect, onRevi
                   {t.endedAt === null ? '檢視目前變更' : <>{t.changes.committed ? '已提交 · ' : ''}變更 {t.changes.files} 個檔案 <i className="plus">+{t.changes.added}</i> <i className="minus">−{t.changes.removed}</i></>}
                 </span>
               )}
-              {t.cost && t.cost.tokens > 0 && <span className="task-cost">花費 {t.cost.tokens >= 1000 ? `${(t.cost.tokens / 1000).toFixed(1)}k` : t.cost.tokens} tokens{t.cost.usd > 0 ? ` · 約 $${t.cost.usd.toFixed(t.cost.usd < 0.1 ? 3 : 2)}` : ''}</span>}
+              {t.cost && t.cost.tokens > 0 && <span className="task-cost">花費 {t.cost.tokens >= 1000 ? `${(t.cost.tokens / 1000).toFixed(1)}k` : t.cost.tokens} tokens{t.cost.usd > 0 ? ` · 約 $${t.cost.usd.toFixed(t.cost.usd < 0.1 ? 3 : 2)}` : ''}{suspectCumulative(t) && <em className="task-cost-suspect" data-suspect="cumulative" title="修正前的紀錄,疑似把整段 session 的累計值記成這一回合,不計入統計"> 累計?</em>}</span>}
               {t.note && <span className="task-note">{t.note}</span>}
               {t.endedAt !== null && <VerdictButtons task={t} caseStatus={caseStatus[t.caseId ?? ''] ?? ''} />}
             </button>

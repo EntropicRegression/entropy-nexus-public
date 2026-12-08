@@ -1,4 +1,5 @@
 import type { Spent, TaskInfo } from './types';
+import { suspectCumulative } from './spend-suspect.ts';
 
 /**
  * 每個節點的自動統計(純計算,不依賴 Electron)。資料來自任務紀錄,不需要 agent 自己寫。
@@ -21,7 +22,10 @@ export interface NodeStats {
   acceptanceRate: number | null;
   /** 已完成任務的平均耗時(毫秒);沒有完成的任務時是 null。 */
   avgDoneMs: number | null;
+  /** 花費;不含修正前紀錄裡疑似累計值的任務(白板 #138)。 */
   cost: Spent;
+  /** 被排除的疑似累計任務數。 */
+  suspectCost: number;
   /** 最近一個任務的交辦時間;沒有任務時是 null。 */
   lastActive: number | null;
   /** 做過的專案,最近做的排前面;舊任務沒有專案欄位就不列入。 */
@@ -31,7 +35,7 @@ export interface NodeStats {
 const rate = (n: number, d: number): number | null => (d > 0 ? n / d : null);
 
 export function emptyStats(agentId: string): NodeStats {
-  return { agentId, tasks: 0, done: 0, failed: 0, interrupted: 0, running: 0, completionRate: null, accepted: 0, rejected: 0, acceptanceRate: null, avgDoneMs: null, cost: { tokens: 0, usd: 0 }, lastActive: null, projects: [] };
+  return { agentId, tasks: 0, done: 0, failed: 0, interrupted: 0, running: 0, completionRate: null, accepted: 0, rejected: 0, acceptanceRate: null, avgDoneMs: null, cost: { tokens: 0, usd: 0 }, suspectCost: 0, lastActive: null, projects: [] };
 }
 
 /** 依節點彙總任務;沒有任務的節點不會出現在結果裡(用 emptyStats 補)。 */
@@ -60,7 +64,8 @@ export function computeNodeStats(tasks: TaskInfo[], filter?: (t: TaskInfo) => bo
       d.n++;
       doneMs.set(t.agentId, d);
     }
-    if (t.cost) { s.cost.tokens += t.cost.tokens || 0; s.cost.usd += t.cost.usd || 0; }
+    if (t.cost && suspectCumulative(t)) s.suspectCost++;
+    else if (t.cost) { s.cost.tokens += t.cost.tokens || 0; s.cost.usd += t.cost.usd || 0; }
     if (s.lastActive === null || t.startedAt > s.lastActive) s.lastActive = t.startedAt;
     if (t.project) {
       const m = projects.get(t.agentId) ?? new Map<string, ProjectCount>();

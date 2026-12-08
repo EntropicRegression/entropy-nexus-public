@@ -3,9 +3,11 @@
 // 只輸出彙總數字(後台、模型、任務來源、日期),不輸出對話或任務內容。
 // 口徑:token 含快取讀取;金額只有 Claude 有(CLI 回報的估值),Codex、Antigravity 是訂閱制記 0。
 // 「總管的喚醒」= 總管的一個任務(回合);依任務來源分(board 是白板通知、desktop 是使用者交辦……)。
+// 修正前的紀錄可能把整段 session 的累計值記成一個回合(白板 #138):疑似累計的任務(src/shared/spend-suspect.ts)排除在各表之外,另列被排除的數量與金額;原始紀錄不改。
 // 精簡通知(1.8.0)生效的時間點 = 第一則帶「純進度回報不另外通知」附註的白板通知,前後各算每小時的白板喚醒數與每次的平均花費。
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { suspectCumulative } from '../src/shared/spend-suspect.ts';
 
 const days = Math.max(1, Number(process.argv[2]) || 14);
 const dbPath = process.argv[3] ?? join(process.env.APPDATA ?? '', 'entropy-nexus', 'nexus.db');
@@ -18,14 +20,18 @@ const from = now - days * 86400_000;
 const fromDate = new Date(from).toLocaleDateString('sv');
 const chiefId = db.prepare("select value from settings where key = 'chief'").get()?.value ?? '';
 
-const spend = db.prepare('select date, backend, sum(tokens) t, sum(usd) u from spend_daily where date >= ? group by date, backend order by date').all(fromDate);
-const tasks = db.prepare('select started_at, data from tasks where started_at >= ?').all(from).map(r => {
-  try { const d = JSON.parse(r.data); return { at: r.started_at, agentId: d.agentId, backend: d.backend, model: d.model || '(未知)', source: d.source || 'desktop', tokens: d.cost?.tokens ?? 0, usd: d.cost?.usd ?? 0 }; } catch { return null; }
+const spendRaw = db.prepare('select date, backend, sum(tokens) t, sum(usd) u from spend_daily where date >= ? group by date, backend order by date').all(fromDate);
+let tasks = db.prepare('select started_at, data from tasks where started_at >= ?').all(from).map(r => {
+  try { const d = JSON.parse(r.data); return { at: r.started_at, agentId: d.agentId, backend: d.backend, model: d.model || '(未知)', source: d.source || 'desktop', tokens: d.cost?.tokens ?? 0, usd: d.cost?.usd ?? 0, suspect: suspectCumulative({ backend: d.backend, cost: d.cost }) }; } catch { return null; }
 }).filter(Boolean);
+const allTasks = tasks;
+const suspects = allTasks.filter(t => t.suspect);
+tasks = allTasks.filter(t => !t.suspect);
 const notices = db.prepare("select ts, payload from events where type = 'message' and ts >= ? order by seq").all(from).flatMap(r => {
   try { const p = JSON.parse(r.payload); return p?.role === 'user' && typeof p.text === 'string' && p.text.startsWith(LEAD) ? [{ at: r.ts, quiet: p.text.includes(QUIET) }] : []; } catch { return []; }
 });
 db.close();
+const spend = spendRaw.map(r => { const x = suspects.filter(t => t.backend === r.backend && new Date(t.at).toLocaleDateString('sv') === r.date); return { ...r, t: Math.max(0, r.t - x.reduce((a, t) => a + t.tokens, 0)), u: Math.max(0, r.u - x.reduce((a, t) => a + t.usd, 0)) }; });
 
 const M = n => (n / 1e6).toFixed(1) + 'M';
 const usd = n => '$' + n.toFixed(2);
@@ -35,7 +41,9 @@ const group = (rows, key) => { const m = new Map(); for (const r of rows) { cons
 
 out.push(`# 省 token 量測基準(最近 ${days} 天,${fromDate} 起,產生於 ${new Date(now).toLocaleString('sv')})`, '');
 const totT = spend.reduce((s, r) => s + r.t, 0), totU = spend.reduce((s, r) => s + r.u, 0);
-out.push('## 每日花費(spend_daily,token 含快取讀取)', '', '| 日期 | 後台 | token | 金額 |', '|---|---|---|---|');
+const sus = b => { const x = suspects.filter(t => t.backend === b); return `${b} ${x.length} 個(${M(x.reduce((s, t) => s + t.tokens, 0))} token${b === 'claude' ? `、${usd(x.reduce((s, t) => s + t.usd, 0))}` : ''})`; };
+out.push(`> 已排除 ${suspects.length} 個疑似把累計值記成單一回合的任務:${['claude', 'codex', 'antigravity'].map(sus).join('、')}。每日花費表已扣掉這些任務(依任務開始日對後台與日期);原始紀錄未改。`, '');
+out.push('## 每日花費(spend_daily 扣除疑似累計,token 含快取讀取)', '', '| 日期 | 後台 | token | 金額 |', '|---|---|---|---|');
 for (const r of spend) out.push(`| ${r.date} | ${r.backend} | ${M(r.t)} | ${usd(r.u)} |`);
 out.push(`| 合計 | | ${M(totT)} | ${usd(totU)} |`, '');
 
