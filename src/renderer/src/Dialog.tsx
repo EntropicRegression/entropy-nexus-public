@@ -243,12 +243,12 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
   };
   // 節點設定:名稱、角色、模型
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<{ name: string; character: string; model: string; permissionMode: PermissionMode }>({ name: a.name, character: a.character, model: a.model, permissionMode: a.permissionMode });
+  const [form, setForm] = useState<{ name: string; character: string; model: string; permissionMode: PermissionMode; sleepLock: boolean }>({ name: a.name, character: a.character, model: a.model, permissionMode: a.permissionMode, sleepLock: !!a.sleepLock });
   const [characters, setCharacters] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const clean = (e: unknown) => String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const openSettings = () => {
-    setForm({ name: a.name, character: a.character, model: a.model, permissionMode: a.permissionMode });
+    setForm({ name: a.name, character: a.character, model: a.model, permissionMode: a.permissionMode, sleepLock: !!a.sleepLock });
     setNote('');
     setEditing(v => !v);
     void window.nexus.getSnapshot().then(s => setCharacters(s.characters));
@@ -330,6 +330,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
             ? <span className="tag-auto" title="呼叫其他節點或召開會議前不先問你">呼叫節點不詢問</span>
             : <span className="tag-auto" title="檔案修改與一般指令不會詢問,有風險的動作才會擋下或詢問">自動執行</span>)}
           {cap && !cap.approvals && <span className="tag-auto" title={cap.note}>不詢問權限</span>}
+          {!isSub && a.sleepLock && <span className="tag-auto" title="白板派工不會自動喚醒,總管也不能喚醒;你自己按喚醒不受影響。到「設定」解除">鎖定休眠</span>}
           <span className="spacer" />
           <span className="state">{STATE_LABEL[a.state]}</span>
           {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
@@ -399,6 +400,9 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
                 <span className="note">這個後台自己的動作照「允許的工具」白名單,不受這個設定影響;這裡只決定它呼叫其他節點或召開會議前要不要先問你。切換不必重新啟動。</span>
               </label>
             )}
+            <label className="fork-check sleep-lock" title="鎖定時,白板派給它的工作不會自動喚醒它(項目上會寫原因),總管也不能用 node_power 喚醒;你自己按「喚醒」不受影響">
+              <span><input type="checkbox" checked={form.sleepLock} onChange={e => setForm(f => ({ ...f, sleepLock: e.target.checked }))} /> 鎖定休眠</span>
+            </label>
             {form.permissionMode === 'auto' && a.permissionMode !== 'auto' && <span className="note warn">{isChief ? '總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。' : cap?.approvals === false ? '它呼叫其他節點或召開會議時不會先問你;被呼叫的節點仍照自己的權限模式執行。' : '修改檔案與一般指令不會再詢問,只有判斷為有風險或超出工作目錄的動作才會擋下或詢問。'}</span>}
             <span className="muted">{cap?.approvals === false ? '換模型會重新啟動 session' : '換模型或權限模式會重新啟動 session'},對話內容保留(節點要先停下來)。要換工作目錄請用下方的「轉移工作區」。</span>
             <span className="spacer" />

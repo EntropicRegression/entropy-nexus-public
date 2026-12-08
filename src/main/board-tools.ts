@@ -6,7 +6,7 @@ import type { BoardService } from './board';
  * 總任務白板的 MCP 工具(掛在節點互相呼叫的服務上;docs/總任務白板規劃.md「總管與節點的工具」):
  * - board_view:看白板。總管看全部專案,其他節點只看自己所屬的專案。
  * - board_act:在白板上做事(action 區分);權限依身分與專案的管理模式檢查(實際檢查在 BoardService)。
- * - node_power:總管喚醒或休眠節點(設定可以關掉)。
+ * - node_power:總管喚醒或休眠節點(設定可以關掉;使用者鎖定休眠的節點不能喚醒)。白板派給休眠節點時主控台會自動喚醒(白板 #128),不必先用 node_power。
  * 項目用白板編號指定(#12 或 12),也接受項目 id。
  */
 export interface BoardToolDeps {
@@ -158,6 +158,7 @@ async function power(d: BoardToolDeps, caller: AgentInfo, chief: boolean, action
   if (a.id === caller.id) throw new Error('不能對自己使用。');
   if (action === 'wake') {
     if (a.state !== 'sleeping' && a.state !== 'lost') return `「${a.name}」沒有在休眠(目前:${a.state})。`;
+    if (a.sleepLock) throw new Error(`使用者鎖定了「${a.name}」的休眠,總管不能喚醒它;要用請使用者自己喚醒或解除鎖定。`);
     const why = d.wakeBlocker?.(a.id);
     if (why) throw new Error(`現在不能喚醒「${a.name}」:${why}`);
     await d.wake(a.id);

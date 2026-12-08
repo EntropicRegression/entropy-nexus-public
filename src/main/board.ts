@@ -33,6 +33,11 @@ export interface BoardDeps {
   broadcast(u: Update): void;
   /** 項目有變化(新增、狀態、回報……)時通知:總管的白板通知用(src/main/board-chief.ts)。prev 是變化前的樣子,新增時沒有。 */
   changed?(prev: BoardItem | undefined, next: BoardItem): void;
+  /**
+   * 派出後承辦節點在休眠時自動喚醒(白板 #128,src/main/core.ts 的 autoWakeForBoard)。回傳結果寫進項目紀錄;
+   * 沒喚醒時也寫進最新回報(卡片上看得到原因)。節點沒在休眠時回傳 null。
+   */
+  autoWake?(agentId: string, actor: BoardActor): { woke: boolean; text: string } | null;
   now?(): number;
 }
 
@@ -246,8 +251,12 @@ export class BoardService {
     const queuedId = this.d.enqueue(agent.id, prompt, from);
     const cleared = this.dropQueued(item);
     const ts = this.now();
-    return this.put(withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : `分派給 ${agent.name}` },
-      { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, suggestion: undefined, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) }));
+    const next = withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : `分派給 ${agent.name}` },
+      { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, suggestion: undefined, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) });
+    // 承辦節點在休眠:自動喚醒(或寫明為什麼沒喚醒);醒來後佇列裡的這筆交辦自動送出
+    let wake: { woke: boolean; text: string } | null = null;
+    try { wake = this.d.autoWake?.(agent.id, actor) ?? null; } catch { /* 喚醒失敗不影響派出 */ }
+    return this.put(wake ? withLog(next, { ts, actor, kind: 'status', text: wake.text }, wake.woke || opts.reject ? {} : { lastReport: wake.text }) : next);
   }
 
   /** 驗收:待驗收 → 完成。 */

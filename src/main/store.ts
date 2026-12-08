@@ -120,6 +120,8 @@ export class Store {
     const taskCols = this.db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
     if (!taskCols.some(c => c.name === 'cleared')) this.db.exec('ALTER TABLE tasks ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0');
     if (!cols.some(c => c.name === 'queue_paused')) this.db.exec('ALTER TABLE agents ADD COLUMN queue_paused TEXT');
+    // 鎖定休眠(白板 #128):舊版資料庫沒有這欄,讀出時當作沒鎖
+    if (!cols.some(c => c.name === 'sleep_lock')) this.db.exec('ALTER TABLE agents ADD COLUMN sleep_lock INTEGER NOT NULL DEFAULT 0');
   }
 
   loadAgents(): AgentInfo[] {
@@ -146,6 +148,7 @@ export class Store {
       createdAt: Number(r.created_at),
       queued: parseQueue(r.queue),
       queuePaused: (r.queue_paused as string | null) ?? null,
+      ...(Number(r.sleep_lock) === 1 ? { sleepLock: true } : {}),
     }));
   }
 
@@ -181,7 +184,7 @@ export class Store {
   }
 
   updateAgentMeta(a: AgentInfo): void {
-    this.db.prepare('UPDATE agents SET name = ?, character = ?, model = ?, permission_mode = ? WHERE id = ?').run(a.name, a.character, a.model, a.permissionMode, a.id);
+    this.db.prepare('UPDATE agents SET name = ?, character = ?, model = ?, permission_mode = ?, sleep_lock = ? WHERE id = ?').run(a.name, a.character, a.model, a.permissionMode, a.sleepLock ? 1 : 0, a.id);
   }
 
   restoreAgent(id: string, name: string): void {
