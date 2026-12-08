@@ -109,6 +109,14 @@ ${body}
 請依結果決定下一步:需要的話接著派工或處理,做完用一兩句回報使用者;沒有要做的事就簡短回覆即可。`;
 }
 
+/** 通話中 ask_node 送出後立即給的回覆(白板 #127):不在通話回合裡等,回報由補送送進通話。 */
+export function callDispatchedText(targetName: string, requestId: string): string {
+  return `已把指令交給節點「${targetName}」(request_id:${requestId})。你正在通話中,不用等它做完,也不要呼叫 wait_reply:它做完時,回報會自動送進這通電話,到時再接著處理。現在先用一句話告訴使用者已經安排。`;
+}
+
+/** 通話中呼叫 wait_reply 時的錯誤說明(白板 #127)。 */
+export const CALL_NO_WAIT = '通話中不提供 wait_reply:交給節點的工作做完時,回報會自動送進這通電話,不用在這個回合等。先用一句話告訴使用者已經安排,結束這個回合即可。';
+
 /** 一場會議:由主控台主持,參與者輪流發言。 */
 interface Meeting {
   id: string;
@@ -749,7 +757,8 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     }
     // 沒指定專案、對方又在共用的非 git 資料夾:回覆多一行提醒(不擋)
     const hint = project ? '' : folderHint(await projectOf(target.cwd).then(t => ({ id: t.id, name: t.name, git: t.isGit }), () => null));
-    const result = await this.await(p);
+    // 呼叫者正在和手機通話(白板 #127):送出就返回,不在通話回合裡等;對方做完時,補送(scheduleReport)把結果送進這通電話
+    const result = p.status === 'running' && core.calls.followUpOpen(callerId) ? callDispatchedText(target.name, p.id) : await this.await(p);
     return hint ? `${hint}\n\n${result}` : result;
   }
 
@@ -759,6 +768,8 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     if (meeting && meeting.callerId === callerId) return this.awaitMeeting(meeting);
     const p = this.pending.get(requestId.trim());
     if (!p || p.callerId !== callerId) throw new Error(`找不到 request_id「${requestId}」(可能已經過期,或不是你發出的)。`);
+    // 通話中不在回合裡等(白板 #127):結果會自動送進通話
+    if (p.status === 'running' && this.core?.calls.followUpOpen(callerId)) throw new Error(CALL_NO_WAIT);
     return this.await(p);
   }
 
