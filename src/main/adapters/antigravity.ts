@@ -166,15 +166,18 @@ class AntigravitySession implements AdapterSession {
 
   constructor(private bin: string, private opts: StartOptions, private emit: Emit) {
     this.introduce = Boolean(opts.persona) && !opts.sessionId;
+    this.fresh = !opts.sessionId;
     this.spawn();
     this.reportUsage();
   }
 
-  /** 這次啟動的 agy 開的是新對話(不是接回):花費記帳沒有基準時,累計 token 就是這一回合的(白板 #138)。 */
-  private fresh = false;
+  /**
+   * 這個 session 開的是新對話(不是接回):花費記帳沒有基準時,累計 token 就是這一回合的(白板 #138)。
+   * 在建構時決定一次:中斷後重新啟動 agy 時 sessionId 已經有值,但還沒有基準的話仍是同一段新對話。
+   */
+  private readonly fresh: boolean;
 
   private spawn(): void {
-    this.fresh = !this.opts.sessionId;
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
     if (this.opts.sessionId) args.push('--conversation', this.opts.sessionId);
     const model = this.opts.model || process.env.NEXUS_AGY_MODEL;
