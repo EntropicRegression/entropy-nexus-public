@@ -58,6 +58,7 @@ const api: NexusApi = {
   worktreeStatus: id => ipcRenderer.invoke('nexus:worktreeStatus', id),
   mergeWorktree: id => ipcRenderer.invoke('nexus:mergeWorktree', id),
   openPullRequest: id => ipcRenderer.invoke('nexus:openPr', id),
+  setIdleSleep: p => ipcRenderer.invoke('nexus:idleSleep', p),
   setQuotaStop: n => ipcRenderer.invoke('nexus:quotaStop', n),
   setDailyBudget: (backend, percent) => ipcRenderer.invoke('nexus:setDailyBudget', backend, percent),
   remoteStatus: () => ipcRenderer.invoke('nexus:remoteStatus'),

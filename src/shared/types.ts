@@ -323,6 +323,8 @@ export interface Snapshot {
   autopilot: boolean;
   /** 同時執行中的節點數上限。 */
   maxActive: number;
+  /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
+  idleSleep: { on: boolean; minutes: number };
   /** 某後台的額度用到這個百分比就不再送出新指令;0 表示不限制。 */
   quotaStop: number;
   tasks: TaskInfo[];
@@ -450,6 +452,7 @@ export interface Update {
   removedId?: string;
   autopilot?: boolean;
   maxActive?: number;
+  idleSleep?: { on: boolean; minutes: number };
   quotaStop?: number;
   usage?: BackendUsage;
   delta?: { agentId: string; text: string };
@@ -802,6 +805,8 @@ export interface NexusApi {
   wake(id: string): Promise<void>;
   setAutopilot(on: boolean): Promise<void>;
   setMaxActive(n: number): Promise<void>;
+  /** 閒置自動休眠的開關與門檻(分鐘,至少 60,會被夾進範圍)。 */
+  setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
   openPortraitsFolder(): Promise<void>;
   /** 角色的 Q 版頭像(data URL;立繪資料夾\<角色>\avatar.png 或 chibi_avatar.png),沒有就是 null。 */
   getAvatar(character: string): Promise<string | null>;

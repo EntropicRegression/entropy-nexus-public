@@ -227,6 +227,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     wake: (id: string) => c.wake(id),
     autopilot: (on: boolean) => c.setAutopilot(on),
     maxActive: (n: number) => c.setMaxActive(n),
+    idleSleep: (p: { on?: boolean; minutes?: number }) => c.setIdleSleep({ on: p?.on, minutes: p?.minutes }),
     clearTasks: () => c.clearFinishedTasks(),
     taskVerdict: (taskId: string, verdict: TaskVerdict) => c.setTaskVerdict(String(taskId), verdict ?? null),
     markCase: async (taskId: string) => { if (!cases) throw new Error('判例功能沒有啟用'); return cases.mark(String(taskId)); },
@@ -527,6 +528,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路;
     // NEXUS_FAKE_TTS_MS 是每個字元的合成耗時(毫秒),模擬本機合成的速度(實測英文約每字 0.3 秒 ≈ 每字元 50 毫秒)
     const fakeTtsMs = Number(process.env.NEXUS_FAKE_TTS_MS) || 0;
+    // 測試用:NEXUS_IDLE_SLEEP_MS(只在測試模式)把閒置自動休眠的門檻縮成幾秒
+    if (testMode && Number(process.env.NEXUS_IDLE_SLEEP_MS) > 0) core.setIdleSleepTestMs(Number(process.env.NEXUS_IDLE_SLEEP_MS));
     core.callVoice = testMode && process.env.NEXUS_FAKE_TTS === '1'
       ? new CallVoice({ lang: 'en', blocker: () => null, tts: async (_id, text) => { if (fakeTtsMs > 0) await new Promise(r => setTimeout(r, text.length * fakeTtsMs)); return fakeWav(Math.min(6, 3 + text.length * 0.05)); } })
       : new CallVoice({ lang: 'en', blocker: id => agentVoiceBlocker(id, 'en'), tts: (id, text) => voiceTts(id, text, 'en') });
