@@ -100,7 +100,7 @@ test('驗收、退回、修改:共同管理時總管可以,使用者管理時不
   r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
   r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
   assert.throws(() => r.svc.chiefAccept(a.id, CHIEF), /使用者管理/);
-  assert.throws(() => r.svc.chiefUpdate(a.id, { priority: 'high' }, CHIEF), /使用者管理/);
+  await assert.rejects(r.svc.chiefUpdate(a.id, { priority: 'high' }, CHIEF), /使用者管理/);
   await shared(r);
   assert.equal(r.svc.chiefAccept(a.id, CHIEF).status, 'done');
   assert.equal(r.svc.get(a.id).log.at(-1).actor.kind, 'chief');
@@ -573,7 +573,7 @@ test('白板 #6:對還是提議的項目 update status=todo 會真的上白板,�
   const p = await r.svc.create({ projectId: 'c:/p/anima', title: '舊提議' }, CHIEF, { proposal: true });
   assert.ok(p.proposal);
   await assert.rejects(r.svc.chiefAssign(p.id, 'a1', '', CHIEF), /status=todo/, '共同管理時提示怎麼轉正');
-  assert.throws(() => r.svc.chiefUpdate(p.id, { status: 'shelved' }, CHIEF), /提議/);
+  await assert.rejects(r.svc.chiefUpdate(p.id, { status: 'shelved' }, CHIEF), /提議/);
   assert.ok(r.svc.get(p.id).proposal, '擱置失敗時還是提議');
   const out = await r.tool('chief', 'board_act', { action: 'update', item: `#${p.seq}`, status: 'todo' });
   assert.match(String(out), /待辦/);

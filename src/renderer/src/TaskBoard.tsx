@@ -584,7 +584,7 @@ function DependsPick({ value, onChange, all, self }: { value: string[]; onChange
 
 /**
  * 預定承辦節點與「解鎖後自動派出」(白板 #135):最後一個前置項目完成時自動派給預定承辦節點。
- * 只在共同管理的專案生效;下方提示目前會不會觸發。
+ * 只在共同管理的專案生效,預定承辦節點要是專案成員;下方提示目前會不會觸發。被擋下(暫停、到上限)的不會自動重試。
  */
 function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onChange: (p: { plannedAssigneeId?: string | null; autoDispatch?: boolean }) => void }) {
   const tops = agents.filter(a => !a.parentId);
@@ -594,6 +594,7 @@ function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem
   const hint = !item.autoDispatch ? ''
     : project?.mode !== 'shared' ? '只在共同管理的專案生效;這個專案是使用者管理,不會自動派出。'
     : !item.plannedAssigneeId ? '請先選預定承辦節點。'
+    : !memberIds.has(item.plannedAssigneeId) ? '預定承辦節點不是專案成員,不會自動派出(請先把它加進成員)。'
     : !item.dependsOn.length ? '沒有前置項目,不會觸發。'
     : `最後一個前置項目完成時,自動派給 ${item.plannedAssigneeName}。`;
   return (

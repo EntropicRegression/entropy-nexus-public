@@ -42,6 +42,11 @@ export interface BoardDeps {
 }
 
 const USER: BoardActor = { kind: 'user', name: '使用者' };
+/** 解鎖後自動派出用的身分(白板 #135):不記成觸發它的使用者或總管,也就不算進總管的重派次數。 */
+const AUTO: BoardActor = { kind: 'system', name: '白板自動派出' };
+/** 節點傳了預定承辦節點或自動派出時的錯誤(設定它們等於派工,節點不能派工)。 */
+const NODE_NO_AUTO = '一般節點不能設定預定承辦節點(planned_node)或解鎖後自動派出(auto_dispatch):這等於派工,請由使用者或總管設定';
+const hasAutoFields = (x: Record<string, unknown>) => x.plannedAssigneeId !== undefined || x.autoDispatch !== undefined;
 const actorName = (a: BoardActor) => (a.kind === 'user' ? '使用者' : a.kind === 'chief' ? `總管 ${a.name ?? ''}`.trim() : a.name ?? '節點');
 
 export class BoardService {
@@ -282,30 +287,44 @@ export class BoardService {
     const item = this.must(id);
     if (item.status !== 'review') throw new Error(`只有待驗收的項目可以驗收(目前是「${BOARD_STATUS_LABEL[item.status]}」${closedBy(item)})`);
     const done = this.put(withLog(item, { ts: this.now(), actor, kind: 'accepted', text: '驗收完成' }, { status: 'done' }));
-    this.unlockDownstream(done, actor);
+    this.queueUnlock(done);
     return done;
   }
+
+  /** 自動派出排成一串依序跑(要查專案成員,是非同步的);驗收本身不等它,也不會因為它丟錯。 */
+  private unlocking: Promise<void> = Promise.resolve();
+  private queueUnlock(done: BoardItem): void {
+    this.unlocking = this.unlocking.then(() => this.unlockDownstream(done)).catch(() => { /* 自動派出失敗不影響驗收 */ });
+  }
+  /** 等目前排著的自動派出跑完(測試用)。 */
+  whenIdle(): Promise<void> { return this.unlocking; }
 
   /**
    * 前置項目完成(驗收或直接標成完成)之後(白板 #135):這是某個「解鎖後自動派出」項目的最後一個前置項目時,
    * 自動派給它的預定承辦節點。走一般的 assign,所以承辦節點在休眠時一樣會自動喚醒(白板 #128)。
-   * 只在共同管理、沒暫停、未達同時進行上限的專案派出;不能派時不派,原因寫進紀錄與最新回報。
+   * 只在共同管理、沒暫停、未達同時進行上限的專案派出,預定承辦節點要還是專案成員;不能派時不派,原因寫進紀錄與最新回報。
+   * 被擋下的不會自動重試(之後恢復運作、名額空出來也一樣),要手動派出。紀錄的身分是 AUTO,不是觸發它的人。
    */
-  private unlockDownstream(done: BoardItem, actor: BoardActor): void {
+  private async unlockDownstream(done: BoardItem): Promise<void> {
+    const projects = await this.projects().catch(() => null);
     for (const it of this.list()) {
       if (!it.autoDispatch || it.status !== 'todo' || !it.dependsOn.includes(done.id)) continue;
       const all = this.list();
       if (blockedBy(it, all).length) continue;
       const prereqs = it.dependsOn.map(pid => all.find(x => x.id === pid)).filter((x): x is BoardItem => !!x);
-      const why = this.autoDispatchBlocker(it);
-      if (why) { this.noAutoDispatch(it.id, actor, why); continue; }
-      // 例如佇列已滿:不派,原因一樣寫進紀錄
-      try { this.assign(it.id, it.plannedAssigneeId!, actor, { auto: { prereqs } }); } catch (e) { this.noAutoDispatch(it.id, actor, (e as Error).message); }
+      try {
+        const why = this.autoDispatchBlocker(it, projects);
+        if (why) { this.noAutoDispatch(it.id, why); continue; }
+        this.assign(it.id, it.plannedAssigneeId!, AUTO, { auto: { prereqs } });
+      } catch (e) {
+        // 例如佇列已滿:不派,原因一樣寫進紀錄
+        try { this.noAutoDispatch(it.id, (e as Error).message); } catch { /* 項目可能剛被刪掉 */ }
+      }
     }
   }
 
   /** 自動派出前的檢查;可以派時回傳空字串。 */
-  private autoDispatchBlocker(it: BoardItem): string {
+  private autoDispatchBlocker(it: BoardItem, projects: BoardProject[] | null): string {
     if (it.proposal) return '這個項目還是提議,要先上白板';
     const s = this.settingsOf(it.projectId);
     if (s.mode !== 'shared') return '專案是使用者管理,只有共同管理的專案會自動派出,請手動派出';
@@ -313,14 +332,26 @@ export class BoardService {
     if (this.activeCount(it.projectId) >= s.limit) return `專案同時進行的項目已達上限 ${s.limit}`;
     if (!it.plannedAssigneeId) return '沒有設定預定承辦節點';
     if (!this.d.agents().some(a => a.id === it.plannedAssigneeId && !a.parentId)) return `預定承辦節點「${it.plannedAssigneeName || it.plannedAssigneeId}」已不在面板上`;
+    const project = projects?.find(p => p.id === it.projectId);
+    if (!project) return '查不到專案成員,請手動派出';
+    if (!project.members.some(m => m.id === it.plannedAssigneeId)) return `預定承辦節點「${it.plannedAssigneeName || it.plannedAssigneeId}」不是這個專案的成員`;
     return '';
   }
 
-  private noAutoDispatch(id: string, actor: BoardActor, why: string): void {
+  private noAutoDispatch(id: string, why: string): void {
     const cur = this.get(id);
     if (!cur) return;
     const text = `前置項目都完成了,但沒有自動派出:${why}`;
-    this.put(withLog(cur, { ts: this.now(), actor, kind: 'status', text }, { lastReport: text }));
+    this.put(withLog(cur, { ts: this.now(), actor: AUTO, kind: 'status', text }, { lastReport: text }));
+  }
+
+  /** 總管設定預定承辦節點時比照 chiefAssign:只能是專案成員。 */
+  private async ensurePlannedMember(projectId: string, x: Record<string, unknown>): Promise<void> {
+    const id = typeof x.plannedAssigneeId === 'string' ? x.plannedAssigneeId.trim() : '';
+    if (!id) return;
+    const agent = this.plannedAgent(id);
+    const project = (await this.projects()).find(p => p.id === projectId);
+    if (!project?.members.some(m => m.id === agent.id)) throw new Error(`「${agent.name}」不是這個專案的成員,預定承辦節點只能是成員(使用者可以在白板上把節點加進成員)`);
   }
 
   /** 退回:意見送回承辦節點(重新排進它的佇列)。 */
@@ -343,7 +374,7 @@ export class BoardService {
     const kind = status === 'shelved' ? 'shelved' : status === 'todo' ? 'restored' : 'status';
     const out = this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind, text: `改成${BOARD_STATUS_LABEL[status]}` }, { status, ...(status === 'todo' ? { assigneeId: null, assigneeName: '' } : {}) }));
     // 直接標成完成也算前置項目完成(blockedBy 只看 status === 'done')
-    if (status === 'done') this.unlockDownstream(out, actor);
+    if (status === 'done') this.queueUnlock(out);
     return out;
   }
 
@@ -425,6 +456,7 @@ export class BoardService {
     const s = this.ensureOpen(projectId);
     const x = { ...((input ?? {}) as Record<string, unknown>) };
     delete x.assigneeId;
+    await this.ensurePlannedMember(projectId, x);
     return this.create(x, chief, { proposal: s.mode !== 'shared' });
   }
 
@@ -433,6 +465,7 @@ export class BoardService {
    * 派給誰仍照管理模式(使用者管理時由使用者或總管的建議決定),所以節點發布時不能同時指派。
    */
   async nodeCreate(input: unknown, node: BoardActor): Promise<BoardItem> {
+    if (hasAutoFields((input ?? {}) as Record<string, unknown>)) throw new Error(NODE_NO_AUTO);
     const projectId = String(((input ?? {}) as Record<string, unknown>).projectId ?? '');
     const project = (await this.projects()).find(p => p.id === projectId);
     if (!project || !project.members.some(m => m.id === node.id)) throw new Error('只能發布到自己所屬的專案');
@@ -447,6 +480,7 @@ export class BoardService {
    * 別人的項目不能動(2026-12-06 使用者裁示)。
    */
   async nodeUpdate(id: string, patch: Record<string, unknown>, node: BoardActor): Promise<BoardItem> {
+    if (hasAutoFields(patch)) throw new Error(NODE_NO_AUTO);
     const item = this.must(id);
     const mine = !!node.id && item.createdBy.kind === 'node' && item.createdBy.id === node.id;
     const assigned = !!node.id && item.assigneeId === node.id;
@@ -463,7 +497,7 @@ export class BoardService {
       if (patch.status === 'todo' && cur.status !== 'shelved') throw new Error('只有擱置的項目可以恢復成待辦');
       if (patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('status 只能是 shelved(擱置)或 todo(恢復待辦)');
     }
-    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority, plannedAssigneeId: patch.plannedAssigneeId, autoDispatch: patch.autoDispatch }, node);
+    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, node);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, node);
     return out;
   }
@@ -512,14 +546,15 @@ export class BoardService {
     return this.reject(id, note, chief);
   }
 
-  /** 總管修改內容或改成擱置/待辦(只限共同管理)。 */
-  chiefUpdate(id: string, patch: Record<string, unknown>, chief: BoardActor): BoardItem {
+  /** 總管修改內容、預定承辦節點(只能是成員)、自動派出,或改成擱置/待辦(只限共同管理)。 */
+  async chiefUpdate(id: string, patch: Record<string, unknown>, chief: BoardActor): Promise<BoardItem> {
     const item = this.must(id);
     if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時只能建議,不能改項目');
     if (patch.status !== undefined && patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('update 的 status 只能是 shelved(擱置)或 todo(恢復待辦);完成請用 accept');
     if (patch.status !== undefined && item.status === 'doing') throw new Error('項目正在進行中,不能改狀態');
     // 還是提議的項目(白板 #6):status=todo 就讓它上白板(共同管理時總管可以自己轉正);提議不能擱置
     if (item.proposal && patch.status === 'shelved') throw new Error('這個項目還是提議,不能擱置;用 status=todo 讓它上白板,或請使用者婉拒');
+    await this.ensurePlannedMember(item.projectId, patch);
     let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority, plannedAssigneeId: patch.plannedAssigneeId, autoDispatch: patch.autoDispatch }, chief);
     if (item.proposal && patch.status === 'todo') return this.acceptProposal(id, chief);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, chief);

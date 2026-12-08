@@ -16,8 +16,8 @@ export const BOARD_STATUS_LABEL: Record<BoardStatus, string> = {
 export type BoardPriority = 'high' | 'mid' | 'low';
 export const BOARD_PRIORITY_LABEL: Record<BoardPriority, string> = { high: '高', mid: '中', low: '低' };
 
-/** 誰做的:使用者、總管或某個節點。 */
-export interface BoardActor { kind: 'user' | 'chief' | 'node'; id?: string; name?: string }
+/** 誰做的:使用者、總管、某個節點,或白板自己(system:解鎖後自動派出,白板 #135)。 */
+export interface BoardActor { kind: 'user' | 'chief' | 'node' | 'system'; id?: string; name?: string }
 
 export type BoardLogKind = 'created' | 'edited' | 'assigned' | 'started' | 'reported' | 'review' | 'accepted' | 'rejected' | 'stuck' | 'shelved' | 'restored' | 'deleted' | 'status';
 /** 項目的紀錄:每次狀態變化、回報、退回意見。 */

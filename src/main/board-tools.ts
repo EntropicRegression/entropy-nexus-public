@@ -75,6 +75,10 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
   };
   const label = (i: BoardItem) => `#${i.seq}「${i.title}」`;
   // 預定承辦節點與解鎖後自動派出(白板 #135):沒給就不動;planned_node 給 none 清掉
+  // 一般節點不能設定(等於派工),傳了就回明確的錯誤,不靜默忽略
+  if (!chief && (args.planned_node !== undefined || args.plannedNode !== undefined || args.auto_dispatch !== undefined || args.autoDispatch !== undefined)) {
+    if (action === 'create' || action === 'update') throw new Error('一般節點不能設定預定承辦節點(planned_node)或解鎖後自動派出(auto_dispatch):這等於派工,請由使用者或總管設定。');
+  }
   const planned = (): { plannedAssigneeId?: string | null } => {
     const key = str(args, 'planned_node', 'plannedNode');
     if (!key) return {};
@@ -103,7 +107,7 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
     case 'update': {
       const patch = { title: args.title, body: args.body, priority: args.priority, status: args.status, ...planned(), ...autoDispatch() };
       // 總管:共同管理時可以改任何項目;其他節點:只能改自己發布或自己承辦的
-      const it = chief ? d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
+      const it = chief ? await d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
       return `已更新 ${label(it)}:${it.proposal ? '提議(還沒上白板)' : BOARD_STATUS_LABEL[it.status]}。${autoNote(it)}`;
     }
     case 'accept': {
