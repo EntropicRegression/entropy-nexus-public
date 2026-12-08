@@ -21,7 +21,7 @@
       ['T1', 'codex', 'auto'], ['T2', 'antigravity', 'auto'],
       ['Dis', 'claude', 'auto'], ['DP1', 'codex', 'auto'], ['DP2', 'antigravity', 'auto'],
       ['Brk', 'claude', 'auto'], ['BP1', 'codex', 'auto'], ['BP2', 'antigravity', 'auto'],
-      ['HP1', 'codex', 'auto'], ['HP2', 'antigravity', 'auto'], ['HN1', 'codex', 'auto'],
+      ['HP1', 'codex', 'auto'], ['HP2', 'antigravity', 'auto'], ['HN1', 'codex', 'auto'], ['HQ1', 'claude', 'auto'],
     ];
     const id = {};
     for (const [n, b, m] of spec) id[n] = (await mk(n, b, m)).id;
@@ -111,6 +111,7 @@
     ok(hp2[1]?.includes('HOST-ASKS-R1') && hp2[1].includes('SAY-HP1-R2') && !hp2[1].includes('SAY-HP1-R1'), '第 2 輪 HP2 收到主持人與 HP1 第 2 輪的發言', hp2[1]);
     ok(hn.some(t => /^【會議 m\w+】第 1 輪結束,輪到主持人發言/.test(t)) && hn.some(t => /^【會議 m\w+\|第 1 輪\|Host\(主持人\)】\nHOST-ASKS-R1/.test(t)), '召開者對話有「輪到主持人發言」與主持人的發言', hn.join(' / '));
     ok((await meetPrompts('HN1')).length === 1, '全部無補充、主持人結束後沒有第 2 輪');
+    ok((await meetPrompts('HQ1')).length === 1, '預設 stop_when_quiet:全部無補充直接散會,沒有第 2 輪');
     log(done ? '主控台端結束' : '等不到用戶端回報');
   } catch (err) {
     log('失敗', err.stack ?? err.message);

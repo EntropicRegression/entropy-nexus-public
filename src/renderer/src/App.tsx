@@ -68,6 +68,10 @@ export function App() {
   const [dispatches, setDispatches] = useState<DispatchEntry[]>([]);
   const [maxActive, setMaxActive] = useState(4);
   const [quotaStop, setQuotaStop] = useState(0);
+  const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
+  // 分鐘數輸入用本地草稿:打字過程不夾限,失焦或按 Enter 才送出(核心會夾到 60 以上)
+  const [idleDraft, setIdleDraft] = useState<string | null>(null);
+  const commitIdleDraft = () => { if (idleDraft === null) return; const n = Math.round(Number(idleDraft)); setIdleDraft(null); if (idleDraft.trim() !== '' && Number.isFinite(n)) void window.nexus.setIdleSleep({ minutes: n }); };
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -141,6 +145,7 @@ export function App() {
       setAutopilot(s.autopilot);
       setMaxActive(s.maxActive);
       setQuotaStop(s.quotaStop);
+      if (s.idleSleep) setIdleSleep(s.idleSleep);
       setChiefId(s.chiefId ?? null);
       setCall(s.call ?? null);
       setLinks(s.links ?? []);
@@ -173,6 +178,7 @@ export function App() {
       }
       if (u.maxActive !== undefined) setMaxActive(u.maxActive);
       if (u.quotaStop !== undefined) setQuotaStop(u.quotaStop);
+      if (u.idleSleep) setIdleSleep(u.idleSleep);
       if (u.task) { const t = u.task; setTasks(prev => (prev.some(x => x.id === t.id) ? prev.map(x => (x.id === t.id ? t : x)) : [...prev, t])); }
       if (u.tasks) setTasks(u.tasks);
       if (u.usage) { const x = u.usage; setUsage(prev => ({ ...prev, [x.backend]: x })); }
@@ -316,6 +322,11 @@ ${c.note}` : ''}`}>
           <label className="limit" title="某家後台的額度用到這個百分比,就不再對它的節點送出新指令,排隊中的指令會暫停(0 表示不限制)。按右邊的「?」看完整說明。">
             <span>額度<span className="tb-long">上限</span></span>
             <input type="number" min={0} max={100} value={quotaStop} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 100) void window.nexus.setQuotaStop(n); }} />%
+          </label>
+          <label className="limit" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">
+            <input type="checkbox" className="idle-sleep-on" checked={idleSleep.on} onChange={e => void window.nexus.setIdleSleep({ on: e.target.checked })} />
+            <span>閒置休眠</span>
+            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? idleSleep.minutes} disabled={!idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={commitIdleDraft} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setIdleDraft(null); }} />分
           </label>
           <button className={`ghost help ${showLimitHelp ? 'on' : ''}`} onClick={() => setShowLimitHelp(v => !v)} title="說明:同時上限與額度上限" aria-label="說明:同時上限與額度上限">?</button>
         </div>

@@ -30,7 +30,9 @@ import { meetingRecordOf } from './meeting-record';
  * - ask_node 最多等 WAIT_MS 就先返回(各家 CLI 對工具呼叫的逾時不同,有的只有一分鐘),之後用 wait_reply 接著等。
  * - 會議(start_meeting):召開者是主持人,參與者是其他節點。主控台每一輪依序把「自己上次發言之後其他人說了什麼」交給下一位,每人一個回合。
  *   預設(host_turns)每一輪結束、還有下一輪時,start_meeting / wait_reply 會返回「輪到主持人發言」,主持人用 meeting_say 發言
- *   (下一輪的參與者會看到)或結束會議;同一輪所有參與者都表示沒有補充時也先交給主持人決定。主持人超過 MEETING_TURN_MS 沒有回應就散會。
+ *   (下一輪的參與者會看到)或結束會議。主持人超過 MEETING_TURN_MS 沒有回應就散會。
+ *   同一輪所有參與者都表示沒有補充時直接散會,把完整紀錄交回主持人,不再進主持人回合(stop_when_quiet,預設 true,白板 #132);
+ *   主持人傳 stop_when_quiet: false 時改成先交給主持人決定(舊行為)。
  *   host_turns 為 false 時主持人不發言:所有人在同一輪都表示沒有補充,或輪數用完就結束。
  *   「每次詢問」模式的召開者只在開會時問使用者一次,整場放行。每則發言即時記在召開者的對話裡,使用者看得到全程;
  *   中斷召開者(或它的回合結束)就散會,正在發言的節點也一併中斷。
@@ -147,6 +149,8 @@ interface Meeting {
   waiters: Set<() => void>;
   /** 每一輪之間是否輪到主持人發言。 */
   hostTurns: boolean;
+  /** 同一輪所有參與者都沒有補充時直接散會,不進主持人回合(白板 #132,預設 true)。 */
+  stopWhenQuiet: boolean;
   /** 正在等主持人發言(第 round 輪結束後);resolve(true) 表示結束會議。 */
   hostTurn: { round: number; quiet: boolean; resolve: (end: boolean) => void } | null;
   /** 主持人上次發言時的紀錄長度;輪到它時只給之後的新發言。 */
@@ -202,6 +206,7 @@ const TOOL_DEFS = [
         participants: { type: 'array', items: { type: 'string' }, description: '參與節點的名稱或 id(用 list_nodes 查),1 到 5 個,不含你自己。' },
         rounds: { type: 'number', description: '最多討論幾輪(每輪每位參與者發言一次),1 到 6,預設 2。' },
         host_turns: { type: 'boolean', description: '每一輪之間是否輪到你(主持人)發言,預設 true。設為 false 時你不發言,所有參與者同一輪都表示沒有補充就提前結束。' },
+        stop_when_quiet: { type: 'boolean', description: '同一輪所有參與者都表示沒有補充時,是否直接散會並把完整紀錄交還給你,預設 true。設為 false 時改成先輪到你發言,由你決定追問或結束。' },
         project: { type: 'string', description: '選填:這場會議屬於哪個專案(整場每一輪都記在這個專案)(專案名稱或 ID,list_nodes 的「專案」欄)。不填就每位參與者記到自己的工作目錄所屬的專案;只接受主控台已知的專案。' },
       },
       required: ['topic', 'participants'],
@@ -618,7 +623,8 @@ export class Interop {
           const names = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,、,\n]/) : []).map((x: unknown) => String(x).trim()).filter(Boolean);
           if (!topic || !names.length) throw new Error(`start_meeting 需要 topic(字串:會議主題與背景)與 participants(字串陣列:參與節點的名稱或 id)。這次收到的參數是:${JSON.stringify(Object.keys(args))}。請用正確的參數再呼叫一次。`);
           const hostTurns = ![false, 'false'].includes(args.host_turns ?? args.hostTurns);
-          return text(await this.startMeeting(callerId, topic, names, Number(args.rounds ?? args.max_rounds ?? 2), hostTurns, pick('project', 'project_id', 'projectId', 'project_name')));
+          const stopWhenQuiet = ![false, 'false'].includes(args.stop_when_quiet ?? args.stopWhenQuiet);
+          return text(await this.startMeeting(callerId, topic, names, Number(args.rounds ?? args.max_rounds ?? 2), hostTurns, pick('project', 'project_id', 'projectId', 'project_name'), stopWhenQuiet));
         }
         if (params?.name === 'meeting_say') {
           const rid = pick('request_id', 'requestId', 'meeting_id', 'id');
@@ -793,7 +799,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
 
   // ---------- 會議
 
-  private async startMeeting(callerId: string, topic: string, names: string[], rounds: number, hostTurns: boolean, projectArg = ''): Promise<string> {
+  private async startMeeting(callerId: string, topic: string, names: string[], rounds: number, hostTurns: boolean, projectArg = '', stopWhenQuiet = true): Promise<string> {
     const core = this.core!;
     this.prune();
     const caller = this.agents().find(a => a.id === callerId);
@@ -821,7 +827,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
       const decision = await core.requestApproval(callerId, '召開會議', `${members.map(a => a.name).join('、')}(最多 ${total} 輪):${topic.replace(/\s+/g, ' ').slice(0, 80)}`, `要召開一場會議,參與的節點:${who}。最多 ${total} 輪,每輪每個節點發言一次(各算一個回合,會用到它們的額度)${hostTurns ? ',每輪之間由召開者主持發言' : ''};允許後整場會議不再逐次詢問。\n\n主題:\n${topic}`);
       if (decision === 'deny') throw new Error('使用者拒絕召開這場會議。');
     }
-    const m: Meeting = { id: `m${randomUUID().slice(0, 7)}`, callerId, callerName: caller.name, topic, participants: members.map(a => ({ id: a.id, name: a.name })), rounds: total, createdAt: Date.now(), transcript: [], conclusion: '', round: 0, status: 'running', error: '', current: null, waiters: new Set(), hostTurns, hostTurn: null, hostSeen: 0, chiefHost: this.core?.isChief(callerId) ?? false, ...(project ? { project } : {}) };
+    const m: Meeting = { id: `m${randomUUID().slice(0, 7)}`, callerId, callerName: caller.name, topic, participants: members.map(a => ({ id: a.id, name: a.name })), rounds: total, createdAt: Date.now(), transcript: [], conclusion: '', round: 0, status: 'running', error: '', current: null, waiters: new Set(), hostTurns, stopWhenQuiet, hostTurn: null, hostSeen: 0, chiefHost: this.core?.isChief(callerId) ?? false, ...(project ? { project } : {}) };
     if (!project) { const hp = await projectOf(caller.cwd).catch(() => null); if (hp) m.hostProject = { id: hp.id, name: hp.name }; }
     this.meetings.set(m.id, m);
     this.publish();
@@ -877,14 +883,18 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
         this.record(m, round, part.name, said.slice(-MEETING_STATEMENT_MAX) || '(沒有文字發言)', part.id);
       }
       if (!spoke) { this.endMeeting(m, 'failed', '這一輪沒有任何參與者完成發言'); return; }
-      // 還有下一輪:交給主持人發言或結束(所有人都沒有補充時也由主持人決定)
+      const quiet = nothing === spoke;
+      // 所有人都沒有補充:直接散會(stop_when_quiet 預設開;關掉時還有下一輪就先交給主持人決定)。
+      // 這一輪有人被略過或沒完成發言時不自動散會,交給主持人決定(那位可能還有話要說)
+      const everyone = spoke === m.participants.length;
+      if (quiet && ((m.stopWhenQuiet && everyone) || !m.hostTurns || round >= m.rounds)) { this.record(m, 0, '主控台', `第 ${round} 輪所有人都表示沒有補充,提前結束。`, null, round); break; }
+      // 還有下一輪:交給主持人發言或結束
       if (m.hostTurns && round < m.rounds) {
-        const end = await this.hostTurn(m, round, nothing === spoke);
+        const end = await this.hostTurn(m, round, quiet);
         if (m.status !== 'running') return;
         if (end) break;
         continue;
       }
-      if (nothing === spoke) { this.record(m, 0, '主控台', `第 ${round} 輪所有人都表示沒有補充,提前結束。`, null, round); break; }
     }
     this.endMeeting(m, 'done', '');
   }

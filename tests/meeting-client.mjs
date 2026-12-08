@@ -119,9 +119,12 @@ try {
   check('紀錄裡參與者發言 2 輪 × 2 人', entries(h3.text).map(x => `${x.name}${x.round}`).join() === 'HP11,HP21,HP12,HP22', entries(h3.text).map(x => `${x.name}${x.round}`).join());
   check('會議結束後 meeting_say 回完整紀錄', (await call('Host', 'meeting_say', { request_id: hid, text: 'late' })).text.includes('【會議紀錄】'));
 
-  // ---- 12. 主持人發言模式下全部【無補充】:不自動結束,交給主持人決定
-  const q1 = await meet('Host', { topic: `沒什麼好講。${script('HN1=沒有。\\n【無補充】')}`, participants: ['HN1'], rounds: 3 });
-  check('全部【無補充】時仍輪到主持人,並註明沒有補充', !q1.error && q1.text.includes(HT) && q1.text.includes('所有參與者都表示沒有補充'), q1.text);
+  // ---- 12. 主持人發言模式下全部【無補充】:預設(stop_when_quiet)直接散會,主持人拿到完整紀錄,不進主持人回合(白板 #132)
+  const s1 = await finish('Host', await meet('Host', { topic: `沒什麼好講。${script('HQ1=沒有。\\n【無補充】')}`, participants: ['HQ1'], rounds: 3 }));
+  check('預設:全部【無補充】直接散會,回完整紀錄、沒有輪到主持人', !s1.error && s1.text.startsWith('會議結束。') && s1.text.includes('提前結束') && s1.text.includes('◆ HQ1(第 1 輪)') && !s1.text.includes(HT), s1.text);
+  // stop_when_quiet: false:不自動結束,交給主持人決定(舊行為)
+  const q1 = await meet('Host', { topic: `沒什麼好講。${script('HN1=沒有。\\n【無補充】')}`, participants: ['HN1'], rounds: 3, stop_when_quiet: false });
+  check('stop_when_quiet: false:全部【無補充】時仍輪到主持人,並註明沒有補充', !q1.error && q1.text.includes(HT) && q1.text.includes('所有參與者都表示沒有補充'), q1.text);
   const q2 = await finish('Host', await call('Host', 'meeting_say', { request_id: rid(q1.text), end: true }));
   check('主持人只用 end 結束(不附發言)', !q2.error && q2.text.startsWith('會議結束。') && entries(q2.text).length === 1 && !q2.text.includes('(主持人)('), q2.text);
 
