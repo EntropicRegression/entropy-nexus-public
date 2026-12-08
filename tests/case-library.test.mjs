@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CASE_DAILY_CAP, CASE_MIN_AGENT_MESSAGES, CASE_MIN_MINUTES, detectCandidate, notCandidateReason, suggestedReasons } from '../src/shared/case-candidates.ts';
+import { CASE_DAILY_CAP, CASE_MIN_AGENT_MESSAGES, CASE_MIN_MINUTES, caseFileCount, detectCandidate, notCandidateReason, suggestedReasons } from '../src/shared/case-candidates.ts';
 import { formatCommentsPrompt } from '../src/shared/review.ts';
 import { CASE_DECLINE, CASE_PROMPT_LEAD, CASE_SECTIONS, CaseService, PENDING_RETRY_MS, caseIdFromPath, formatCaseId, formatCasePrompt, nextCaseId, parseCaseId, parseSubmission, suggestPrecedents } from '../src/main/cases.ts';
 import { safeName, writeMemory } from '../src/main/memory-write.ts';
@@ -24,6 +24,19 @@ const mkTask = (over = {}) => ({
 const detect = (task, extra = {}) => detectCandidate({ task, agentMessages: 0, failures: 0, files: 1, ...extra });
 
 // ---- 候選偵測
+test('檔案數:changes 是 null 或快照沒算完時改用事件推得的數字', () => {
+  assert.equal(caseFileCount(null, 3), 3);
+  assert.equal(caseFileCount(undefined, 0), 0);
+  assert.equal(caseFileCount({ git: true, end: null, files: 0 }, 2), 2);
+  assert.equal(caseFileCount({ git: false, end: null, files: 1 }, 4), 4);
+  assert.equal(caseFileCount({ git: true, end: 'abc', files: 5 }, 0), 5);
+  // 快照說沒改(例如全被還原)就以快照為準
+  assert.equal(caseFileCount({ git: true, end: 'abc', files: 0 }, 3), 0);
+  // 接進偵測:changes 為 null、事件顯示改過檔的 40 分鐘任務仍自動觸發
+  const slow = mkTask({ endedAt: 1_000_000 + 40 * MIN, changes: null });
+  assert.equal(detect(slow, { files: caseFileCount(slow.changes, 2) }).length, 1);
+  assert.deepEqual(suggestedReasons({ task: slow, agentMessages: 0, failures: 0, files: caseFileCount(slow.changes, 2) }), []);
+});
 test('候選(較嚴的新規則):耗時、對話多沒改檔案不自動寫;失敗後成功與審查打回照舊自動', () => {
   const slow = mkTask({ endedAt: 1_000_000 + 45 * MIN });
   assert.deepEqual(detect(slow, { files: 0 }), []);

@@ -75,3 +75,12 @@ export function suggestedReasons(input: CandidateInput): string[] {
   if (rs.some(r => !r.weak)) return [];
   return rs.map(r => r.text);
 }
+
+/**
+ * 任務改了幾個檔案:結束快照算完的 git 任務用快照的數字;changes 是 null(快照逾時、大資料夾、模擬節點)、
+ * 非 git 或還沒算完時,取快照數字與事件推得的檔案數較大者,避免真的改過檔的任務被當成沒改。
+ */
+export function caseFileCount(changes: { git: boolean; end: string | null; files: number } | null | undefined, eventFiles: number): number {
+  if (changes && changes.git && changes.end !== null) return changes.files;
+  return Math.max(changes?.files ?? 0, eventFiles);
+}

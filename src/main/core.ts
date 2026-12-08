@@ -14,6 +14,7 @@ import { AntigravityAdapter } from './adapters/antigravity';
 import { ClaudeAdapter } from './adapters/claude';
 import { CodexAdapter } from './adapters/codex';
 import { FakeAdapter } from './adapters/fake';
+import { caseFileCount } from '../shared/case-candidates';
 import { changesFromEvents, commitChanges, diffTrees, revertChanges, snapshotTree, summarizeTrees } from './changes';
 import { closeAllTerminals, closeTerminal, hasTerminal, openTerminal, resizeTerminal, terminalBuffer, writeTerminal } from './terminal';
 import { canRebuildWorktree, createWorktree, insideWorktreeHome, mergeBack, openPullRequest, rebuildWorktree, removeWorktree, worktreeStatus } from './worktree';
@@ -87,6 +88,9 @@ export interface MemoirHook {
  * 核心服務:管理節點與它們的 CLI session。
  * 所有事件先寫進資料庫再推送給畫面;節點狀態只由轉接器事件決定。
  */
+/** 判例偵測最多等結束快照這麼久(毫秒)。 */
+const CASE_CAPTURE_WAIT_MS = 15000;
+
 export class Core {
   private agents = new Map<string, AgentInfo>();
   /** 主控台自己發出、等使用者回應的授權:request id → 所屬節點、回應後要恢復的狀態說明、回呼。 */
@@ -1928,9 +1932,10 @@ ${text}
   /** 判例的偵測與填欄位用:任務期間節點說了幾則話、失敗幾次(錯誤事件,加上這次是重試上一次失敗的同一句指令)。 */
   caseFacts(task: TaskInfo): { agentMessages: number; failures: number; files: number } {
     const events = this.store.agentEventsBetween(task.agentId, task.startedAt, task.endedAt ?? Date.now());
+    const c = task.changes;
     const prev = [...this.tasks.values()].filter(t => t.agentId === task.agentId && t.startedAt < task.startedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
     return {
-      files: task.changes?.files ?? 0,
+      files: caseFileCount(c, new Set(changesFromEvents(events).files.map(f => f.path)).size),
       agentMessages: events.filter(e => e.type === 'message' && e.role === 'agent').length,
       failures: events.filter(e => e.type === 'error').length + (prev && prev.status === 'failed' && prev.title === task.title ? 1 : 0),
     };
@@ -2171,9 +2176,9 @@ ${section}
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
     if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }
-    const endCapture = this.captureEnd(task);
+    // 吞掉失敗:結束快照算不出來時,判例偵測改用事件推得的檔案數(見 caseFacts);這個 promise 不會 reject
+    const endCapture: Promise<void> = this.captureEnd(task).catch(e => { console.error('結束快照失敗', e); }).then(() => { if (this.endCaptures.get(task.id) === endCapture) this.endCaptures.delete(task.id); });
     this.endCaptures.set(task.id, endCapture);
-    void endCapture.finally(() => { if (this.endCaptures.get(task.id) === endCapture) this.endCaptures.delete(task.id); });
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }
     return task;
@@ -2210,7 +2215,11 @@ ${section}
           // 等結束快照算完再判斷,「有沒有真的改檔案」才有資料
           if (ended?.status === 'done' && !ended.from?.flow) {
             const done = ended;
-            void (this.endCaptures.get(done.id) ?? Promise.resolve()).catch(() => {}).then(() => this.cases?.onTaskEnded(done));
+            // 最多等 15 秒:結束快照卡住時照樣判斷(檔案數改用事件推得的)
+            const wait = this.endCaptures.get(done.id) ?? Promise.resolve();
+            let timer: NodeJS.Timeout | undefined;
+            void Promise.race([wait, new Promise<void>(r => { timer = setTimeout(r, CASE_CAPTURE_WAIT_MS); })])
+              .then(() => { clearTimeout(timer); this.cases?.onTaskEnded(done); }, () => { clearTimeout(timer); this.cases?.onTaskEnded(done); });
           }
         } else if (e.state === 'error') {
           this.speakEnd(agent, this.finishTask(agent.id, 'failed', e.detail ?? ''), 'error');
