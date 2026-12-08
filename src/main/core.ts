@@ -1370,6 +1370,8 @@ ${text}
       ?? this.quotaReached(agent)
       ?? (opts.byChief && !opts.chiefPower ? '使用者關掉了「總管可以喚醒/休眠節點」' : null);
     if (why) return { woke: false, text: `承辦節點「${agent.name}」在休眠,沒有自動喚醒:${why}。交辦還在它的佇列裡,手動喚醒後就會開工。` };
+    // 佇列暫停中(先前出錯、被中斷或額度上限):醒來也不會送出,不喚醒,請使用者處理
+    if (agent.queuePaused) return { woke: false, text: `承辦節點「${agent.name}」在休眠,沒有自動喚醒:它的佇列暫停中(${agent.queuePaused})。喚醒節點並按佇列的「繼續」後才會開工。` };
     this.onAdapterEvent(id, { type: 'note', text: '白板派來了工作,主控台自動喚醒這個節點,醒來後開工。' });
     void this.wake(id).catch(() => {});
     return { woke: true, text: `承辦節點「${agent.name}」在休眠,已自動喚醒,醒來後開工。` };
