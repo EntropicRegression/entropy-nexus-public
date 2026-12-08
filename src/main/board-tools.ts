@@ -74,13 +74,30 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
     return keys.map(k => (/^\d+$/.test(k) ? list.find(i => i.seq === Number(k)) : list.find(i => i.id === k))?.id).filter((x): x is string => !!x);
   };
   const label = (i: BoardItem) => `#${i.seq}「${i.title}」`;
+  // 預定承辦節點與解鎖後自動派出(白板 #135):沒給就不動;planned_node 給 none 清掉
+  // 一般節點不能設定(等於派工),傳了就回明確的錯誤,不靜默忽略
+  if (!chief && (args.planned_node !== undefined || args.plannedNode !== undefined || args.auto_dispatch !== undefined || args.autoDispatch !== undefined)) {
+    if (action === 'create' || action === 'update') throw new Error('一般節點不能設定預定承辦節點(planned_node)或解鎖後自動派出(auto_dispatch):這等於派工,請由使用者或總管設定。');
+  }
+  const planned = (): { plannedAssigneeId?: string | null } => {
+    const key = str(args, 'planned_node', 'plannedNode');
+    if (!key) return {};
+    return { plannedAssigneeId: /^(none|null|-)$/i.test(key) ? null : findNode(key).id };
+  };
+  const autoDispatch = (): { autoDispatch?: boolean } => {
+    const v = args.auto_dispatch ?? args.autoDispatch;
+    if (v === true || v === 'true') return { autoDispatch: true };
+    if (v === false || v === 'false') return { autoDispatch: false };
+    return {};
+  };
+  const autoNote = (i: BoardItem) => (i.autoDispatch ? `解鎖後自動派給 ${i.plannedAssigneeName || '(還沒設定預定承辦節點)'}。` : '');
 
   switch (action) {
     case 'create': {
       const p = findProject(str(args, 'project', 'project_id', 'project_name'));
-      const input = { projectId: p.id, title: str(args, 'title', 'name'), body: str(args, 'body', 'description', 'content'), priority: str(args, 'priority'), dependsOn: depends() };
+      const input = { projectId: p.id, title: str(args, 'title', 'name'), body: str(args, 'body', 'description', 'content'), priority: str(args, 'priority'), dependsOn: depends(), ...planned(), ...autoDispatch() };
       const it = chief ? await d.board.chiefCreate(input, actor) : await d.board.nodeCreate(input, actor);
-      return it.proposal ? `已提議 ${label(it)}(專案「${p.name}」),等使用者在白板上按「上白板」。` : `已上白板 ${label(it)}(專案「${p.name}」)。`;
+      return (it.proposal ? `已提議 ${label(it)}(專案「${p.name}」),等使用者在白板上按「上白板」。` : `已上白板 ${label(it)}(專案「${p.name}」)。`) + autoNote(it);
     }
     case 'assign': {
       chiefOnly();
@@ -88,10 +105,10 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
       return it.suggestion ? `已建議把 ${label(it)} 派給 ${it.suggestion.agentName}(使用者管理:等使用者按「派出」)。` : `已把 ${label(it)} 派給 ${it.assigneeName},排進它的佇列。`;
     }
     case 'update': {
-      const patch = { title: args.title, body: args.body, priority: args.priority, status: args.status };
+      const patch = { title: args.title, body: args.body, priority: args.priority, status: args.status, ...planned(), ...autoDispatch() };
       // 總管:共同管理時可以改任何項目;其他節點:只能改自己發布或自己承辦的
-      const it = chief ? d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
-      return `已更新 ${label(it)}:${it.proposal ? '提議(還沒上白板)' : BOARD_STATUS_LABEL[it.status]}。`;
+      const it = chief ? await d.board.chiefUpdate(findItem().id, patch, actor) : await d.board.nodeUpdate(findItem().id, patch, actor);
+      return `已更新 ${label(it)}:${it.proposal ? '提議(還沒上白板)' : BOARD_STATUS_LABEL[it.status]}。${autoNote(it)}`;
     }
     case 'accept': {
       chiefOnly();
@@ -140,7 +157,7 @@ async function view(d: BoardToolDeps, caller: AgentInfo, chief: boolean, project
     if (!mine.length) out.push('(沒有未完成的項目)');
     for (const st of BOARD_STATUSES) {
       for (const i of mine.filter(x => x.status === st)) {
-        const flags = [i.proposal ? '提議中' : '', i.suggestion ? `總管建議給 ${i.suggestion.agentName}` : ''].filter(Boolean).join(',');
+        const flags = [i.proposal ? '提議中' : '', i.suggestion ? `總管建議給 ${i.suggestion.agentName}` : '', i.autoDispatch ? `解鎖後自動派給 ${i.plannedAssigneeName || '?'}` : ''].filter(Boolean).join(',');
         out.push(`- #${i.seq} [${BOARD_STATUS_LABEL[i.status]}${flags ? `|${flags}` : ''}] ${i.title}(優先度${BOARD_PRIORITY_LABEL[i.priority]}${i.assigneeName ? `,承辦 ${i.assigneeName}` : ''}${i.dependsOn.length ? `,前置 ${i.dependsOn.map(id => `#${items.find(x => x.id === id)?.seq ?? '?'}`).join(' ')}` : ''})${i.lastReport ? `:${i.lastReport.slice(0, 150)}` : ''}`);
       }
     }
