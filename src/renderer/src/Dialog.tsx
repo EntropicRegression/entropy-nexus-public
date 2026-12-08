@@ -326,7 +326,9 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
           <span className="muted">{isSub ? `子代理 · 由 ${parentName || '上層節點'} 呼叫` : `${BACKEND_LABEL[a.backend]}${a.simulated ? ' · 模擬' : ''}`}</span>
           {!isSub && a.model && <span className="tag-model" title="這個節點指定的模型">{a.model}</span>}
           <span className="muted path" title={a.cwd}>{a.cwd}</span>
-          {a.permissionMode === 'auto' && <span className="tag-auto" title="檔案修改與一般指令不會詢問,有風險的動作才會擋下或詢問">自動執行</span>}
+          {a.permissionMode === 'auto' && (cap?.approvals === false
+            ? <span className="tag-auto" title="呼叫其他節點或召開會議前不先問你">呼叫節點不詢問</span>
+            : <span className="tag-auto" title="檔案修改與一般指令不會詢問,有風險的動作才會擋下或詢問">自動執行</span>)}
           {cap && !cap.approvals && <span className="tag-auto" title={cap.note}>不詢問權限</span>}
           <span className="spacer" />
           <span className="state">{STATE_LABEL[a.state]}</span>
@@ -381,16 +383,24 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
               <input list="dlg-models" value={form.model} onChange={e => setForm(f => ({ ...f, model: e.target.value }))} placeholder="預設" />
               <datalist id="dlg-models">{(cap?.models ?? []).map(m => <option key={m} value={m} />)}</datalist>
             </label>
-            {cap?.approvals !== false && (
+            {cap?.approvals !== false ? (
               <label>權限模式
                 <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
                   <option value="ask">每次詢問</option>
                   <option value="auto">自動執行</option>
                 </select>
               </label>
+            ) : (
+              <label>呼叫節點與開會
+                <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
+                  <option value="ask">每次詢問</option>
+                  <option value="auto">自動(不先問你)</option>
+                </select>
+                <span className="note">這個後台自己的動作照「允許的工具」白名單,不受這個設定影響;這裡只決定它呼叫其他節點或召開會議前要不要先問你。切換不必重新啟動。</span>
+              </label>
             )}
-            {form.permissionMode === 'auto' && a.permissionMode !== 'auto' && <span className="note warn">{isChief ? '總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。' : '修改檔案與一般指令不會再詢問,只有判斷為有風險或超出工作目錄的動作才會擋下或詢問。'}</span>}
-            <span className="muted">換模型或權限模式會重新啟動 session,對話內容保留(節點要先停下來)。要換工作目錄請用下方的「轉移工作區」。</span>
+            {form.permissionMode === 'auto' && a.permissionMode !== 'auto' && <span className="note warn">{isChief ? '總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。' : cap?.approvals === false ? '它呼叫其他節點或召開會議時不會先問你;被呼叫的節點仍照自己的權限模式執行。' : '修改檔案與一般指令不會再詢問,只有判斷為有風險或超出工作目錄的動作才會擋下或詢問。'}</span>}
+            <span className="muted">{cap?.approvals === false ? '換模型會重新啟動 session' : '換模型或權限模式會重新啟動 session'},對話內容保留(節點要先停下來)。要換工作目錄請用下方的「轉移工作區」。</span>
             <span className="spacer" />
             <button onClick={() => setEditing(false)}>取消</button>
             <button className="primary" disabled={!form.name.trim()} onClick={() => void save()}>儲存</button>
