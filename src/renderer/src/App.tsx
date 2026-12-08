@@ -19,6 +19,7 @@ import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard }
 import { BoardScene, type BoardMore } from './board';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
 import { BACKEND_COLOR, ZONE_TITLE, hex } from './theme';
+import appIcon from './assets/icon-64.png';
 
 const MAX_EVENTS = 80;
 // Alt+N 依序跳到需要你的節點:待授權的排最前面
@@ -276,7 +277,7 @@ export function App() {
   return (
     <div className="shell">
       <header className="topbar">
-        <div className="brand">ENTROPY NEXUS</div>
+        <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
         <div className="caps">
           {caps.map(c => {
             const status = c.simulated ? '模擬' : c.available ? c.version ?? '已連線' : '未安裝';

@@ -759,6 +759,15 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
   .topbar .tb-long { display: none; }
 }
 
+/* 頂部列兼標題列(Windows 隱藏原生標題列,見 main/index.ts 的 TITLEBAR_OVERLAY):
+   空白處可拖曳視窗、雙擊最大化或還原;按鈕、輸入框、選單與有提示文字的標籤不拖曳。
+   右邊讓出系統視窗按鈕的位置:env(titlebar-area-*) 只有桌面視窗有,瀏覽器的完整介面(遠端)退回原本的 16px / 10px */
+.topbar { -webkit-app-region: drag; app-region: drag; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--topbar-pad, 16px)); }
+.topbar button, .topbar input, .topbar select, .topbar textarea, .topbar a, .topbar label, .topbar .chip, .topbar-more, .topbar .limits { -webkit-app-region: no-drag; app-region: no-drag; }
+.brand { display: inline-flex; align-items: center; gap: 8px; user-select: none; }
+.brand img { width: 18px; height: 18px; flex: none; filter: drop-shadow(0 0 6px rgba(63, 216, 230, 0.45)); }
+@media (max-width: 860px) { .topbar { --topbar-pad: 10px; } }
+
 .df-dispatch td { padding: 3px 6px 3px 0; vertical-align: top; }
 .df-dispatch .df-dtime { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
 .df-dispatch .df-dwho { white-space: nowrap; }
