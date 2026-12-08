@@ -486,7 +486,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
-  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
+  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
   const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
@@ -504,6 +504,11 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
         {opts && (
           <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
             <input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點
+          </label>
+        )}
+        {opts && (
+          <label className="bd-option" title="預設:任務耗時超過 30 分鐘、或節點回覆至少 15 則,還要真的改了檔案(或中途失敗後成功)才自動請節點寫判例,其餘改在任務卡顯示「建議記成判例」。開啟時回到舊規則:只憑耗時或回覆數就自動請節點寫。">
+            <input type="checkbox" checked={opts.caseLegacy} onChange={e => setOptions({ caseLegacy: e.target.checked })} />判例沿用舊的自動觸發規則
           </label>
         )}
         {opts && (
@@ -582,6 +587,34 @@ function DependsPick({ value, onChange, all, self }: { value: string[]; onChange
   );
 }
 
+/**
+ * 預定承辦節點與「解鎖後自動派出」(白板 #135):最後一個前置項目完成時自動派給預定承辦節點。
+ * 只在共同管理的專案生效,預定承辦節點要是專案成員;下方提示目前會不會觸發。被擋下(暫停、到上限)的不會自動重試。
+ */
+function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onChange: (p: { plannedAssigneeId?: string | null; autoDispatch?: boolean }) => void }) {
+  const tops = agents.filter(a => !a.parentId);
+  const memberIds = new Set(project?.members.map(m => m.id) ?? []);
+  const sorted = [...tops.filter(a => memberIds.has(a.id)), ...tops.filter(a => !memberIds.has(a.id)).sort((a, b) => a.name.localeCompare(b.name))];
+  const gone = !!item.plannedAssigneeId && !tops.some(a => a.id === item.plannedAssigneeId);
+  const hint = !item.autoDispatch ? ''
+    : project?.mode !== 'shared' ? '只在共同管理的專案生效;這個專案是使用者管理,不會自動派出。'
+    : !item.plannedAssigneeId ? '請先選預定承辦節點。'
+    : !memberIds.has(item.plannedAssigneeId) ? '預定承辦節點不是專案成員,不會自動派出(請先把它加進成員)。'
+    : !item.dependsOn.length ? '沒有前置項目,不會觸發。'
+    : `最後一個前置項目完成時,自動派給 ${item.plannedAssigneeName}。`;
+  return (
+    <div className="bd-deps bd-auto">
+      <select data-planned value={item.plannedAssigneeId ?? ''} onChange={e => onChange({ plannedAssigneeId: e.target.value || null })}>
+        <option value="">(不指定)</option>
+        {gone && <option value={item.plannedAssigneeId}>{item.plannedAssigneeName}(已不在面板上)</option>}
+        {sorted.map(a => <option key={a.id} value={a.id}>{a.name}{memberIds.has(a.id) ? '' : '(非成員)'}</option>)}
+      </select>
+      <label className="bd-auto-check"><input type="checkbox" data-auto-dispatch checked={!!item.autoDispatch} onChange={e => onChange({ autoDispatch: e.target.checked })} />解鎖後自動派出</label>
+      {hint && <span className="bd-note">{hint}</span>}
+    </div>
+  );
+}
+
 function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item: BoardItem; state: BoardState; agents: AgentInfo[]; onOpenAgent: (id: string) => void }) {
   const [title, setTitle] = useState(item.title);
   const [body, setBody] = useState(item.body);
@@ -640,6 +673,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
         </div>
         {mode === 'assign' && <><AssignPicker item={item} project={project} agents={agents} onDone={e => { setMode(''); setErr(e ?? ''); }} /><div className="bd-actions"><button onClick={() => setMode('')}>取消</button></div></>}
         <div className="bd-row top"><span className="bd-k">前置項目</span><DependsPick value={item.dependsOn} onChange={ids => void run(() => window.nexus.boardUpdate(item.id, { dependsOn: ids }))} all={state.items} self={item.id} /></div>
+        <div className="bd-row top"><span className="bd-k">預定承辦</span><AutoDispatchPick item={item} project={project} agents={agents} onChange={p => void run(() => window.nexus.boardUpdate(item.id, p))} /></div>
         {item.lastReport && <div className="bd-last"><span className="bd-k">最新回報</span><p>{item.lastReport}</p></div>}
         <div className="bd-k bd-tl-title">進度紀錄</div>
         <ol className="bd-timeline">

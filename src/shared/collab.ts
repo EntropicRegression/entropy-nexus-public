@@ -1,5 +1,6 @@
 // 協作過程可視化的純邏輯:進行中的連線、任務來源標籤、分派紀錄的整理與保留。
 // 主行程與畫面共用;只有型別匯入,不依賴 Electron(單元測試 tests/collab.test.mjs 直接載入)。
+import { suspectCumulative } from './spend-suspect.ts';
 import type { DispatchEntry, DispatchStatus, LinkInfo, TaskInfo } from './types';
 
 /** interop 內部的「呼叫請求」需要的欄位。meetingId 有值表示這是會議裡某位參與者的發言回合(不單獨畫成呼叫)。 */
@@ -59,10 +60,10 @@ export const dispatchTitle = (prompt: string): string => cut(prompt, 60) || '(�
 export const DISPATCH_LABEL: Record<DispatchStatus, string> = { running: '進行中', done: '完成', failed: '失敗', timeout: '逾時' };
 
 /** 分派紀錄的一列:狀態文字、耗時(進行中算到 now)。cost 由任務查,查不到是 null。 */
-export function dispatchRow(d: DispatchEntry, now: number, tasks: Array<Pick<TaskInfo, 'id' | 'cost'>>): { status: string; durationMs: number; cost: { tokens: number; usd: number } | null } {
+export function dispatchRow(d: DispatchEntry, now: number, tasks: Array<Pick<TaskInfo, 'id' | 'cost'> & Partial<Pick<TaskInfo, 'backend'>>>): { status: string; durationMs: number; cost: { tokens: number; usd: number } | null; suspect: boolean } {
   const task = d.taskId ? tasks.find(t => t.id === d.taskId) : undefined;
   const cost = task?.cost && task.cost.tokens > 0 ? { tokens: task.cost.tokens, usd: task.cost.usd } : null;
-  return { status: DISPATCH_LABEL[d.status], durationMs: Math.max(0, (d.endedAt ?? now) - d.startedAt), cost };
+  return { status: DISPATCH_LABEL[d.status], durationMs: Math.max(0, (d.endedAt ?? now) - d.startedAt), cost, suspect: !!cost && !!task?.backend && suspectCumulative({ backend: task.backend, cost: task.cost }) };
 }
 
 /** 耗時的簡短文字,例如 45 秒、3 分 20 秒、1 小時 5 分。 */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AgentInfo, TaskInfo, TaskStatus, TaskVerdict } from '../../shared/types';
 import { sourceLabel } from '../../shared/collab';
+import { suspectCumulative } from '../../shared/spend-suspect';
 import type { FlowRunView } from '../../shared/flow';
 import { BACKEND_COLOR, hex } from './theme';
 import { FlowCards } from './Flow';
@@ -47,9 +48,9 @@ function CaseMark({ task, status }: { task: TaskInfo; status: string }) {
   const mark = () => { setMsg(''); void window.nexus.markCase(task.id).catch(e => setMsg(String((e as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))); };
   return (
     <>
-      <span className="task-verdict-btn task-case-btn need-op" role="button" tabIndex={0} title="請承辦節點把這個任務的解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)"
+      <span className={`task-verdict-btn task-case-btn need-op${task.caseSuggested ? ' suggested' : ''}`} role="button" tabIndex={0} title={task.caseSuggested ? `建議記成判例(${task.caseSuggested},但沒有改到檔案,所以沒有自動請節點寫)。按下去等於「記下這個解法」:請承辦節點把解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)` : '請承辦節點把這個任務的解法寫成判例(先標成未確認,之後在記憶庫管理 app 確認)'}
         onClick={e => { e.stopPropagation(); mark(); }}
-        onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); mark(); } }}>記下這個解法</span>
+        onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); mark(); } }}>{task.caseSuggested ? '建議記成判例' : '記下這個解法'}</span>
       {msg && <span className="task-case-err">{msg}</span>}
     </>
   );
@@ -157,7 +158,7 @@ export function TaskPanel({ tasks, chiefId, agents, selectedId, onSelect, onRevi
                   {t.endedAt === null ? '檢視目前變更' : <>{t.changes.committed ? '已提交 · ' : ''}變更 {t.changes.files} 個檔案 <i className="plus">+{t.changes.added}</i> <i className="minus">−{t.changes.removed}</i></>}
                 </span>
               )}
-              {t.cost && t.cost.tokens > 0 && <span className="task-cost">花費 {t.cost.tokens >= 1000 ? `${(t.cost.tokens / 1000).toFixed(1)}k` : t.cost.tokens} tokens{t.cost.usd > 0 ? ` · 約 $${t.cost.usd.toFixed(t.cost.usd < 0.1 ? 3 : 2)}` : ''}</span>}
+              {t.cost && t.cost.tokens > 0 && <span className="task-cost">花費 {t.cost.tokens >= 1000 ? `${(t.cost.tokens / 1000).toFixed(1)}k` : t.cost.tokens} tokens{t.cost.usd > 0 ? ` · 約 $${t.cost.usd.toFixed(t.cost.usd < 0.1 ? 3 : 2)}` : ''}{suspectCumulative(t) && <em className="task-cost-suspect" data-suspect="cumulative" title="修正前的紀錄,疑似把整段 session 的累計值記成這一回合,不計入統計"> 累計?</em>}</span>}
               {t.note && <span className="task-note">{t.note}</span>}
               {t.endedAt !== null && <VerdictButtons task={t} caseStatus={caseStatus[t.caseId ?? ''] ?? ''} />}
             </button>

@@ -199,11 +199,15 @@ export interface CaseDeps {
   /** 任務改過的檔案路徑。 */
   changedFiles(taskId: string): Promise<string[]>;
   /** 任務期間節點說了幾則話、失敗了幾次(用來判斷候選與填「失敗次數」)。 */
-  facts(task: TaskInfo): { agentMessages: number; failures: number };
+  facts(task: TaskInfo): { agentMessages: number; failures: number; files: number };
   /** 把請求排進承辦節點的佇列(來源標成 case)。 */
   request(agentId: string, text: string): void;
-  patchTask(taskId: string, patch: { caseId?: string; casePending?: boolean }): void;
+  patchTask(taskId: string, patch: { caseId?: string; casePending?: boolean; caseSuggested?: string }): void;
   detect(input: CandidateInput): string[];
+  /** 新規則不再自動寫、改成建議使用者手動記的理由;沒提供時不標建議。 */
+  suggested?(input: CandidateInput): string[];
+  /** 設定開關:true 時沿用舊的自動觸發規則。 */
+  legacyTriggers?(): boolean;
   write: typeof WriteMemory;
   safeName: typeof SafeName;
   /** 後台的顯示名稱(Claude Code、Codex、Antigravity)。 */
@@ -258,8 +262,14 @@ export class CaseService {
   onTaskEnded(task: TaskInfo): { requested: true; reasons: string[] } | { requested: false; why: string } {
     try {
       const facts = this.d.facts(task);
-      const reasons = this.d.detect({ task, agentMessages: facts.agentMessages, failures: facts.failures, ...(this.d.minMinutes !== undefined ? { minMinutes: this.d.minMinutes } : {}) });
-      if (!reasons.length) return { requested: false, why: '不是候選' };
+      const input: CandidateInput = { task, agentMessages: facts.agentMessages, failures: facts.failures, files: facts.files, legacy: this.d.legacyTriggers?.() ?? false, ...(this.d.minMinutes !== undefined ? { minMinutes: this.d.minMinutes } : {}) };
+      const reasons = this.d.detect(input);
+      if (!reasons.length) {
+        // 舊規則會寫、新規則不自動寫的任務:任務卡顯示「建議記成判例」,點下去等於手動記下解法
+        const hint = this.d.suggested?.(input) ?? [];
+        if (hint.length) { this.d.patchTask(task.id, { caseSuggested: hint.join('、') }); return { requested: false, why: '沒有改檔案,改建議使用者手動記成判例' }; }
+        return { requested: false, why: '不是候選' };
+      }
       if (this.autoCountToday() >= this.d.dailyCap) return { requested: false, why: '今天自動撰寫的份數已達上限' };
       const bad = this.cannotPrompt(this.d.agent(task.agentId));
       if (bad) return { requested: false, why: bad };

@@ -16,8 +16,8 @@ export const BOARD_STATUS_LABEL: Record<BoardStatus, string> = {
 export type BoardPriority = 'high' | 'mid' | 'low';
 export const BOARD_PRIORITY_LABEL: Record<BoardPriority, string> = { high: '高', mid: '中', low: '低' };
 
-/** 誰做的:使用者、總管或某個節點。 */
-export interface BoardActor { kind: 'user' | 'chief' | 'node'; id?: string; name?: string }
+/** 誰做的:使用者、總管、某個節點,或白板自己(system:解鎖後自動派出,白板 #135)。 */
+export interface BoardActor { kind: 'user' | 'chief' | 'node' | 'system'; id?: string; name?: string }
 
 export type BoardLogKind = 'created' | 'edited' | 'assigned' | 'started' | 'reported' | 'review' | 'accepted' | 'rejected' | 'stuck' | 'shelved' | 'restored' | 'deleted' | 'status';
 /** 項目的紀錄:每次狀態變化、回報、退回意見。 */
@@ -52,6 +52,14 @@ export interface BoardItem {
   suggestion?: { agentId: string; agentName: string; reason: string; by: BoardActor; at: number };
   /** 已派出、還在承辦節點佇列裡等著送出的那一筆(開工後清掉);改派、擱置、刪除時用來取消。 */
   queued?: { agentId: string; queuedId: string };
+  /** 預定承辦節點(白板 #135):搭配 autoDispatch,前置項目都完成時自動派給它。要明確設定,預設沒有。 */
+  plannedAssigneeId?: string;
+  plannedAssigneeName?: string;
+  /**
+   * 解鎖後自動派出(白板 #135):最後一個前置項目完成時,自動派給預定承辦節點。
+   * 只在共同管理、沒暫停、同時進行數未達上限的專案生效;不能派時把原因寫進紀錄與最新回報。預設關閉。
+   */
+  autoDispatch?: boolean;
   /** 已刪除:不顯示,紀錄保留。 */
   deleted?: boolean;
 }
@@ -86,12 +94,14 @@ const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\r\n?
 export const normalizePriority = (v: unknown): BoardPriority => (v === 'high' || v === 'low' ? v : 'mid');
 
 /** 新增項目的輸入檢查:標題必填;其他欄位整理成合法的值。 */
-export function normalizeCreate(input: unknown): { title: string; body: string; priority: BoardPriority; dependsOn: string[] } {
+export function normalizeCreate(input: unknown): { title: string; body: string; priority: BoardPriority; dependsOn: string[]; plannedAssigneeId: string; autoDispatch: boolean } {
   const x = (input ?? {}) as Record<string, unknown>;
   const title = str(x.title, TITLE_MAX).replace(/\s+/g, ' ');
   if (!title) throw new Error('請填寫標題');
   const dependsOn = Array.isArray(x.dependsOn) ? [...new Set(x.dependsOn.filter((d): d is string => typeof d === 'string' && !!d))].slice(0, 20) : [];
-  return { title, body: str(x.body, BODY_MAX), priority: normalizePriority(x.priority), dependsOn };
+  // 預定承辦節點與自動派出都要明確給值才算(節點是否存在由主行程檢查)
+  const plannedAssigneeId = typeof x.plannedAssigneeId === 'string' ? x.plannedAssigneeId.trim() : '';
+  return { title, body: str(x.body, BODY_MAX), priority: normalizePriority(x.priority), dependsOn, plannedAssigneeId, autoDispatch: x.autoDispatch === true };
 }
 
 export function normalizeProject(v: unknown): BoardProjectSettings {
@@ -124,14 +134,27 @@ export const isActive = (i: BoardItem) => !i.deleted && (i.status === 'assigned'
 /** 「等你處理」的筆數:待驗收、卡住、提議、總管建議。 */
 export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || (!!i.suggestion && i.status === 'todo'));
 
-/** 交給承辦節點的指令:項目內容加上回報方式。 */
-export function dispatchPrompt(item: BoardItem, opts: { reject?: string } = {}): string {
+/** 自動派出時附在指令裡的前置項目回報,每筆的字數上限。 */
+export const PREREQ_REPORT_MAX = 1500;
+
+/**
+ * 交給承辦節點的指令:項目內容加上回報方式。
+ * prereqs:解鎖後自動派出時(白板 #135)附上前置項目的最新回報,承辦節點不必再去問上游做了什麼。
+ */
+export function dispatchPrompt(item: BoardItem, opts: { reject?: string; prereqs?: ReadonlyArray<Pick<BoardItem, 'seq' | 'title' | 'assigneeName' | 'lastReport'>> } = {}): string {
   const lines = [
     `(主控台白板交辦:項目 #${item.seq},專案「${item.projectName}」,優先度${BOARD_PRIORITY_LABEL[item.priority]}。)`,
     '',
     `## ${item.title}`,
   ];
   if (item.body) lines.push('', item.body);
+  if (opts.prereqs?.length) {
+    lines.push('', '### 前置項目的回報', '', '這個項目的前置項目都已完成,以下是它們的最新回報,請接著做:');
+    for (const p of opts.prereqs) {
+      const report = p.lastReport.trim().slice(0, PREREQ_REPORT_MAX) || '(沒有回報)';
+      lines.push('', `- #${p.seq} ${p.title}${p.assigneeName ? `(承辦 ${p.assigneeName})` : ''}:${report}`);
+    }
+  }
   if (opts.reject) lines.push('', '### 使用者退回的意見', '', opts.reject, '', '請依意見修正後再回報。');
   lines.push('', '完成後請在回覆最後用一兩句話說明結果(做了什麼、驗證了什麼、還有什麼沒完成);遇到無法繼續的問題也請直接說明卡在哪裡。主控台會把你的回覆摘要更新到白板上。', `工作比較久時,也可以用 board_act(action: report,item: ${item.seq},status: progress/stuck/done,note: 說明)隨時回報進度或卡住。`);
   return lines.join('\n');

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { BACKEND_LABEL, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
 import { summarizeForSpeech } from '../shared/speech-summary';
-import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData } from '../shared/dashboard';
+import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData, type SpendRow } from '../shared/dashboard';
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
 import type {
   DispatchEntry, LinkInfo, TaskFrom,
@@ -14,6 +14,7 @@ import { AntigravityAdapter } from './adapters/antigravity';
 import { ClaudeAdapter } from './adapters/claude';
 import { CodexAdapter } from './adapters/codex';
 import { FakeAdapter } from './adapters/fake';
+import { caseFileCount } from '../shared/case-candidates';
 import { changesFromEvents, commitChanges, diffTrees, revertChanges, snapshotTree, summarizeTrees } from './changes';
 import { closeAllTerminals, closeTerminal, hasTerminal, openTerminal, resizeTerminal, terminalBuffer, writeTerminal } from './terminal';
 import { canRebuildWorktree, createWorktree, insideWorktreeHome, mergeBack, openPullRequest, rebuildWorktree, removeWorktree, worktreeStatus } from './worktree';
@@ -26,6 +27,7 @@ import { normalizePath, projectKindFromPath, projectOf } from './project';
 import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
+import { addTaskCost, excludeSuspectSpend, suspectCumulative } from '../shared/spend-suspect';
 import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
 import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
 import { normalizeAgyAllow } from '../shared/agy-allow';
@@ -90,6 +92,9 @@ export interface MemoirHook {
  * 核心服務:管理節點與它們的 CLI session。
  * 所有事件先寫進資料庫再推送給畫面;節點狀態只由轉接器事件決定。
  */
+/** 判例偵測最多等結束快照這麼久(毫秒)。 */
+const CASE_CAPTURE_WAIT_MS = 15000;
+
 export class Core {
   private agents = new Map<string, AgentInfo>();
   /** 主控台自己發出、等使用者回應的授權:request id → 所屬節點、回應後要恢復的狀態說明、回呼。 */
@@ -154,6 +159,7 @@ export class Core {
   private current = new Map<string, string>();
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
   private chiefStatsSent = { text: '', at: 0 };
+  private endCaptures = new Map<string, Promise<void>>();
   private cases: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown } | null = null;
   /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
   private board: BoardHooks | null = null;
@@ -343,6 +349,26 @@ export class Core {
     return this.current.get(agentId);
   }
 
+  /** 儲存的疑似累計任務(修正前的舊紀錄,集合不會再增加);依週起點快取,啟動後每週只讀一次資料庫。 */
+  private suspectCache: { from: string; tasks: TaskInfo[] } | null = null;
+
+  /** 每日花費,扣掉修正前紀錄裡疑似累計值的任務(白板 #138;資料表裡的原始紀錄不改)。 */
+  private spendExcludingSuspects(from: string): SpendRow[] {
+    const since = new Date(`${from}T00:00:00`).getTime() - 86400_000;
+    if (this.suspectCache?.from !== from) {
+      let stored: TaskInfo[] = [];
+      try { stored = this.store.loadTasksForStats(since, 100000).filter(t => suspectCumulative(t)); } catch { /* 讀不到就不扣 */ }
+      this.suspectCache = { from, tasks: stored };
+    }
+    // 記憶體裡的任務以最新狀態為準(升級前就在跑的任務花費還會增加),取代快取裡同 id 的那筆
+    const byId = new Map<string, TaskInfo>(this.suspectCache.tasks.map(t => [t.id, t]));
+    for (const t of this.tasks.values()) {
+      if (t.startedAt < since) continue;
+      if (suspectCumulative(t)) byId.set(t.id, t); else byId.delete(t.id);
+    }
+    return excludeSuspectSpend(this.store.spendSince(from), [...byId.values()], localDate);
+  }
+
   /** 總覽儀表的資料:各後台今天的預算用量、本週的花費、今天的任務統計。額度本身在 usage,節點狀態在 agents。 */
   dashboard(): DashboardData {
     const now = Date.now();
@@ -352,7 +378,7 @@ export class Core {
       date,
       weekStart: from,
       budgets: (Object.keys(this.adapters) as Backend[]).map(b => budgetStatus(b, this.usage.get(b), this.store.latestBaseline(b), this.budgets.get(b) ?? null, date, now)),
-      spend: this.store.spendSince(from),
+      spend: this.spendExcludingSuspects(from),
       tasks: countTasks(this.store.tasksOn(date)),
       faultWarnMs: FAULT_MS,
     };
@@ -1724,7 +1750,7 @@ ${text}
       this.scheduleDashboard();
       const task = this.tasks.get(this.current.get(agent.id) ?? '') ?? [...this.tasks.values()].filter(t => t.agentId === agent.id).sort((a, b) => b.startedAt - a.startedAt)[0];
       if (task) {
-        task.cost = { tokens: (task.cost?.tokens ?? 0) + add.tokens, usd: (task.cost?.usd ?? 0) + add.usd };
+        task.cost = addTaskCost(task.cost, add);
         this.pushTask(task);
       }
       if (!e.context) this.broadcast({ agent: { ...agent } });
@@ -1966,19 +1992,22 @@ ${text}
   snapshotChiefId(): string | null { return this.chiefId; }
 
   /** 記錄任務寫成了哪份判例、或正在等節點撰寫。 */
-  patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean }): void {
+  patchTaskCase(taskId: string, patch: { caseId?: string; casePending?: boolean; caseSuggested?: string }): void {
     const task = this.tasks.get(taskId);
     if (!task) return;
     if (patch.caseId !== undefined) task.caseId = patch.caseId;
+    if (patch.caseSuggested !== undefined) task.caseSuggested = patch.caseSuggested;
     if (patch.casePending !== undefined) { if (patch.casePending) task.casePending = true; else delete task.casePending; }
     this.pushTask(task);
   }
 
   /** 判例的偵測與填欄位用:任務期間節點說了幾則話、失敗幾次(錯誤事件,加上這次是重試上一次失敗的同一句指令)。 */
-  caseFacts(task: TaskInfo): { agentMessages: number; failures: number } {
+  caseFacts(task: TaskInfo): { agentMessages: number; failures: number; files: number } {
     const events = this.store.agentEventsBetween(task.agentId, task.startedAt, task.endedAt ?? Date.now());
+    const c = task.changes;
     const prev = [...this.tasks.values()].filter(t => t.agentId === task.agentId && t.startedAt < task.startedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
     return {
+      files: caseFileCount(c, new Set(changesFromEvents(events).files.map(f => f.path)).size),
       agentMessages: events.filter(e => e.type === 'message' && e.role === 'agent').length,
       failures: events.filter(e => e.type === 'error').length + (prev && prev.status === 'failed' && prev.title === task.title ? 1 : 0),
     };
@@ -2219,7 +2248,9 @@ ${section}
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
     if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }
-    void this.captureEnd(task);
+    // 吞掉失敗:結束快照算不出來時,判例偵測改用事件推得的檔案數(見 caseFacts);這個 promise 不會 reject
+    const endCapture: Promise<void> = this.captureEnd(task).catch(e => { console.error('結束快照失敗', e); }).then(() => { if (this.endCaptures.get(task.id) === endCapture) this.endCaptures.delete(task.id); });
+    this.endCaptures.set(task.id, endCapture);
     // 回憶錄或記憶草稿請求的回合結束了還沒提交:清掉那份請求(之後不能再被叫去補交)
     try { this.memoir?.turnEnded(agentId, task.title, task); } catch (e) { console.error('清除記憶請求失敗', e); }
     return task;
@@ -2253,7 +2284,15 @@ ${section}
           this.speakEnd(agent, ended);
           // 判例:正常完成的任務是不是困難任務,是的話請承辦節點把解法寫下來。
           // 協作流程的交辦不偵測:否則判例服務會在流程中途對節點排入「撰寫判例」的指令
-          if (ended?.status === 'done' && !ended.from?.flow) this.cases?.onTaskEnded(ended);
+          // 等結束快照算完再判斷,「有沒有真的改檔案」才有資料
+          if (ended?.status === 'done' && !ended.from?.flow) {
+            const done = ended;
+            // 最多等 15 秒:結束快照卡住時照樣判斷(檔案數改用事件推得的)
+            const wait = this.endCaptures.get(done.id) ?? Promise.resolve();
+            let timer: NodeJS.Timeout | undefined;
+            void Promise.race([wait, new Promise<void>(r => { timer = setTimeout(r, CASE_CAPTURE_WAIT_MS); })])
+              .then(() => { clearTimeout(timer); this.cases?.onTaskEnded(done); }, () => { clearTimeout(timer); this.cases?.onTaskEnded(done); });
+          }
         } else if (e.state === 'error') {
           this.speakEnd(agent, this.finishTask(agent.id, 'failed', e.detail ?? ''), 'error');
         } else if (e.state === 'lost') {

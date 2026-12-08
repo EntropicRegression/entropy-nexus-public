@@ -200,8 +200,8 @@ export interface TaskInfo {
   steps: TaskStep[];
   /** 這個任務期間呼叫的子代理。 */
   subs: TaskSub[];
-  /** 這個任務的花費。 */
-  cost?: Spent;
+  /** 這個任務的花費。settled 為 true 表示由修正後的記帳算出(白板 #138);沒有的是修正前的紀錄,可能把累計值記成這一回合(見 src/shared/spend-suspect.ts)。 */
+  cost?: Spent & { settled?: boolean };
   /** 檔案變更摘要;假資料節點或舊資料沒有這個欄位。 */
   changes?: TaskChanges | null;
   /** 這個任務的指令是從哪裡送出的;舊資料沒有這個欄位。 */
@@ -219,6 +219,8 @@ export interface TaskInfo {
   caseId?: string;
   /** 已請承辦節點撰寫判例、還在等它提交。 */
   casePending?: boolean;
+  /** 舊規則會自動寫成判例、新規則改為建議的理由(任務卡顯示「建議記成判例」);沒有值表示沒有建議。 */
+  caseSuggested?: string;
 }
 export type TaskVerdict = 'accepted' | 'rejected' | null;
 
@@ -718,7 +720,7 @@ export interface SpeechClipSet { character: string; counts: Partial<Record<Speec
 /** 來電設定(白板 #83,src/main/call-ring.ts 的 RingSettings)。 */
 export interface RingSettingsView { chiefAllowed: boolean; dnd: { enabled: boolean; start: string; end: string }; perHour: number; prepareSec: number }
 
-export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean }
+export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean; /** 判例:還原舊的自動觸發規則(耗時、對話多不需要改檔案)。 */ caseLegacy: boolean }
 
 export interface NexusApi {
   /**
@@ -904,9 +906,9 @@ export interface NexusApi {
   /** 白板上的所有項目(沒刪除的)與專案(設定、成員)。之後的變化經 onUpdate 的 board / boardProjects 推送。 */
   boardState(): Promise<BoardState>;
   /** 發布項目;assigneeId 有值時同時分派。 */
-  boardCreate(input: { projectId: string; title: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; assigneeId?: string }): Promise<BoardItem>;
+  boardCreate(input: { projectId: string; title: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; assigneeId?: string; plannedAssigneeId?: string; autoDispatch?: boolean }): Promise<BoardItem>;
   /** 修改標題、說明、優先度、前置項目。 */
-  boardUpdate(id: string, patch: { title?: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[] }): Promise<BoardItem>;
+  boardUpdate(id: string, patch: { title?: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; plannedAssigneeId?: string | null; autoDispatch?: boolean }): Promise<BoardItem>;
   /** 手動改狀態:todo(恢復待辦)、shelved(擱置)、done(直接完成)。 */
   boardSetStatus(id: string, status: BoardStatus): Promise<BoardItem>;
   /** 分派給節點:排進它的佇列,待命時自動送出。前置項目沒完成時會被拒絕。 */
@@ -935,7 +937,7 @@ export interface NexusApi {
   /** 「打給手機」測試:響給前景開著 App 的手機;沒有就改用桌面通知。 */
   ringTest(): Promise<{ status: 'preparing' | 'merged' | 'fallback'; ringId?: string; message: string }>;
   /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
-  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean }): Promise<BoardOptions>;
+  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }): Promise<BoardOptions>;
   /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
   boardTest?(action: string, args?: Record<string, unknown>): Promise<unknown>;
   onUpdate(cb: (u: Update) => void): () => void;
