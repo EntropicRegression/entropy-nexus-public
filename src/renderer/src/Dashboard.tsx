@@ -203,14 +203,15 @@ function CostCells({ c }: { c: Cost | undefined }) {
 function BudgetInput({ status }: { status: BudgetStatus }) {
   const [draft, setDraft] = useState(String(status.budget));
   useEffect(() => { setDraft(String(status.budget)); }, [status.budget]);
-  const commit = () => {
-    const n = Number(draft);
-    if (draft.trim() === '' || !Number.isFinite(n) || n < 0 || n > 100) { setDraft(String(status.budget)); return; }
+  // 讀欄位當下的值,不讀 draft:輸入後馬上離開欄位時,draft 可能還沒更新(舊的閉包)
+  const commit = (value: string) => {
+    const n = Number(value);
+    if (value.trim() === '' || !Number.isFinite(n) || n < 0 || n > 100) { setDraft(String(status.budget)); return; }
     if (Math.round(n * 10) / 10 !== status.budget) void window.nexus.setDailyBudget(status.backend, n);
   };
   return (
     <input className="df-budget-input" type="number" min={0} max={100} step={0.1} value={draft} aria-label={`${BACKEND_LABEL[status.backend]} 的每日預算(%)`}
-      onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
+      onChange={e => setDraft(e.target.value)} onBlur={e => commit(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(e.currentTarget.value); } }} />
   );
 }
 

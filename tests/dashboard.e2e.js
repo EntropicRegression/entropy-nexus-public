@@ -92,6 +92,8 @@
     const input = $('.df-budget-input', fb('claude'));
     input.focus();
     setInput(input, 30);
+    // 用 Enter 送出:視窗沒有系統焦點時(本機同時開著別的程式),程式呼叫的 blur 不一定觸發 React 的 onBlur
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     input.blur();
     d = await until(async () => { const x = (await snap()).dashboard; return x.budgets.find(b => b.backend === 'claude').budget === 30 ? x : null; }, 5000);
     await wait(500);

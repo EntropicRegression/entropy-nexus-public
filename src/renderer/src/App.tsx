@@ -71,7 +71,8 @@ export function App() {
   const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
   // 分鐘數輸入用本地草稿:打字過程不夾限,失焦或按 Enter 才送出(核心會夾到 60 以上)
   const [idleDraft, setIdleDraft] = useState<string | null>(null);
-  const commitIdleDraft = () => { if (idleDraft === null) return; const n = Math.round(Number(idleDraft)); setIdleDraft(null); if (idleDraft.trim() !== '' && Number.isFinite(n)) void window.nexus.setIdleSleep({ minutes: n }); };
+  // 讀欄位當下的值(輸入後馬上離開欄位時 idleDraft 可能還沒更新);和目前設定相同就不送
+  const commitIdleDraft = (value: string) => { setIdleDraft(null); const n = Math.round(Number(value)); if (value.trim() !== '' && Number.isFinite(n) && n !== idleSleep.minutes) void window.nexus.setIdleSleep({ minutes: n }); };
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -323,12 +324,7 @@ ${c.note}` : ''}`}>
             <span>額度<span className="tb-long">上限</span></span>
             <input type="number" min={0} max={100} value={quotaStop} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 100) void window.nexus.setQuotaStop(n); }} />%
           </label>
-          <label className="limit" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">
-            <input type="checkbox" className="idle-sleep-on" checked={idleSleep.on} onChange={e => void window.nexus.setIdleSleep({ on: e.target.checked })} />
-            <span>閒置休眠</span>
-            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? idleSleep.minutes} disabled={!idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={commitIdleDraft} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setIdleDraft(null); }} />分
-          </label>
-          <button className={`ghost help ${showLimitHelp ? 'on' : ''}`} onClick={() => setShowLimitHelp(v => !v)} title="說明:同時上限與額度上限" aria-label="說明:同時上限與額度上限">?</button>
+          <button className={`ghost help ${showLimitHelp ? 'on' : ''}`} onClick={() => setShowLimitHelp(v => !v)} title="說明與設定:同時上限、額度上限、閒置休眠" aria-label="說明與設定:同時上限、額度上限、閒置休眠">?</button>
         </div>
         <span className="topbar-sep" aria-hidden />
         {boardAvailable && <button className={`ghost mute bd-top ${boardFull ? 'on' : ''}`} onClick={() => setBoardFull(v => !v)} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);按一下展開或收合` : '總任務白板:展開或收合'}>白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
@@ -377,7 +373,7 @@ ${c.note}` : ''}`}>
       )}
       {showLimitHelp && (
         <div className="topbar-pop limit-pop">
-          <div className="remote-head"><b>同時上限與額度上限</b><span className="spacer" /><button className="ghost" onClick={() => setShowLimitHelp(false)} aria-label="關閉">✕</button></div>
+          <div className="remote-head"><b>同時上限、額度上限與閒置休眠</b><span className="spacer" /><button className="ghost" onClick={() => setShowLimitHelp(false)} aria-label="關閉">✕</button></div>
           <div className="remote-sub first">同時上限(目前 {maxActive})</div>
           <p className="remote-note">同時「執行中」的節點最多幾個(1 到 32,預設 4),用來避免一次開太多節點把訂閱額度用完。</p>
           <ul className="help-list">
@@ -392,6 +388,13 @@ ${c.note}` : ''}`}>
             <li>已達上限時:你直接送出的指令不會送出,對話裡顯示錯誤;排隊中的指令留在佇列並暫停,調高上限或等額度重置後,按佇列的「繼續」才會恢復。</li>
             <li>只擋新指令,已經在執行的回合不會被中斷;其他後台不受影響。</li>
           </ul>
+          <div className="remote-sub">閒置休眠({idleSleep.on ? `開啟,待命超過 ${idleSleep.minutes} 分鐘` : '關閉'})</div>
+          <p className="remote-note">開啟後,待命超過門檻(分鐘,至少 60)的節點自動休眠,省下常駐的行程。總管、通話或開會中、有排隊指令、等授權、有進行中的節點互相呼叫、終端機模式、被鎖定休眠的節點不會;白板派工會自動喚醒休眠的節點。預設關閉。</p>
+          <label className="limit idle-sleep" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">
+            <input type="checkbox" className="idle-sleep-on" checked={idleSleep.on} onChange={e => void window.nexus.setIdleSleep({ on: e.target.checked })} />
+            <span>閒置休眠</span>
+            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? idleSleep.minutes} disabled={!idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={e => commitIdleDraft(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setIdleDraft(null); }} />分
+          </label>
         </div>
       )}
       {showKeys && (
