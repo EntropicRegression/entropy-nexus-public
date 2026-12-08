@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type DispatchEntry, type MeetingView, type Update } from '../shared/types';
+import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type Backend, type DispatchEntry, type MeetingView, type Update } from '../shared/types';
 import type { Core } from './core';
 import { memoryRead, memorySearch, memoryWrite } from './memory-tools';
 import { buildLinks, dispatchTitle } from '../shared/collab';
@@ -28,7 +28,9 @@ import { reportBody, reportsText } from './report-text';
  * - 只能呼叫面板上已有、沒有在執行的最上層節點(待命,或上一個回合出錯停下來的);不能呼叫自己、子代理、休眠或終端機模式的節點。
  * - 防止互相呼叫成迴圈:被呼叫的節點如果正在(直接或間接)等呼叫者,就拒絕;呼叫鏈最多 MAX_DEPTH 層。
  * - 是否要使用者同意,跟著呼叫方節點的權限模式:「自動」直接送出,「每次詢問」先在呼叫方節點上跳授權。
- * - ask_node 最多等 WAIT_MS 就先返回(各家 CLI 對工具呼叫的逾時不同,有的只有一分鐘),之後用 wait_reply 接著等。
+ * - ask_node 最多等 waitMsFor(呼叫方的後台)就先返回,之後用 wait_reply 接著等。各家 CLI 對工具呼叫的逾時不同(白板 #129 實測:
+ *   Claude Code 約 60 秒、Codex 照主控台設定的 120 秒、Antigravity 180 秒),所以等待上限依呼叫方的後台取「上限減 15 秒」。
+ * - ask_node 傳 async: true 時送出就返回,不等;對方做完時結果由節點回報補送(白板 #134)。適合要跑很久的工作。
  * - 會議(start_meeting):召開者是主持人,參與者是其他節點。主控台每一輪依序把「自己上次發言之後其他人說了什麼」交給下一位,每人一個回合。
  *   預設(host_turns)每一輪結束、還有下一輪時,start_meeting / wait_reply 會返回「輪到主持人發言」,主持人用 meeting_say 發言
  *   (下一輪的參與者會看到)或結束會議。主持人超過 MEETING_TURN_MS 沒有回應就散會。
@@ -40,7 +42,15 @@ import { reportBody, reportsText } from './report-text';
  * - 被呼叫的節點照自己的權限模式與額度上限執行;送給它的指令前面會加一行,說明是哪個節點呼叫的、答覆會交還給誰。
  */
 const PORT = Number(process.env.NEXUS_INTEROP_PORT) || 47617;
-const WAIT_MS = Number(process.env.NEXUS_INTEROP_WAIT_MS) || 45000;
+/** NEXUS_INTEROP_WAIT_MS 有設時一律用它(測試用)。 */
+const WAIT_OVERRIDE = Number(process.env.NEXUS_INTEROP_WAIT_MS) || 0;
+/** 各後台的工具呼叫等待上限(毫秒):實測的 CLI 逾時減 15 秒安全邊際(白板 #129、#134)。 */
+export const WAIT_MS_BY_BACKEND: Record<Backend, number> = { claude: 45_000, codex: 105_000, antigravity: 165_000 };
+/** 呼叫方是這個後台時,工具呼叫最多等多久就先返回;不認得的後台用最保守的值。 */
+export function waitMsFor(backend: Backend | undefined): number {
+  if (WAIT_OVERRIDE) return WAIT_OVERRIDE;
+  return (backend && WAIT_MS_BY_BACKEND[backend]) || Math.min(...Object.values(WAIT_MS_BY_BACKEND));
+}
 const REQUEST_TTL = 30 * 60 * 1000;
 const MAX_DEPTH = 3;
 const MAX_PROMPT = 20000;
@@ -102,6 +112,11 @@ const mergeEnv = process.env.NEXUS_REPORT_MERGE_MS;
 export const REPORT_MERGE_MS = mergeEnv !== undefined && mergeEnv !== '' && Number.isFinite(Number(mergeEnv)) ? Math.max(0, Number(mergeEnv)) : 5000;
 export const REPORT_MERGE_CALL_MS = Math.min(2000, REPORT_MERGE_MS);
 export { reportText } from './report-text';
+
+/** ask_node 傳 async: true 時送出後立即給的回覆(白板 #134)。 */
+export function asyncDispatchedText(targetName: string, requestId: string): string {
+  return `已把指令交給節點「${targetName}」(request_id:${requestId}),不等它做完。它做完時,主控台會把結果當成「節點回報」補送給你(你這個回合結束、回到待命之後),到時再接著處理;不必呼叫 wait_reply。`;
+}
 
 /** 通話中 ask_node 送出後立即給的回覆(白板 #127):不在通話回合裡等,回報由補送送進通話。 */
 export function callDispatchedText(targetName: string, requestId: string): string {
@@ -166,13 +181,14 @@ const TOOL_DEFS = [
   },
   {
     name: 'ask_node',
-    description: '把一段指令交給主控台面板上的另一個節點(另一個 AI agent),等它完成這個回合後取回它的答覆。適合請別家模型提供第二意見、看圖、審查或分工。對方看不到你的對話,所以 prompt 要寫完整:背景、要它做什麼、希望怎麼回覆;對方在它自己的工作目錄裡執行,需要它讀的檔案請給絕對路徑。只能呼叫正在待命的節點。對方如果要比較久,這個工具會先回傳 request_id,請接著呼叫 wait_reply 繼續等。',
+    description: '把一段指令交給主控台面板上的另一個節點(另一個 AI agent),等它完成這個回合後取回它的答覆。適合請別家模型提供第二意見、看圖、審查或分工。對方看不到你的對話,所以 prompt 要寫完整:背景、要它做什麼、希望怎麼回覆;對方在它自己的工作目錄裡執行,需要它讀的檔案請給絕對路徑。只能呼叫正在待命的節點。對方如果要比較久,這個工具會先回傳 request_id,請接著呼叫 wait_reply 繼續等;知道會很久時可以傳 async: true,送出就返回,結果之後自動補送給你。',
     inputSchema: {
       type: 'object',
       properties: {
         node: { type: 'string', description: '目標節點的名稱或 id(用 list_nodes 查)。' },
         prompt: { type: 'string', description: '要交給對方的完整指令。' },
         project: { type: 'string', description: '選填:這件事屬於哪個專案(專案名稱或 ID,list_nodes 的「專案」欄)。不填就記到接手節點自己的工作目錄所屬的專案;只接受主控台已知的專案。' },
+        async: { type: 'boolean', description: '選填,預設 false。true 時送出就返回、不等對方做完;對方做完時結果會當成「節點回報」補送給你。要跑很久的工作(例如實作、跑測試)建議用 true,你可以先結束這個回合或做別的事。' },
       },
       required: ['node', 'prompt'],
       additionalProperties: false,
@@ -629,7 +645,8 @@ export class Interop {
           const node = pick('node', 'name', 'target', 'node_id', 'nodeId', 'node_name', 'id');
           const prompt = pick('prompt', 'message', 'question', 'text', 'instruction', 'instructions', 'query', 'content', 'task');
           if (!node || !prompt) throw new Error(`ask_node 需要兩個字串參數:node(目標節點的名稱或 id)與 prompt(要交給對方的完整指令)。這次收到的參數是:${JSON.stringify(Object.keys(args))}。請用正確的參數名稱再呼叫一次。`);
-          return text(await this.askNode(callerId, node, prompt, pick('project', 'project_id', 'projectId', 'project_name')));
+          const asyncMode = [true, 'true'].includes(args.async ?? args.no_wait ?? args.background);
+          return text(await this.askNode(callerId, node, prompt, pick('project', 'project_id', 'projectId', 'project_name'), asyncMode));
         }
         if (params?.name === 'wait_reply') return text(await this.waitReply(callerId, pick('request_id', 'requestId', 'id')));
         if (params?.name === 'start_meeting') {
@@ -734,8 +751,9 @@ export class Interop {
     return choice.project;
   }
 
-  private async askNode(callerId: string, node: string, prompt: string, projectArg = ''): Promise<string> {
+  private async askNode(callerId: string, node: string, prompt: string, projectArg = '', asyncMode = false): Promise<string> {
     const core = this.core!;
+    const since = Date.now();
     this.prune();
     const caller = this.agents().find(a => a.id === callerId);
     if (!caller) throw new Error('呼叫者不是面板上的節點。');
@@ -781,7 +799,11 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     // 沒指定專案、對方又在共用的非 git 資料夾:回覆多一行提醒(不擋)
     const hint = project ? '' : folderHint(await projectOf(target.cwd).then(t => ({ id: t.id, name: t.name, git: t.isGit }), () => null));
     // 呼叫者正在和手機通話(白板 #127):送出就返回,不在通話回合裡等;對方做完時,補送(scheduleReport)把結果送進這通電話
-    const result = p.status === 'running' && core.calls.followUpOpen(callerId) ? callDispatchedText(target.name, p.id) : await this.await(p);
+    // async: true(白板 #134)也一樣送出就返回,結果由補送送回
+    const inCall = core.calls.followUpOpen(callerId);
+    const result = p.status === 'running' && inCall ? callDispatchedText(target.name, p.id)
+      : p.status === 'running' && asyncMode ? asyncDispatchedText(target.name, p.id)
+        : await this.await(p, since);
     return hint ? `${hint}\n\n${result}` : result;
   }
 
@@ -796,12 +818,22 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     return this.await(p);
   }
 
-  /** 等到對方回合結束,或等滿 WAIT_MS 先返回。 */
-  private async await(p: Pending): Promise<string> {
+  /** 呼叫方的工具呼叫最多等多久(依它的後台)。 */
+  private waitMsOf(callerId: string): number {
+    return waitMsFor(this.agents().find(a => a.id === callerId)?.backend);
+  }
+
+  /** 工具呼叫從 since 開始,還能等多久:等待上限扣掉已經花掉的時間(例如等使用者允許的時間),CLI 的工具逾時算的是整個呼叫。 */
+  private waitLeft(callerId: string, since: number): number {
+    return Math.max(0, this.waitMsOf(callerId) - (Date.now() - since));
+  }
+
+  /** 等到對方回合結束,或等滿呼叫方後台的等待上限先返回(since:這次工具呼叫開始的時間)。 */
+  private async await(p: Pending, since = Date.now()): Promise<string> {
     if (p.status === 'running') {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(timer); p.waiters.delete(done); resolve(); };
-        const timer = setTimeout(done, WAIT_MS);
+        const timer = setTimeout(done, this.waitLeft(p.callerId, since));
         p.waiters.add(done);
       });
     }
@@ -816,6 +848,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
 
   private async startMeeting(callerId: string, topic: string, names: string[], rounds: number, hostTurns: boolean, projectArg = '', stopWhenQuiet = true): Promise<string> {
     const core = this.core!;
+    const since = Date.now();
     this.prune();
     const caller = this.agents().find(a => a.id === callerId);
     if (!caller) throw new Error('呼叫者不是面板上的節點。');
@@ -848,7 +881,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     this.publish();
     core.note(callerId, `會議開始(${m.id}):參與者 ${who};最多 ${total} 輪${hostTurns ? ',每輪之間輪到主持人發言' : ''}。中斷這個節點就會散會。`);
     void this.runMeeting(m, `${caller.name}(${BACKEND_LABEL[caller.backend]}${caller.model ? ` · ${caller.model}` : ''})`).catch(err => this.endMeeting(m, 'failed', String((err as Error)?.message ?? err)));
-    return this.awaitMeeting(m);
+    return this.awaitMeeting(m, since);
   }
 
   /** 主持會議:每一輪依序請參與者發言。 */
@@ -992,11 +1025,11 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     m.waiters.clear();
   }
 
-  private async awaitMeeting(m: Meeting): Promise<string> {
+  private async awaitMeeting(m: Meeting, since = Date.now()): Promise<string> {
     if (m.status === 'running' && !m.hostTurn) {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(timer); m.waiters.delete(done); resolve(); };
-        const timer = setTimeout(done, WAIT_MS);
+        const timer = setTimeout(done, this.waitLeft(m.callerId, since));
         m.waiters.add(done);
       });
     }
