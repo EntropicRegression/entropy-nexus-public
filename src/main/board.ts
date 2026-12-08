@@ -189,6 +189,7 @@ export class BoardService {
     const assigneeId = typeof x.assigneeId === 'string' ? x.assigneeId : '';
     // 要同時分派時先檢查,免得項目建好了才分派失敗(使用者重試會建出重複的項目)
     if (assigneeId && opts.proposal) throw new Error('提議的項目要等使用者上白板後才能指派');
+    const planned = v.plannedAssigneeId ? this.plannedAgent(v.plannedAssigneeId) : null;
     if (assigneeId) {
       if (!this.d.agents().some(a => a.id === assigneeId && !a.parentId)) throw new Error('找不到要指派的節點');
       const blocked = v.dependsOn.map(id => this.get(id)).filter((d): d is BoardItem => !!d && d.status !== 'done');
@@ -201,6 +202,8 @@ export class BoardService {
       assigneeId: null, assigneeName: '', createdBy: actor, createdAt: ts, updatedAt: ts,
       dependsOn: v.dependsOn.filter(id => this.get(id)), taskIds: [], lastReport: '',
       log: [{ ts, actor, kind: 'created', text: opts.proposal ? `${actorName(actor)}提議` : '發布到白板' }],
+      ...(planned ? { plannedAssigneeId: planned.id, plannedAssigneeName: planned.name } : {}),
+      ...(v.autoDispatch ? { autoDispatch: true } : {}),
       ...(opts.proposal ? { proposal: { by: actor, at: ts } } : {}),
     };
     this.put(item);
@@ -211,7 +214,14 @@ export class BoardService {
     }
   }
 
-  /** 修改標題、說明、優先度、前置項目。 */
+  /** 預定承辦節點要是面板上的最上層節點(白板 #135)。 */
+  private plannedAgent(agentId: string): AgentInfo {
+    const a = this.d.agents().find(x => x.id === agentId && !x.parentId);
+    if (!a) throw new Error('找不到預定承辦節點');
+    return a;
+  }
+
+  /** 修改標題、說明、優先度、前置項目、預定承辦節點、解鎖後自動派出。 */
   update(id: string, patch: unknown, actor: BoardActor = USER): BoardItem {
     const item = this.must(id);
     const x = (patch ?? {}) as Record<string, unknown>;
@@ -220,10 +230,18 @@ export class BoardService {
     if (typeof x.body === 'string') next.body = x.body.replace(/\r\n?/g, '\n').trim().slice(0, BODY_MAX);
     if (x.priority !== undefined) next.priority = normalizePriority(x.priority);
     if (Array.isArray(x.dependsOn)) next.dependsOn = [...new Set(x.dependsOn.filter((d): d is string => typeof d === 'string' && d !== id && !!this.get(d)))].slice(0, 20);
+    // 預定承辦節點:給 id 就設定,空字串或 null 清掉(白板 #135)
+    if (typeof x.plannedAssigneeId === 'string' && x.plannedAssigneeId.trim()) {
+      const a = this.plannedAgent(x.plannedAssigneeId.trim());
+      next.plannedAssigneeId = a.id; next.plannedAssigneeName = a.name;
+    } else if (x.plannedAssigneeId === '' || x.plannedAssigneeId === null) {
+      next.plannedAssigneeId = undefined; next.plannedAssigneeName = undefined;
+    }
+    if (typeof x.autoDispatch === 'boolean') next.autoDispatch = x.autoDispatch || undefined;
     // 值沒有變的欄位不算修改(例如按目前的優先度、失焦時內容相同)
     for (const k of Object.keys(next) as Array<keyof BoardItem>) if (JSON.stringify(next[k]) === JSON.stringify(item[k])) delete next[k];
     if (!Object.keys(next).length) return item;
-    return this.put(withLog(item, { ts: this.now(), actor, kind: 'edited', text: '修改了內容' }, next));
+    return this.put(withLog(item, { ts: this.now(), actor, kind: 'edited', text: editText(next) }, next));
   }
 
   /** 還在佇列裡的交辦取消掉(改派、擱置、刪除時)。 */
@@ -236,7 +254,7 @@ export class BoardService {
   }
 
   /** 分派(第一階段由使用者按):排進節點的佇列,節點待命時自動送出。前置項目沒完成時不能派。 */
-  assign(id: string, agentId: string, actor: BoardActor = USER, opts: { reject?: string } = {}): BoardItem {
+  assign(id: string, agentId: string, actor: BoardActor = USER, opts: { reject?: string; auto?: { prereqs: BoardItem[] } } = {}): BoardItem {
     const item = this.must(id);
     if (item.status === 'done' && !opts.reject) throw new Error('這個項目已經完成了');
     if (item.status === 'doing') throw new Error('這個項目正在進行中,等它結束或先擱置再改派');
@@ -245,13 +263,13 @@ export class BoardService {
     if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
     const agent = this.d.agents().find(a => a.id === agentId && !a.parentId);
     if (!agent) throw new Error('找不到這個節點');
-    const prompt = dispatchPrompt(item, opts);
+    const prompt = dispatchPrompt(item, { reject: opts.reject, prereqs: opts.auto?.prereqs });
     const from: TaskFrom = { id: 'board', name: '白板', board: { itemId: item.id }, project: { id: item.projectId, name: item.projectName } };
     // 先排進新節點,成功了才取消原本還在佇列裡的那一筆:排不進去(佇列已滿等)時項目維持原狀,不會指向已經取消的佇列
     const queuedId = this.d.enqueue(agent.id, prompt, from);
     const cleared = this.dropQueued(item);
     const ts = this.now();
-    const next = withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : `分派給 ${agent.name}` },
+    const next = withLog({ ...item, ...cleared }, { ts, actor, kind: opts.reject ? 'rejected' : 'assigned', text: opts.reject ? `退回給 ${agent.name}:${opts.reject}` : opts.auto ? autoText(agent.name, opts.auto.prereqs) : `分派給 ${agent.name}` },
       { status: 'assigned', assigneeId: agent.id, assigneeName: agent.name, queued: { agentId: agent.id, queuedId }, suggestion: undefined, ...(opts.reject ? { lastReport: `退回意見:${opts.reject}` } : {}) });
     // 承辦節點在休眠:自動喚醒(或寫明為什麼沒喚醒);醒來後佇列裡的這筆交辦自動送出
     let wake: { woke: boolean; text: string } | null = null;
@@ -263,7 +281,46 @@ export class BoardService {
   accept(id: string, actor: BoardActor = USER): BoardItem {
     const item = this.must(id);
     if (item.status !== 'review') throw new Error(`只有待驗收的項目可以驗收(目前是「${BOARD_STATUS_LABEL[item.status]}」${closedBy(item)})`);
-    return this.put(withLog(item, { ts: this.now(), actor, kind: 'accepted', text: '驗收完成' }, { status: 'done' }));
+    const done = this.put(withLog(item, { ts: this.now(), actor, kind: 'accepted', text: '驗收完成' }, { status: 'done' }));
+    this.unlockDownstream(done, actor);
+    return done;
+  }
+
+  /**
+   * 前置項目完成(驗收或直接標成完成)之後(白板 #135):這是某個「解鎖後自動派出」項目的最後一個前置項目時,
+   * 自動派給它的預定承辦節點。走一般的 assign,所以承辦節點在休眠時一樣會自動喚醒(白板 #128)。
+   * 只在共同管理、沒暫停、未達同時進行上限的專案派出;不能派時不派,原因寫進紀錄與最新回報。
+   */
+  private unlockDownstream(done: BoardItem, actor: BoardActor): void {
+    for (const it of this.list()) {
+      if (!it.autoDispatch || it.status !== 'todo' || !it.dependsOn.includes(done.id)) continue;
+      const all = this.list();
+      if (blockedBy(it, all).length) continue;
+      const prereqs = it.dependsOn.map(pid => all.find(x => x.id === pid)).filter((x): x is BoardItem => !!x);
+      const why = this.autoDispatchBlocker(it);
+      if (why) { this.noAutoDispatch(it.id, actor, why); continue; }
+      // 例如佇列已滿:不派,原因一樣寫進紀錄
+      try { this.assign(it.id, it.plannedAssigneeId!, actor, { auto: { prereqs } }); } catch (e) { this.noAutoDispatch(it.id, actor, (e as Error).message); }
+    }
+  }
+
+  /** 自動派出前的檢查;可以派時回傳空字串。 */
+  private autoDispatchBlocker(it: BoardItem): string {
+    if (it.proposal) return '這個項目還是提議,要先上白板';
+    const s = this.settingsOf(it.projectId);
+    if (s.mode !== 'shared') return '專案是使用者管理,只有共同管理的專案會自動派出,請手動派出';
+    if (s.paused) return `專案的白板已暫停${s.pauseReason ? `(${s.pauseReason})` : ''}`;
+    if (this.activeCount(it.projectId) >= s.limit) return `專案同時進行的項目已達上限 ${s.limit}`;
+    if (!it.plannedAssigneeId) return '沒有設定預定承辦節點';
+    if (!this.d.agents().some(a => a.id === it.plannedAssigneeId && !a.parentId)) return `預定承辦節點「${it.plannedAssigneeName || it.plannedAssigneeId}」已不在面板上`;
+    return '';
+  }
+
+  private noAutoDispatch(id: string, actor: BoardActor, why: string): void {
+    const cur = this.get(id);
+    if (!cur) return;
+    const text = `前置項目都完成了,但沒有自動派出:${why}`;
+    this.put(withLog(cur, { ts: this.now(), actor, kind: 'status', text }, { lastReport: text }));
   }
 
   /** 退回:意見送回承辦節點(重新排進它的佇列)。 */
@@ -284,7 +341,10 @@ export class BoardService {
     if (item.status === 'doing' && status !== 'done') throw new Error('項目正在進行中,請先在節點的對話中斷再改狀態');
     const cleared = this.dropQueued(item);
     const kind = status === 'shelved' ? 'shelved' : status === 'todo' ? 'restored' : 'status';
-    return this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind, text: `改成${BOARD_STATUS_LABEL[status]}` }, { status, ...(status === 'todo' ? { assigneeId: null, assigneeName: '' } : {}) }));
+    const out = this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind, text: `改成${BOARD_STATUS_LABEL[status]}` }, { status, ...(status === 'todo' ? { assigneeId: null, assigneeName: '' } : {}) }));
+    // 直接標成完成也算前置項目完成(blockedBy 只看 status === 'done')
+    if (status === 'done') this.unlockDownstream(out, actor);
+    return out;
   }
 
   /** 刪除:只標記,紀錄保留;佇列裡還沒送出的交辦一併取消。 */
@@ -403,7 +463,7 @@ export class BoardService {
       if (patch.status === 'todo' && cur.status !== 'shelved') throw new Error('只有擱置的項目可以恢復成待辦');
       if (patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('status 只能是 shelved(擱置)或 todo(恢復待辦)');
     }
-    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, node);
+    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority, plannedAssigneeId: patch.plannedAssigneeId, autoDispatch: patch.autoDispatch }, node);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, node);
     return out;
   }
@@ -460,7 +520,7 @@ export class BoardService {
     if (patch.status !== undefined && item.status === 'doing') throw new Error('項目正在進行中,不能改狀態');
     // 還是提議的項目(白板 #6):status=todo 就讓它上白板(共同管理時總管可以自己轉正);提議不能擱置
     if (item.proposal && patch.status === 'shelved') throw new Error('這個項目還是提議,不能擱置;用 status=todo 讓它上白板,或請使用者婉拒');
-    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, chief);
+    let out = this.update(id, { title: patch.title, body: patch.body, priority: patch.priority, plannedAssigneeId: patch.plannedAssigneeId, autoDispatch: patch.autoDispatch }, chief);
     if (item.proposal && patch.status === 'todo') return this.acceptProposal(id, chief);
     if (patch.status === 'shelved' || patch.status === 'todo') out = this.setStatus(id, patch.status, chief);
     return out;
@@ -521,6 +581,20 @@ export class BoardService {
       this.put(withLog(i, { ts: this.now(), actor: USER, kind: 'restored', text: '承辦節點已被刪除,退回待辦' }, { status: 'todo', assigneeId: null, assigneeName: '', queued: undefined }));
     }
   }
+}
+
+/** 修改紀錄的文字:預定承辦節點與自動派出寫清楚改成什麼(白板 #135),其他欄位只寫「修改了內容」。 */
+function editText(next: Partial<BoardItem>): string {
+  const parts: string[] = [];
+  if ('plannedAssigneeId' in next) parts.push(next.plannedAssigneeId ? `預定承辦節點改成 ${next.plannedAssigneeName}` : '清掉預定承辦節點');
+  if ('autoDispatch' in next) parts.push(next.autoDispatch ? '開啟解鎖後自動派出' : '關閉解鎖後自動派出');
+  const other = Object.keys(next).some(k => k !== 'plannedAssigneeId' && k !== 'plannedAssigneeName' && k !== 'autoDispatch');
+  return [...(other ? ['修改了內容'] : []), ...parts].join(';');
+}
+
+/** 自動派出的紀錄文字:標明是自動的,列出解鎖它的前置項目。 */
+function autoText(agentName: string, prereqs: BoardItem[]): string {
+  return `自動派出給 ${agentName}(解鎖後自動派出:前置項目 ${prereqs.map(p => `#${p.seq}`).join(' ')} 都完成了)`;
 }
 
 /** 驗收失敗時說明:已完成的項目是誰、什麼時候結案的(白板 #6)。 */

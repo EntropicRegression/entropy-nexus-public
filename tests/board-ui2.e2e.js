@@ -227,6 +227,33 @@
     ok(/沒有自動喚醒:使用者鎖定了這個節點的休眠/.test(w2.lastReport), '項目寫明沒有喚醒的原因', w2.lastReport);
     await window.nexus.boardSetStatus(W2.id, 'shelved');
 
+    // 解鎖後自動派出(白板 #135):共同管理的專案,B 依賴 A、預定承辦 Calliope 並開啟自動派出(在詳情抽屜設定);A 驗收完成 → B 自動派給 Calliope
+    await window.nexus.boardSetProject(pB.id, { mode: 'shared' });
+    const UA = await window.nexus.boardCreate({ projectId: pB.id, title: '上游:定好設定檔格式', body: '〔測試執行:1500〕' });
+    const UB = await window.nexus.boardCreate({ projectId: pB.id, title: '下游:依格式寫讀取器', body: '〔測試執行:1500〕', dependsOn: [UA.id] });
+    ok(!(await item(UB.id)).autoDispatch && !(await item(UB.id)).plannedAssigneeId, '預設沒有預定承辦節點、不自動派出');
+    const ubc = await until('UB 卡片', async () => document.querySelector(`.bd-full [data-item="${UB.id}"]`), 5000);
+    ubc.click();
+    const dr3 = await until('UB 的詳情', async () => { const d = document.querySelector('.bd-drawer'); return d?.getAttribute('aria-label') === `白板項目 #${UB.seq}` ? d : null; }, 5000);
+    const sel = dr3.querySelector('select[data-planned]');
+    ok(!!sel && !!dr3.querySelector('input[data-auto-dispatch]'), '詳情抽屜有預定承辦與「解鎖後自動派出」');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, C.id);
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await until('預定承辦 Calliope', async () => (await item(UB.id)).plannedAssigneeId === C.id, 5000);
+    dr3.querySelector('input[data-auto-dispatch]').click();
+    await until('開啟自動派出', async () => (await item(UB.id)).autoDispatch === true, 5000);
+    const hint = await until('提示', async () => [...document.querySelectorAll('.bd-drawer .bd-auto .bd-note')].map(n => n.textContent).find(t => t.includes('自動派給 Calliope')), 5000).catch(() => '');
+    ok(!!hint, '抽屜提示最後一個前置項目完成時自動派給 Calliope', hint);
+    await shot('board2-auto-dispatch');
+    await window.nexus.boardAssign(UA.id, C.id);
+    await until('UA 待驗收', async () => (await item(UA.id)).status === 'review', 30000);
+    ok((await item(UB.id)).status === 'todo', '前置項目還沒驗收時下游不派');
+    await window.nexus.boardAccept(UA.id);
+    const ub = await until('UB 自動派出', async () => { const i = await item(UB.id); return i.status !== 'todo' ? i : null; }, 5000);
+    ok(ub.assigneeId === C.id && (ub.status === 'assigned' || ub.status === 'doing' || ub.status === 'review'), '驗收前置項目後下游自動派給 Calliope', JSON.stringify({ status: ub.status, who: ub.assigneeName }));
+    ok(ub.log.some(l => l.kind === 'assigned' && /自動派出給 Calliope/.test(l.text) && /解鎖後自動派出/.test(l.text)), '紀錄標明是自動派出', JSON.stringify(ub.log.map(l => l.text)));
+    await until('UB 結束', async () => (await item(UB.id)).status === 'review', 30000);
+
     await window.nexus.interrupt(A.id).catch(() => {});
     await window.nexus.interrupt(B.id).catch(() => {});
     log(bad ? `有 ${bad} 項不符` : '全部通過');

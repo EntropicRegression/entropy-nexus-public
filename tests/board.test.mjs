@@ -279,6 +279,113 @@ test('派給休眠節點:呼叫自動喚醒並寫進紀錄;沒喚醒時寫進最
   assert.equal(svc.assign(d.id, 'a2').status, 'assigned');
 });
 
+// ---- 白板 #135:前置項目完成 → 自動派出下游 ----
+/** 把項目做到待驗收(派給 a1、開工、正常結束附回報)。 */
+function toReview(svc, id, report, tid) {
+  svc.assign(id, 'a1');
+  const t = task({ id: tid, from: { id: 'board', name: '白板', board: { itemId: id } } });
+  svc.taskStarted(t);
+  svc.taskEnded({ ...t, status: 'done' }, report);
+}
+
+test('解鎖後自動派出:共同管理時最後一個前置項目驗收完成就派給預定承辦節點,指令附前置項目的回報(白板 #135)', async () => {
+  const wakes = [];
+  const { svc, queued } = rig({ autoWake: id => { wakes.push(id); return id === 'a2' ? { woke: true, text: '承辦節點「Hagemi」在休眠,已自動喚醒,醒來後開工。' } : null; } });
+  await svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a = await svc.create({ projectId: 'c:/p/anima', title: '前置 A' });
+  const c = await svc.create({ projectId: 'c:/p/anima', title: '前置 C' });
+  const b = await svc.create({ projectId: 'c:/p/anima', title: '下游 B', dependsOn: [a.id, c.id], plannedAssigneeId: 'a2', autoDispatch: true });
+  assert.equal(b.plannedAssigneeName, 'Hagemi'); assert.equal(b.autoDispatch, true);
+  toReview(svc, a.id, 'A 的結果:介面定好了', 'ta');
+  toReview(svc, c.id, 'C 的結果:資料表建好了', 'tc');
+  svc.accept(a.id);
+  assert.equal(svc.get(b.id).status, 'todo', '還有前置項目沒完成時不派');
+  const n = queued.length;
+  svc.accept(c.id, { kind: 'chief', id: 'h', name: 'Hestia' });
+  const after = svc.get(b.id);
+  assert.equal(after.status, 'assigned'); assert.equal(after.assigneeId, 'a2');
+  assert.equal(queued.length, n + 1);
+  const q = queued.at(-1);
+  assert.equal(q.agentId, 'a2');
+  assert.ok(q.text.includes('前置項目的回報') && q.text.includes('A 的結果:介面定好了') && q.text.includes('C 的結果:資料表建好了') && q.text.includes('#1') && q.text.includes('#2'));
+  const log = after.log.find(l => l.kind === 'assigned');
+  assert.match(log.text, /自動派出給 Hagemi/); assert.match(log.text, /解鎖後自動派出/);
+  assert.equal(log.actor.kind, 'chief');
+  assert.deepEqual(wakes.at(-1), 'a2', '走一般的 assign,休眠的承辦節點會自動喚醒');
+  assert.match(after.log.at(-1).text, /已自動喚醒/);
+});
+
+test('解鎖後自動派出:沒開啟、使用者管理、暫停、達上限、預定承辦節點不在時不派,原因寫進紀錄與最新回報(白板 #135)', async () => {
+  const { svc, queued, agents } = rig();
+  // 沒開啟:預設什麼都不變
+  await svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a0 = await svc.create({ projectId: 'c:/p/anima', title: 'A0' });
+  const plain = await svc.create({ projectId: 'c:/p/anima', title: '只設預定承辦', dependsOn: [a0.id], plannedAssigneeId: 'a1' });
+  assert.equal(plain.autoDispatch, undefined);
+  toReview(svc, a0.id, 'ok', 't0'); svc.accept(a0.id);
+  assert.equal(svc.get(plain.id).status, 'todo'); assert.equal(svc.get(plain.id).lastReport, '');
+  // 使用者管理
+  const a1 = await svc.create({ projectId: 'c:/lobby', title: 'A1' });
+  const b1 = await svc.create({ projectId: 'c:/lobby', title: 'B1', dependsOn: [a1.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  const n = queued.length;
+  svc.setStatus(a1.id, 'done');
+  assert.equal(svc.get(b1.id).status, 'todo'); assert.equal(queued.length, n);
+  assert.match(svc.get(b1.id).lastReport, /沒有自動派出:專案是使用者管理/);
+  assert.match(svc.get(b1.id).log.at(-1).text, /沒有自動派出/);
+  // 暫停
+  await svc.setProject('c:/lobby', { mode: 'shared', paused: true, pauseReason: '手動' });
+  const a2 = await svc.create({ projectId: 'c:/lobby', title: 'A2' });
+  const b2 = await svc.create({ projectId: 'c:/lobby', title: 'B2', dependsOn: [a2.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  svc.setStatus(a2.id, 'done');
+  assert.match(svc.get(b2.id).lastReport, /已暫停.手動./);
+  // 達上限
+  await svc.setProject('c:/lobby', { paused: false, limit: 1 });
+  const busy = await svc.create({ projectId: 'c:/lobby', title: '佔名額' });
+  svc.assign(busy.id, 'a1');
+  const a3 = await svc.create({ projectId: 'c:/lobby', title: 'A3' });
+  const b3 = await svc.create({ projectId: 'c:/lobby', title: 'B3', dependsOn: [a3.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  svc.setStatus(a3.id, 'done');
+  assert.match(svc.get(b3.id).lastReport, /已達上限 1/); assert.equal(svc.get(b3.id).status, 'todo');
+  // 預定承辦節點不在了
+  await svc.setProject('c:/lobby', { limit: 4 });
+  const a4 = await svc.create({ projectId: 'c:/lobby', title: 'A4' });
+  const b4 = await svc.create({ projectId: 'c:/lobby', title: 'B4', dependsOn: [a4.id], plannedAssigneeId: 'a2', autoDispatch: true });
+  agents.splice(1, 1);
+  svc.setStatus(a4.id, 'done');
+  assert.match(svc.get(b4.id).lastReport, /預定承辦節點「Hagemi」已不在面板上/);
+  // 沒設定預定承辦節點
+  const a5 = await svc.create({ projectId: 'c:/lobby', title: 'A5' });
+  const b5 = await svc.create({ projectId: 'c:/lobby', title: 'B5', dependsOn: [a5.id], autoDispatch: true });
+  svc.setStatus(a5.id, 'done');
+  assert.match(svc.get(b5.id).lastReport, /沒有設定預定承辦節點/);
+  // 下游已經不是待辦(例如擱置)就不動
+  const a6 = await svc.create({ projectId: 'c:/lobby', title: 'A6' });
+  const b6 = await svc.create({ projectId: 'c:/lobby', title: 'B6', dependsOn: [a6.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  svc.setStatus(b6.id, 'shelved');
+  const logs = svc.get(b6.id).log.length;
+  svc.setStatus(a6.id, 'done');
+  assert.equal(svc.get(b6.id).status, 'shelved'); assert.equal(svc.get(b6.id).log.length, logs);
+});
+
+test('預定承辦節點與自動派出:新增與修改都要明確設定,找不到節點時拒絕,可以清掉(白板 #135)', async () => {
+  const { svc } = rig();
+  await assert.rejects(svc.create({ projectId: 'c:/p/anima', title: 'x', plannedAssigneeId: 'nobody' }), /預定承辦節點/);
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'x', autoDispatch: 'yes' });
+  assert.equal(a.autoDispatch, undefined, '只有 true 才算開啟');
+  const u = svc.update(a.id, { plannedAssigneeId: 'a2', autoDispatch: true });
+  assert.equal(u.plannedAssigneeName, 'Hagemi'); assert.equal(u.autoDispatch, true);
+  assert.match(u.log.at(-1).text, /預定承辦節點改成 Hagemi.*開啟解鎖後自動派出/);
+  assert.throws(() => svc.update(a.id, { plannedAssigneeId: 'nobody' }), /預定承辦節點/);
+  const same = svc.update(a.id, { plannedAssigneeId: 'a2', autoDispatch: true });
+  assert.equal(same, u, '值沒變不算修改');
+  const cleared = svc.update(a.id, { plannedAssigneeId: null, autoDispatch: false });
+  assert.equal(cleared.plannedAssigneeId, undefined); assert.equal(cleared.autoDispatch, undefined);
+  assert.match(cleared.log.at(-1).text, /清掉預定承辦節點.*關閉解鎖後自動派出/);
+  // 純函式:沒有前置項目回報時指令不多加段落
+  assert.ok(!B.dispatchPrompt(cleared).includes('前置項目的回報'));
+  assert.ok(B.dispatchPrompt(cleared, { prereqs: [{ seq: 9, title: 'P', assigneeName: '', lastReport: '' }] }).includes('#9 P:(沒有回報)'));
+});
+
 test('純函式:等你處理、同時進行、排序、輸入整理', () => {
   const base = { deleted: false, priority: 'mid', updatedAt: 0 };
   assert.ok(B.needsUser({ ...base, status: 'review' }) && B.needsUser({ ...base, status: 'stuck' }) && !B.needsUser({ ...base, status: 'todo' }));

@@ -899,9 +899,9 @@ export interface NexusApi {
   /** 白板上的所有項目(沒刪除的)與專案(設定、成員)。之後的變化經 onUpdate 的 board / boardProjects 推送。 */
   boardState(): Promise<BoardState>;
   /** 發布項目;assigneeId 有值時同時分派。 */
-  boardCreate(input: { projectId: string; title: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; assigneeId?: string }): Promise<BoardItem>;
+  boardCreate(input: { projectId: string; title: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; assigneeId?: string; plannedAssigneeId?: string; autoDispatch?: boolean }): Promise<BoardItem>;
   /** 修改標題、說明、優先度、前置項目。 */
-  boardUpdate(id: string, patch: { title?: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[] }): Promise<BoardItem>;
+  boardUpdate(id: string, patch: { title?: string; body?: string; priority?: 'high' | 'mid' | 'low'; dependsOn?: string[]; plannedAssigneeId?: string | null; autoDispatch?: boolean }): Promise<BoardItem>;
   /** 手動改狀態:todo(恢復待辦)、shelved(擱置)、done(直接完成)。 */
   boardSetStatus(id: string, status: BoardStatus): Promise<BoardItem>;
   /** 分派給節點:排進它的佇列,待命時自動送出。前置項目沒完成時會被拒絕。 */
