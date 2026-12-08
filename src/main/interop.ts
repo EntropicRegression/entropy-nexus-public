@@ -9,6 +9,7 @@ import { buildLinks, dispatchTitle } from '../shared/collab';
 import { projectOf } from './project';
 import { chooseProject, folderHint, type KnownProject } from './project-choice';
 import { meetingRecordOf } from './meeting-record';
+import { reportBody, reportsText } from './report-text';
 
 /**
  * 節點互相呼叫:主控台開一個只聽本機迴路的 MCP 伺服器(Streamable HTTP,單純的 JSON 回應),
@@ -96,20 +97,11 @@ export const REPORT_WAIT_MS = 30 * 60_000;
 export const REPORT_GRACE_MS = 3000;
 export const REPORT_POLL_MS = 5000;
 
-/** 補給呼叫者的「節點回報」:對方做完了,呼叫者的回合已經結束、沒有接著等(白板 #96)。 */
-export function reportText(targetName: string, title: string, status: 'done' | 'failed', reply: string, error: string): string {
-  const head = '(主控台:節點回報。這不是使用者的新指令。)';
-  const what = title ? `你先前交給「${targetName}」的工作(${title})` : `你先前交給「${targetName}」的工作`;
-  const body = status === 'failed' ? `${what}沒有完成:${error || '沒有說明'}${reply ? `
-它停下來之前的回覆:
-${reply}` : ''}` : `${what}已經完成${reply ? `,它的答覆:
-
-${reply}` : ',沒有留下文字答覆。'}`;
-  return `${head}
-${body}
-
-請依結果決定下一步:需要的話接著派工或處理,做完用一兩句回報使用者;沒有要做的事就簡短回覆即可。`;
-}
+/** 同一段時間內完成的回報合併成一則的等待時間(白板 #133);通話中縮短。NEXUS_REPORT_MERGE_MS 可以改(測試用,0 表示不等)。 */
+const mergeEnv = process.env.NEXUS_REPORT_MERGE_MS;
+export const REPORT_MERGE_MS = mergeEnv !== undefined && mergeEnv !== '' && Number.isFinite(Number(mergeEnv)) ? Math.max(0, Number(mergeEnv)) : 5000;
+export const REPORT_MERGE_CALL_MS = Math.min(2000, REPORT_MERGE_MS);
+export { reportText } from './report-text';
 
 /** 通話中 ask_node 送出後立即給的回覆(白板 #127):不在通話回合裡等,回報由補送送進通話。 */
 export function callDispatchedText(targetName: string, requestId: string): string {
@@ -441,6 +433,8 @@ export class Interop {
     this.server?.close();
     for (const m of this.meetings.values()) this.endMeeting(m, 'failed', '主控台結束');
     for (const p of this.pending.values()) this.finish(p, 'failed', '主控台結束');
+    // 合併窗口裡還沒送出的回報立刻送進佇列(佇列會存檔),不要留著計時器在關閉後才觸發
+    for (const id of [...this.reportBuf.keys()]) this.flushReports(id);
   }
 
   /** 啟動節點的 CLI 時掛上工具用的資訊;功能關閉或服務沒起來時回傳 null。每個節點固定一組權杖。 */
@@ -532,9 +526,30 @@ export class Interop {
       if (!free) { if (Date.now() - started < REPORT_WAIT_MS) setTimeout(check, REPORT_POLL_MS); return; }
       p.delivered = true;
       const reply = p.parts.join('\n\n').slice(-MAX_REPLY).trim();
-      try { this.core.deliverReport(p.callerId, reportText(p.targetName, p.title ?? '', p.status === 'failed' ? 'failed' : 'done', reply, p.error)); } catch { /* 送不出去就算了 */ }
+      this.bufferReport(p.callerId, reportBody(p.targetName, p.title ?? '', p.status === 'failed' ? 'failed' : 'done', reply, p.error), this.core.calls.followUpOpen(caller.id));
     };
     setTimeout(check, REPORT_GRACE_MS);
+  }
+
+  /** 等著合併送出的回報(呼叫者 id → 各份內容與計時器;白板 #133)。 */
+  private reportBuf = new Map<string, { bodies: string[]; timer: ReturnType<typeof setTimeout> | null }>();
+
+  /** 回報先收著,合併窗結束時把這段時間的回報合併成一則送出;合併窗是 0 時直接送。 */
+  private bufferReport(callerId: string, body: string, inCall: boolean): void {
+    const ms = inCall ? REPORT_MERGE_CALL_MS : REPORT_MERGE_MS;
+    const buf = this.reportBuf.get(callerId) ?? { bodies: [], timer: null };
+    buf.bodies.push(body);
+    this.reportBuf.set(callerId, buf);
+    if (ms <= 0) { this.flushReports(callerId); return; }
+    if (!buf.timer) buf.timer = setTimeout(() => this.flushReports(callerId), ms);
+  }
+
+  private flushReports(callerId: string): void {
+    const buf = this.reportBuf.get(callerId);
+    this.reportBuf.delete(callerId);
+    if (!buf?.bodies.length) return;
+    if (buf.timer) clearTimeout(buf.timer);
+    try { this.core?.deliverReport(callerId, reportsText(buf.bodies)); } catch { /* 送不出去就算了 */ }
   }
 
   /** 這筆呼叫在分派紀錄裡的樣子。 */
