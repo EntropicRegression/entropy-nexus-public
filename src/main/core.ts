@@ -38,7 +38,7 @@ import { CallHolds } from './call-hold';
 import type { CallVoice } from './call-voice';
 
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
-export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。)\n';
+export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。交給其他節點的工作不必在這個回合等它做完:先用一句話說明已經安排,節點的回報和白板更新會在通話中自動送給你,到時再接著處理並用一兩句回報。)\n';
 import type { MemoryVault } from './memory-vault';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
@@ -118,6 +118,7 @@ export class Core {
     replyOf: (id, taskId) => this.replyOf(id, taskId),
     note: (id, text) => { if (this.agents.has(id)) this.onAdapterEvent(id, { type: 'note', text }); },
     replied: (callId, agentId, reply) => this.callVoice?.start(callId, agentId, reply),
+    fallback: (id, text) => { if (this.agents.has(id)) this.enqueue(id, text, [], 'interop', { id: 'report', name: '通話中沒送出的通知' }); },
     changed: (view, released) => {
       this.broadcast({ call: view });
       // 下一通開始:上一通的角色語音音檔不再需要
@@ -1310,6 +1311,16 @@ ${text}
     if (this.starting.has(id)) return '上一句指令正在送出';
     if (a.pendingApproval || a.pendingQuestion) return '在等使用者授權或回答';
     return null;
+  }
+
+  /**
+   * 節點回報(白板 #96):交辦的工作做完、呼叫者沒有接著等時補給它。正在通話的總管就送進這通電話(回覆照樣念給手機),
+   * 否則排進它的佇列,待命時送出。
+   */
+  deliverReport(agentId: string, text: string): void {
+    if (this.calls.followUp(agentId, text)) return;
+    if (!this.agents.has(agentId)) return;
+    this.enqueue(agentId, text, [], 'interop', { id: 'report', name: '節點回報' });
   }
 
   /** 通話送出的文字:走一般的送出路徑(帶通話身分,略過預約檢查與同時執行上限),回傳開出的任務 id。 */

@@ -84,6 +84,29 @@ interface Pending {
   fromChief?: boolean;
   /** 交辦者明確指定的專案。 */
   project?: KnownProject;
+  /** 呼叫者已經從 ask_node / wait_reply 拿到最後結果(拿到了就不必再另外回報)。 */
+  delivered?: boolean;
+}
+
+/** 對方完成後,呼叫者沒有用 wait_reply 接著等時,最多等呼叫者回到待命多久再補回報(超過就不送)。 */
+export const REPORT_WAIT_MS = 30 * 60_000;
+/** 結束後先等這麼久,讓正在等的 wait_reply 先拿到結果。 */
+export const REPORT_GRACE_MS = 3000;
+export const REPORT_POLL_MS = 5000;
+
+/** 補給呼叫者的「節點回報」:對方做完了,呼叫者的回合已經結束、沒有接著等(白板 #96)。 */
+export function reportText(targetName: string, title: string, status: 'done' | 'failed', reply: string, error: string): string {
+  const head = '(主控台:節點回報。這不是使用者的新指令。)';
+  const what = title ? `你先前交給「${targetName}」的工作(${title})` : `你先前交給「${targetName}」的工作`;
+  const body = status === 'failed' ? `${what}沒有完成:${error || '沒有說明'}${reply ? `
+它停下來之前的回覆:
+${reply}` : ''}` : `${what}已經完成${reply ? `,它的答覆:
+
+${reply}` : ',沒有留下文字答覆。'}`;
+  return `${head}
+${body}
+
+請依結果決定下一步:需要的話接著派工或處理,做完用一兩句回報使用者;沒有要做的事就簡短回覆即可。`;
 }
 
 /** 一場會議:由主控台主持,參與者輪流發言。 */
@@ -479,6 +502,26 @@ export class Interop {
     this.publish();
     for (const w of p.waiters) w();
     p.waiters.clear();
+    if (!p.meetingId) this.scheduleReport(p);
+  }
+
+  /**
+   * 呼叫者沒有用 wait_reply 等到結果(回合已經結束)時,等它回到待命再把結果補送給它,讓它自己接著做下一步。
+   * 呼叫者正在通話(總管)時,Core.deliverReport 會把回報送進這通電話。
+   */
+  private scheduleReport(p: Pending): void {
+    const started = Date.now();
+    const check = () => {
+      if (p.delivered || !this.core) return;
+      const caller = this.agents().find(a => a.id === p.callerId);
+      if (!caller) return;
+      const free = caller.state === 'idle' || caller.state === 'error' || this.core.calls.followUpOpen(caller.id);
+      if (!free) { if (Date.now() - started < REPORT_WAIT_MS) setTimeout(check, REPORT_POLL_MS); return; }
+      p.delivered = true;
+      const reply = p.parts.join('\n\n').slice(-MAX_REPLY).trim();
+      try { this.core.deliverReport(p.callerId, reportText(p.targetName, p.title ?? '', p.status === 'failed' ? 'failed' : 'done', reply, p.error)); } catch { /* 送不出去就算了 */ }
+    };
+    setTimeout(check, REPORT_GRACE_MS);
   }
 
   /** 這筆呼叫在分派紀錄裡的樣子。 */
@@ -728,6 +771,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
         p.waiters.add(done);
       });
     }
+    if (p.status !== 'running') p.delivered = true;
     if (p.status === 'running') return `節點「${p.targetName}」還在執行(已經 ${Math.round((Date.now() - p.createdAt) / 1000)} 秒)。request_id:${p.id}\n請呼叫 wait_reply,帶上這個 request_id 繼續等它的答覆。`;
     const reply = p.parts.join('\n\n').slice(-MAX_REPLY).trim();
     if (p.status === 'failed') throw new Error(`節點「${p.targetName}」沒有完成:${p.error}${reply ? `\n它在停下來之前的回覆:\n${reply}` : ''}`);
