@@ -166,9 +166,16 @@ class AntigravitySession implements AdapterSession {
 
   constructor(private bin: string, private opts: StartOptions, private emit: Emit) {
     this.introduce = Boolean(opts.persona) && !opts.sessionId;
+    this.fresh = !opts.sessionId;
     this.spawn();
     this.reportUsage();
   }
+
+  /**
+   * 這個 session 開的是新對話(不是接回):花費記帳沒有基準時,累計 token 就是這一回合的(白板 #138)。
+   * 在建構時決定一次:中斷後重新啟動 agy 時 sessionId 已經有值,但還沒有基準的話仍是同一段新對話。
+   */
+  private readonly fresh: boolean;
 
   private spawn(): void {
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
@@ -397,8 +404,9 @@ class AntigravitySession implements AdapterSession {
 
     if (m.event === 'result') {
       const r = m.result ?? {};
-      const spentTokens = Number(r.usage?.total_tokens) || 0;
-      if (spentTokens > 0) this.emit({ type: 'usage', spent: { tokens: spentTokens } });
+      // 花費(白板 #138):usage.total_tokens 是整段對話的累計,交給主控台依 session 的基準取差(以前每回合都記成累計)
+      const totalTokens = Number(r.usage?.total_tokens) || 0;
+      if (totalTokens > 0) this.emit({ type: 'usage', spent: { tokens: 0, total: { tokens: totalTokens }, fresh: this.fresh } });
       this.reportUsage();
       this.busy = false;
       this.text.clear();

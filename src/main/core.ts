@@ -28,6 +28,7 @@ import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
 import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
+import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
 import { addFrontMatterField, nodeProfilePath } from './memory-write';
@@ -41,6 +42,7 @@ import type { CallVoice } from './call-voice';
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
 export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。交給其他節點的工作用 ask_node 送出就會立即返回,通話中不提供 wait_reply,不要在這個回合等它做完:先用一句話說明已經安排就結束回合,節點的回報和白板更新會在通話中自動送給你,到時再接著處理並用一兩句回報。)\n';
 import type { MemoryVault } from './memory-vault';
+import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
@@ -141,6 +143,12 @@ export class Core {
   private watchdogTimer: NodeJS.Timeout | null = null;
   private lastEvent = new Map<string, number>();
   private maxActive = 4;
+  /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
+  private idleSleep = { on: false, minutes: IDLE_SLEEP_DEFAULT };
+  /** 只給測試:主行程在測試模式才設,覆蓋門檻(毫秒),並讓看門狗每秒檢查。 */
+  private idleSleepTestMs = 0;
+  /** 正在自動休眠的節點(sleep 是非同步的,期間狀態還是待命,避免下一次檢查重複處理)。 */
+  private idleSleeping = new Set<string>();
   private quotaStop = 0;
   /** 子代理 → 子節點的對應,鍵是「父節點 id:subId」。子節點只存在記憶體,不寫進 agents 資料表。 */
   private subs = new Map<string, string>();
@@ -265,6 +273,7 @@ export class Core {
     if (Number.isInteger(stop) && stop >= 0 && stop <= 100) this.quotaStop = stop;
     const saved = Number(this.store.getSetting('maxActive'));
     if (Number.isInteger(saved) && saved >= 1) this.maxActive = saved;
+    this.idleSleep = { on: this.store.getSetting('idleSleepOn') === '1', minutes: clampIdleMinutes(this.store.getSetting('idleSleepMinutes') ?? IDLE_SLEEP_DEFAULT) };
     try {
       const budgets = JSON.parse(this.store.getSetting('dailyBudget') ?? '{}') as Record<string, unknown>;
       for (const backend of Object.keys(this.adapters) as Backend[]) { const v = normalizeBudget(budgets?.[backend]); if (v !== null) this.budgets.set(backend, v); }
@@ -295,6 +304,7 @@ export class Core {
       capabilities: [...this.capabilities.values()],
       autopilot: this.autopilot,
       maxActive: this.maxActive,
+      idleSleep: this.idleSleep,
       quotaStop: this.quotaStop,
       tasks: [...this.tasks.values()],
       usage: [...this.usage.values()],
@@ -1509,6 +1519,23 @@ ${text}
     this.schedulePump();
   }
 
+  /** 設定閒置自動休眠:分鐘數夾進 60 以上;只傳其中一項時另一項不變。 */
+  setIdleSleep(patch: { on?: boolean; minutes?: number }): void {
+    const next = { on: typeof patch.on === 'boolean' ? patch.on : this.idleSleep.on, minutes: patch.minutes === undefined ? this.idleSleep.minutes : clampIdleMinutes(patch.minutes) };
+    this.idleSleep = next;
+    this.store.setSetting('idleSleepOn', next.on ? '1' : '0');
+    this.store.setSetting('idleSleepMinutes', String(next.minutes));
+    this.broadcast({ idleSleep: next });
+  }
+
+  /** 只給測試:用毫秒覆蓋閒置門檻(主行程只在測試模式呼叫),看門狗改成每秒檢查。 */
+  setIdleSleepTestMs(ms: number): void {
+    if (!(ms > 0)) return;
+    this.idleSleepTestMs = ms;
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = setInterval(() => this.watchdogTick(), 1000);
+  }
+
   setAutopilot(on: boolean): void {
     this.autopilot = on;
     this.broadcast({ autopilot: on });
@@ -1687,8 +1714,10 @@ ${text}
       this.broadcast({ usage: u });
       this.trackBudget(u);
     }
-    if (e.spent && (e.spent.tokens > 0 || (e.spent.usd ?? 0) > 0)) {
-      const add = { tokens: Math.max(0, e.spent.tokens), usd: Math.max(0, e.spent.usd ?? 0) };
+    // 花費(白板 #138):有累計值的依這段 session 存下的基準取差,拿不到基準時用估算值(src/main/spend.ts)
+    const settled = e.spent ? this.settleSpent(agent, e.spent) : null;
+    if (settled && (settled.tokens > 0 || settled.usd > 0)) {
+      const add = { tokens: settled.tokens, usd: settled.usd };
       agent.spent = { tokens: agent.spent.tokens + add.tokens, usd: agent.spent.usd + add.usd };
       this.store.updateAgent(agent);
       // 依日期累計,儀表才算得出今天與本週的花費
@@ -1715,6 +1744,24 @@ ${text}
     if (BUSY.has(this.agents.get(task.agentId)?.state ?? 'idle')) throw new Error('節點還在執行,等它停下來再操作。');
     return { task, cwd, base: c.base, end: c.end };
   }
+
+  /** 把轉接器回報的用量換算成這一回合的值,並記下這段 session 最新的累計值當下次的基準(白板 #138)。 */
+  private settleSpent(agent: AgentInfo, spent: SpendReport): { tokens: number; usd: number } {
+    if (!spent.total) return settleSpend(spent, null);
+    const sid = agent.sessionId;
+    // 還不知道 session id(新對話的 id 還沒回報)時,先把基準記在記憶體裡,以節點為單位
+    // (id 回報之後,資料庫還沒有這段 session 的紀錄就沿用記憶體裡的基準,不會把前幾回合再算一次)
+    let base: SpendMetrics | null = this.spendBase.get(agent.id) ?? null;
+    if (sid) { try { base = this.store.sessionSpend(sid) ?? base; } catch { /* 讀不到基準就沿用 */ } }
+    const r = settleSpend(spent, base);
+    if (r.next) {
+      if (sid) { this.spendBase.delete(agent.id); try { this.store.setSessionSpend(sid, r.next); } catch { /* 記不下來下次就用估算 */ } }
+      else this.spendBase.set(agent.id, { ...base, ...r.next });
+    }
+    return r;
+  }
+  /** 還不知道 session id 時的花費基準(節點 id → 累計值)。 */
+  private spendBase = new Map<string, SpendMetrics>();
 
   /** 還原任務的修改。之後又被改過的檔案會跳過。 */
   async revertTask(taskId: string, paths: string[] | null): Promise<RevertResult> {
@@ -2304,6 +2351,7 @@ ${section}
   /** 失聯偵測:行程還在但太久沒有任何事件。之後若又收到事件,狀態會自然恢復。 */
   private watchdogTick(): void {
     const now = Date.now();
+    this.idleSleepTick(now);
     for (const agent of this.agents.values()) {
       if (agent.state !== 'planning' && agent.state !== 'working') continue;
       if (!this.sessions.has(agent.id)) continue;
@@ -2312,6 +2360,20 @@ ${section}
       const mins = Math.max(1, Math.round(STALL_MS / 60000));
       this.onAdapterEvent(agent.id, { type: 'error', message: `超過 ${mins} 分鐘沒有收到任何回應。可以繼續等待,或按「重新連線」重啟這個節點。` });
       this.onAdapterEvent(agent.id, { type: 'state', state: 'lost', detail: '久未回應' });
+    }
+  }
+
+  /** 閒置自動休眠:開啟時,待命超過門檻的頂層節點自動休眠(排除條件見 shouldAutoSleep 與 sleepBlocker)。 */
+  private idleSleepTick(now: number): void {
+    if (!this.idleSleep.on) return;
+    const thresholdMs = this.idleSleepTestMs || this.idleSleep.minutes * 60000;
+    for (const agent of [...this.agents.values()]) {
+      if (agent.parentId || agent.state !== 'idle' || this.idleSleeping.has(agent.id)) continue;
+      if (!shouldAutoSleep(agent, { now, thresholdMs, isChief: agent.id === this.chiefId, blocker: this.sleepBlocker(agent.id) ?? linkBlocker(this.links, agent.id) })) continue;
+      const text = this.idleSleepTestMs ? `閒置超過 ${Math.max(1, Math.round(thresholdMs / 1000))} 秒(測試門檻)` : `閒置超過 ${this.idleSleep.minutes} 分鐘`;
+      this.onAdapterEvent(agent.id, { type: 'note', text: `${text},主控台自動讓它休眠;白板派工會自動喚醒。` });
+      this.idleSleeping.add(agent.id);
+      void this.sleep(agent.id).catch(() => { /* 休眠失敗就維持待命,下次檢查再試 */ }).finally(() => this.idleSleeping.delete(agent.id));
     }
   }
 
