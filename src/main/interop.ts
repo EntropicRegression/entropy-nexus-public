@@ -433,6 +433,8 @@ export class Interop {
     this.server?.close();
     for (const m of this.meetings.values()) this.endMeeting(m, 'failed', '主控台結束');
     for (const p of this.pending.values()) this.finish(p, 'failed', '主控台結束');
+    // 合併窗口裡還沒送出的回報立刻送進佇列(佇列會存檔),不要留著計時器在關閉後才觸發
+    for (const id of [...this.reportBuf.keys()]) this.flushReports(id);
   }
 
   /** 啟動節點的 CLI 時掛上工具用的資訊;功能關閉或服務沒起來時回傳 null。每個節點固定一組權杖。 */

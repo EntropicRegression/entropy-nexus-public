@@ -34,9 +34,24 @@ export function reportBodies(text: string): string[] | null {
   if (!foot) return null;
   rest = rest.slice(0, -foot.length);
   if (foot === `\n\n${REPORT_FOOT}`) return [rest];
-  const m = /^這段時間有 \d+ 份工作回報:\n\n/.exec(rest);
+  const m = /^這段時間有 (\d+) 份工作回報:\n\n/.exec(rest);
   if (!m) return null;
-  return rest.slice(m[0].length).split(/\n\n(?=【回報 \d+\/\d+】\n)/).map(s => s.replace(/^【回報 \d+\/\d+】\n/, ''));
+  // 依序找「【回報 1/N】」…「【回報 N/N】」:答覆裡碰巧出現別的編號不會被誤切;找不齊就當成不是回報格式
+  const n = Number(m[1]);
+  rest = rest.slice(m[0].length);
+  const first = `【回報 1/${n}】\n`;
+  if (n < 2 || !rest.startsWith(first)) return null;
+  const bodies: string[] = [];
+  let start = first.length;
+  for (let i = 2; i <= n; i++) {
+    const mark = `\n\n【回報 ${i}/${n}】\n`;
+    const at = rest.indexOf(mark, start);
+    if (at < 0) return null;
+    bodies.push(rest.slice(start, at));
+    start = at + mark.length;
+  }
+  bodies.push(rest.slice(start));
+  return bodies;
 }
 
 /** 把新的回報併進還沒送出的那一則(都是回報格式時重新編號合併;否則直接接在後面)。 */

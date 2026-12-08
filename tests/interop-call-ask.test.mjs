@@ -5,6 +5,7 @@ import { register } from 'node:module';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+process.env.NEXUS_REPORT_MERGE_MS ??= '1500'; // 合併窗縮短,測試不用等 5 秒
 register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
 const { Interop, CALL_NO_WAIT, REPORT_GRACE_MS, REPORT_MERGE_MS, REPORT_MERGE_CALL_MS } = await import('../src/main/interop.ts');
 
@@ -93,5 +94,20 @@ function setup(inCall) {
   console.log('[ok] 合併窗內的回報合併成一則');
 }
 
+// 4) 主控台結束時,合併窗裡還沒送出的回報立刻送出(不丟失)
+{
+  const { i, reports, core } = setup(false);
+  core.snapshot().agents[0].state = 'idle';
+  const p = { id: 'r9', callerId: 'chief', targetId: 'w1', targetName: 'Imare', createdAt: Date.now(), started: true, parts: ['好了'], status: 'running', error: '', waiters: new Set(), title: '收尾' };
+  i.pending.set('r9', p);
+  i['finish'](p, 'done', '');
+  await new Promise(r => setTimeout(r, REPORT_GRACE_MS + 300));
+  assert.equal(reports.length, 0, '還在合併窗裡');
+  i.stop();
+  assert.equal(reports.length, 1, '結束時立刻送出');
+  assert.equal(i['reportBuf'].size, 0, '沒有殘留的計時器');
+  console.log('[ok] 結束時送出合併窗裡的回報');
+}
+
 rmSync(dir, { recursive: true, force: true });
-console.log('\n3 項通過');
+console.log('\n4 項通過');
