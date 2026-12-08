@@ -113,12 +113,12 @@ export const REPORT_MERGE_MS = mergeEnv !== undefined && mergeEnv !== '' && Numb
 export const REPORT_MERGE_CALL_MS = Math.min(2000, REPORT_MERGE_MS);
 export { reportText } from './report-text';
 
-/** 通話中 ask_node 送出後立即給的回覆(白板 #127):不在通話回合裡等,回報由補送送進通話。 */
 /** ask_node 傳 async: true 時送出後立即給的回覆(白板 #134)。 */
 export function asyncDispatchedText(targetName: string, requestId: string): string {
   return `已把指令交給節點「${targetName}」(request_id:${requestId}),不等它做完。它做完時,主控台會把結果當成「節點回報」補送給你(你這個回合結束、回到待命之後),到時再接著處理;不必呼叫 wait_reply。`;
 }
 
+/** 通話中 ask_node 送出後立即給的回覆(白板 #127):不在通話回合裡等,回報由補送送進通話。 */
 export function callDispatchedText(targetName: string, requestId: string): string {
   return `已把指令交給節點「${targetName}」(request_id:${requestId})。你正在通話中,不用等它做完,也不要呼叫 wait_reply:它做完時,回報會自動送進這通電話,到時再接著處理。現在先用一句話告訴使用者已經安排。`;
 }
@@ -751,6 +751,7 @@ export class Interop {
 
   private async askNode(callerId: string, node: string, prompt: string, projectArg = '', asyncMode = false): Promise<string> {
     const core = this.core!;
+    const since = Date.now();
     this.prune();
     const caller = this.agents().find(a => a.id === callerId);
     if (!caller) throw new Error('呼叫者不是面板上的節點。');
@@ -800,7 +801,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     const inCall = core.calls.followUpOpen(callerId);
     const result = p.status === 'running' && inCall ? callDispatchedText(target.name, p.id)
       : p.status === 'running' && asyncMode ? asyncDispatchedText(target.name, p.id)
-        : await this.await(p);
+        : await this.await(p, since);
     return hint ? `${hint}\n\n${result}` : result;
   }
 
@@ -820,12 +821,17 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     return waitMsFor(this.agents().find(a => a.id === callerId)?.backend);
   }
 
-  /** 等到對方回合結束,或等滿呼叫方後台的等待上限先返回。 */
-  private async await(p: Pending): Promise<string> {
+  /** 工具呼叫從 since 開始,還能等多久:等待上限扣掉已經花掉的時間(例如等使用者允許的時間),CLI 的工具逾時算的是整個呼叫。 */
+  private waitLeft(callerId: string, since: number): number {
+    return Math.max(0, this.waitMsOf(callerId) - (Date.now() - since));
+  }
+
+  /** 等到對方回合結束,或等滿呼叫方後台的等待上限先返回(since:這次工具呼叫開始的時間)。 */
+  private async await(p: Pending, since = Date.now()): Promise<string> {
     if (p.status === 'running') {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(timer); p.waiters.delete(done); resolve(); };
-        const timer = setTimeout(done, this.waitMsOf(p.callerId));
+        const timer = setTimeout(done, this.waitLeft(p.callerId, since));
         p.waiters.add(done);
       });
     }
@@ -840,6 +846,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
 
   private async startMeeting(callerId: string, topic: string, names: string[], rounds: number, hostTurns: boolean, projectArg = '', stopWhenQuiet = true): Promise<string> {
     const core = this.core!;
+    const since = Date.now();
     this.prune();
     const caller = this.agents().find(a => a.id === callerId);
     if (!caller) throw new Error('呼叫者不是面板上的節點。');
@@ -872,7 +879,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     this.publish();
     core.note(callerId, `會議開始(${m.id}):參與者 ${who};最多 ${total} 輪${hostTurns ? ',每輪之間輪到主持人發言' : ''}。中斷這個節點就會散會。`);
     void this.runMeeting(m, `${caller.name}(${BACKEND_LABEL[caller.backend]}${caller.model ? ` · ${caller.model}` : ''})`).catch(err => this.endMeeting(m, 'failed', String((err as Error)?.message ?? err)));
-    return this.awaitMeeting(m);
+    return this.awaitMeeting(m, since);
   }
 
   /** 主持會議:每一輪依序請參與者發言。 */
@@ -1016,11 +1023,11 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     m.waiters.clear();
   }
 
-  private async awaitMeeting(m: Meeting): Promise<string> {
+  private async awaitMeeting(m: Meeting, since = Date.now()): Promise<string> {
     if (m.status === 'running' && !m.hostTurn) {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(timer); m.waiters.delete(done); resolve(); };
-        const timer = setTimeout(done, this.waitMsOf(m.callerId));
+        const timer = setTimeout(done, this.waitLeft(m.callerId, since));
         m.waiters.add(done);
       });
     }
