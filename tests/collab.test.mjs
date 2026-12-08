@@ -91,7 +91,7 @@ test('分派紀錄:保留 30 天與最多 50 筆、新的在前', () => {
 test('分派紀錄的列:狀態、耗時、任務花費', () => {
   const tasks = [{ id: 't1', cost: { tokens: 1500, usd: 0.02 } }, { id: 't2', cost: { tokens: 0, usd: 0 } }];
   const r = dispatchRow(D('d', 1000, { endedAt: 46000, status: 'done', taskId: 't1' }), 99999, tasks);
-  assert.deepEqual(r, { status: '完成', durationMs: 45000, cost: { tokens: 1500, usd: 0.02 } });
+  assert.deepEqual(r, { status: '完成', durationMs: 45000, cost: { tokens: 1500, usd: 0.02 }, suspect: false });
   assert.equal(dispatchRow(D('d', 1000, { taskId: 't2' }), 4000, tasks).cost, null);
   assert.equal(dispatchRow(D('d', 1000), 4000, tasks).durationMs, 3000);
   assert.equal(dispatchRow(D('d', 1000, { status: 'timeout', endedAt: 2000 }), 4000, []).status, '逾時');

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { BACKEND_LABEL, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
 import { summarizeForSpeech } from '../shared/speech-summary';
-import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData } from '../shared/dashboard';
+import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData, type SpendRow } from '../shared/dashboard';
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
 import type {
   DispatchEntry, LinkInfo, TaskFrom,
@@ -26,6 +26,7 @@ import { normalizePath, projectKindFromPath, projectOf } from './project';
 import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
+import { excludeSuspectSpend } from '../shared/spend-suspect';
 import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
@@ -333,6 +334,15 @@ export class Core {
     return this.current.get(agentId);
   }
 
+  /** 每日花費,扣掉修正前紀錄裡疑似累計值的任務(白板 #138;資料表裡的原始紀錄不改)。 */
+  private spendExcludingSuspects(from: string): SpendRow[] {
+    const since = new Date(`${from}T00:00:00`).getTime() - 86400_000;
+    const byId = new Map<string, TaskInfo>();
+    try { for (const t of this.store.loadTasksForStats(since, 100000)) byId.set(t.id, t); } catch { /* 讀不到就不扣 */ }
+    for (const t of this.tasks.values()) if (t.startedAt >= since) byId.set(t.id, t);
+    return excludeSuspectSpend(this.store.spendSince(from), [...byId.values()], localDate);
+  }
+
   /** 總覽儀表的資料:各後台今天的預算用量、本週的花費、今天的任務統計。額度本身在 usage,節點狀態在 agents。 */
   dashboard(): DashboardData {
     const now = Date.now();
@@ -342,7 +352,7 @@ export class Core {
       date,
       weekStart: from,
       budgets: (Object.keys(this.adapters) as Backend[]).map(b => budgetStatus(b, this.usage.get(b), this.store.latestBaseline(b), this.budgets.get(b) ?? null, date, now)),
-      spend: this.store.spendSince(from),
+      spend: this.spendExcludingSuspects(from),
       tasks: countTasks(this.store.tasksOn(date)),
       faultWarnMs: FAULT_MS,
     };
@@ -1694,7 +1704,7 @@ ${text}
       this.scheduleDashboard();
       const task = this.tasks.get(this.current.get(agent.id) ?? '') ?? [...this.tasks.values()].filter(t => t.agentId === agent.id).sort((a, b) => b.startedAt - a.startedAt)[0];
       if (task) {
-        task.cost = { tokens: (task.cost?.tokens ?? 0) + add.tokens, usd: (task.cost?.usd ?? 0) + add.usd };
+        task.cost = { tokens: (task.cost?.tokens ?? 0) + add.tokens, usd: (task.cost?.usd ?? 0) + add.usd, settled: true };
         this.pushTask(task);
       }
       if (!e.context) this.broadcast({ agent: { ...agent } });

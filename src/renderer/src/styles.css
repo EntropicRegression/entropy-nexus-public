@@ -374,6 +374,7 @@ button.mute { font-size: 12px; }
 .task-from { align-self: flex-start; padding: 0 6px; font-size: 11px; line-height: 17px; color: var(--accent); border: 1px solid rgba(63, 216, 230, 0.35); background: rgba(63, 216, 230, 0.06); }
 .task-from[data-from="autopilot"] { color: var(--dim); border-color: var(--line-soft); background: none; }
 .task-cost { font: 11px var(--mono); color: var(--dim); }
+.task-cost-suspect { font-style: normal; color: var(--warn, #d9a441); cursor: help; }
 .hc-spent { margin-top: 7px; font: 11px var(--mono); color: var(--text); }
 
 /* 變更檢視與舊 session 清單用不透明底,避免後面的對話視窗透出來 */

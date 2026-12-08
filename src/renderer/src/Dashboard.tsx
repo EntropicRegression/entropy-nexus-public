@@ -242,7 +242,7 @@ function DispatchLog({ list, tasks, alive, onSelect }: { list: DispatchEntry[]; 
               <td className="df-dtitle">{d.title}</td>
               <td className={`df-dstatus s-${d.status}`}>{r.status}</td>
               <td className="df-dtime">{durationText(r.durationMs)}</td>
-              <td className="df-dtime">{r.cost ? `${formatTokens(r.cost.tokens)}${r.cost.usd > 0 ? ` · ${formatUsd(r.cost.usd)}` : ''}` : '—'}</td>
+              <td className="df-dtime">{r.cost ? `${formatTokens(r.cost.tokens)}${r.cost.usd > 0 ? ` · ${formatUsd(r.cost.usd)}` : ''}` : '—'}{r.suspect && <em title="修正前的紀錄,疑似把整段 session 的累計值記成這一回合,不計入統計"> 累計?</em>}</td>
             </tr>
           );
         })}
