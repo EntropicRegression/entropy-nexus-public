@@ -19,6 +19,7 @@ import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard }
 import { BoardScene, type BoardMore } from './board';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
 import { BACKEND_COLOR, ZONE_TITLE, hex } from './theme';
+import appIcon from './assets/icon-64.png';
 
 const MAX_EVENTS = 80;
 // Alt+N 依序跳到需要你的節點:待授權的排最前面
@@ -91,6 +92,17 @@ export function App() {
   const [muted, setMutedState] = useState(isMuted());
   // 主面板的節點在六角形裡顯示角色的 Q 版頭像(角色資料夾裡有 avatar 圖檔時);預設開啟,設定會記住
   const [avatarsOn, setAvatarsOn] = useState(() => localStorage.getItem('nexus.avatars') !== '0');
+  // 畫面下方的即時紀錄列:預設開啟,設定會記住。關閉時事件照收進 eventsRef(不遺失),但不更新 state、不重繪,打開時再一次補上
+  const [logOn, setLogOn] = useState(() => localStorage.getItem('nexus.log') !== '0');
+  const logOnRef = useRef(logOn);
+  const eventsRef = useRef<NexusEvent[]>([]);
+  const toggleLog = () => {
+    const next = !logOn;
+    localStorage.setItem('nexus.log', next ? '1' : '0');
+    logOnRef.current = next;
+    setLogOn(next);
+    if (next) setEvents(eventsRef.current);
+  };
   const [speaking, setSpeaking] = useState(false);
   // 總任務白板(只有桌面畫面):右側欄停在哪個分頁、大白板有沒有展開
   const board = useBoard(Object.values(agents).filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}`).sort().join(','));
@@ -123,7 +135,8 @@ export function App() {
     void window.nexus.getSnapshot().then(s => {
       if (!alive) return;
       setAgents(Object.fromEntries(s.agents.map(a => [a.id, a])));
-      setEvents(s.events.slice(-MAX_EVENTS));
+      eventsRef.current = s.events.slice(-MAX_EVENTS);
+      if (logOnRef.current) setEvents(eventsRef.current);
       setCaps(s.capabilities);
       setAutopilot(s.autopilot);
       setMaxActive(s.maxActive);
@@ -148,7 +161,8 @@ export function App() {
       }
       if (u.event) {
         const e = u.event;
-        setEvents(prev => [...prev, e].slice(-MAX_EVENTS));
+        eventsRef.current = [...eventsRef.current, e].slice(-MAX_EVENTS);
+        if (logOnRef.current) setEvents(eventsRef.current);
         if (e.type === 'approval_resolved' || e.type === 'question_resolved') {
           resolvedRef.current.add(e.requestId);
           if (resolvedRef.current.size > 500) resolvedRef.current = new Set([...resolvedRef.current].slice(-200));
@@ -274,9 +288,9 @@ export function App() {
   const sideTabs = boardAvailable ? <SideTabs tab={sideTab} onTab={setSideTab} taskCount={tasks.filter(t => t.endedAt === null).length} pending={board.pending} /> : undefined;
 
   return (
-    <div className="shell">
+    <div className={`shell ${logOn ? '' : 'log-off'}`}>
       <header className="topbar">
-        <div className="brand">ENTROPY NEXUS</div>
+        <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
         <div className="caps">
           {caps.map(c => {
             const status = c.simulated ? '模擬' : c.available ? c.version ?? '已連線' : '未安裝';
@@ -315,7 +329,7 @@ ${c.note}` : ''}`}>
           <button className={`ghost mute more-btn ${showMore || showKeys || showView ? 'on' : ''}`} onClick={() => setShowMore(v => !v)} title="更多:快捷鍵、顯示與提示" aria-label="更多" aria-haspopup="menu" aria-expanded={showMore}>⋯</button>
           <div className="more-items" role="group" aria-label="更多" onClick={e => { if ((e.target as HTMLElement).closest('button')) setShowMore(false); }}>
             <button className={`ghost mute ${showKeys ? 'on' : ''}`} onClick={() => setShowKeys(v => !v)} title="顯示快捷鍵(F1)">快捷鍵</button>
-            <button className={`ghost mute ${showView ? 'on' : ''}`} onClick={() => setShowView(v => !v)} title="顯示與提示:節點頭像、提示音">顯示</button>
+            <button className={`ghost mute ${showView ? 'on' : ''}`} onClick={() => setShowView(v => !v)} title="顯示與提示:節點頭像、紀錄列、提示音">顯示</button>
             {caps.some(c => c.simulated) && (
               <label className="toggle need-full" title="假資料節點在待命時自動收到指令">
                 <input type="checkbox" checked={autopilot} onChange={e => void window.nexus.setAutopilot(e.target.checked)} />
@@ -338,6 +352,10 @@ ${c.note}` : ''}`}>
           <div className="pop-row">
             <button className={`ghost mute ${avatarsOn ? 'on' : ''}`} onClick={() => { localStorage.setItem('nexus.avatars', avatarsOn ? '0' : '1'); setAvatarsOn(!avatarsOn); }} title="在節點的六角形裡顯示角色的 Q 版頭像(角色資料夾裡的 avatar.png);關閉時顯示原本的六角形">{avatarsOn ? '頭像 開' : '頭像 關'}</button>
             <span className="remote-note">節點的六角形裡顯示角色的 Q 版頭像;關閉時顯示原本的六角形。</span>
+          </div>
+          <div className="pop-row">
+            <button className={`ghost mute ${logOn ? 'on' : ''}`} onClick={toggleLog} title="畫面下方的即時紀錄列(狀態變化、工具開始與結束)">{logOn ? '紀錄列 開' : '紀錄列 關'}</button>
+            <span className="remote-note">畫面下方的即時紀錄列;關閉時不佔空間,紀錄照常保存,打開後看得到。</span>
           </div>
           <div className="pop-row">
             <button className={`ghost mute ${muted ? '' : 'on'}`} onClick={() => { setMuted(!muted); setMutedState(!muted); }} title="待授權與異常時的提示音">{muted ? '提示音 關' : '提示音 開'}</button>
@@ -407,7 +425,7 @@ ${c.note}` : ''}`}>
         )}
       </aside>
 
-      <footer className="log">
+      {logOn && <footer className="log">
         {events.slice(-5).map(e => (
           <div key={e.seq} className={`log-line t-${e.type}`}>
             <time>{new Date(e.ts).toLocaleTimeString('zh-TW', { hour12: false })}</time>
@@ -415,7 +433,7 @@ ${c.note}` : ''}`}>
             <span>{describe(e)}</span>
           </div>
         ))}
-      </footer>
+      </footer>}
     </div>
   );
 }
