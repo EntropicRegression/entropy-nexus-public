@@ -43,6 +43,7 @@ const SUITES = [
   { name: 'call-ring', group: 'unit', min: 0.1, ...node('tests/call-ring.test.mjs') },
   { name: 'interop-report', group: 'unit', min: 0.1, ...node('tests/interop-report.test.mjs') },
   { name: 'interop-call-ask', group: 'unit', min: 0.2, ...node('tests/interop-call-ask.test.mjs') },
+  { name: 'interop-ask-async', group: 'unit', min: 0.1, ...node('tests/interop-ask-async.test.mjs') },
   { name: 'call-voice', group: 'unit', min: 0.1, ...node('tests/call-voice.test.mjs') },
   { name: 'window-size', group: 'unit', min: 0.1, ...node('tests/window-size.test.mjs') },
   { name: 'review-prompt', group: 'unit', min: 0.1, ...node('tests/review-prompt.test.mjs') },
