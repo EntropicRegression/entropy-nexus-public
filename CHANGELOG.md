@@ -4,6 +4,8 @@
 
 ## 未發布
 
+## 1.8.8(2026-12-08)
+
 - `ask_node` 非同步選項與依後台的等待上限(白板 #134):
   - `ask_node` 新增 `async: true`:送出就返回,不在工具呼叫裡等;對方做完時結果當成「節點回報」補送(會和同一段時間的其他回報合併)。總管的規則也提醒它長任務用 async。
   - `ask_node`、`wait_reply`、`start_meeting` 先返回前的等待上限改依呼叫方的後台:Claude Code 45 秒、Codex 105 秒、Antigravity 165 秒(依白板 #129 實測的工具逾時 60/120/180 秒各留 15 秒邊際)。Codex 與 Antigravity 節點因此少來回呼叫幾次 `wait_reply`。設了 `NEXUS_INTEROP_WAIT_MS` 時照舊一律用它。
