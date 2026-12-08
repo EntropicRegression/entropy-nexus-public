@@ -14,3 +14,12 @@ assert.match(failed, /你先前交給「Orin」的工作沒有完成:回合出�
 assert.match(reportText('Orin', '', 'done', '', ''), /沒有留下文字答覆/);
 assert.ok(REPORT_GRACE_MS > 0 && REPORT_WAIT_MS >= 10 * 60_000);
 console.log('[ok] 節點回報的文字\n\n1 項通過');
+
+// 回報合併(白板 #133):佇列裡還沒送出的回報再併入新的一份,開頭與結尾只出現一次
+const { mergeReportTexts, reportBodies } = await import('../src/main/report-text.ts');
+const merged = mergeReportTexts(done, failed);
+assert.equal((merged.match(/主控台:節點回報/g) ?? []).length, 1, '開頭說明只出現一次');
+assert.match(merged, /這段時間有 2 份工作回報/);
+assert.deepEqual(reportBodies(mergeReportTexts(merged, done))?.length, 3, '再併一份變 3 份');
+assert.equal(mergeReportTexts('別的文字', done), `別的文字\n\n${done}`, '不是回報格式時直接接在後面');
+console.log('[ok] 回報合併');

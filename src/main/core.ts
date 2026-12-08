@@ -40,6 +40,7 @@ import type { CallVoice } from './call-voice';
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
 export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。交給其他節點的工作用 ask_node 送出就會立即返回,通話中不提供 wait_reply,不要在這個回合等它做完:先用一句話說明已經安排就結束回合,節點的回報和白板更新會在通話中自動送給你,到時再接著處理並用一兩句回報。)\n';
 import type { MemoryVault } from './memory-vault';
+import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
@@ -1315,11 +1316,14 @@ ${text}
 
   /**
    * 節點回報(白板 #96):交辦的工作做完、呼叫者沒有接著等時補給它。正在通話的總管就送進這通電話(回覆照樣念給手機),
-   * 否則排進它的佇列,待命時送出。
+   * 否則排進它的佇列,待命時送出;佇列裡已經有還沒送出的節點回報時併進同一則(白板 #133)。
    */
   deliverReport(agentId: string, text: string): void {
     if (this.calls.followUp(agentId, text)) return;
-    if (!this.agents.has(agentId)) return;
+    const agent = this.agents.get(agentId);
+    if (!agent) return;
+    const waiting = agent.queued.find(q => q.from?.id === 'report');
+    if (waiting) { waiting.text = mergeReportTexts(waiting.text, text); this.saveQueue(agent); return; }
     this.enqueue(agentId, text, [], 'interop', { id: 'report', name: '節點回報' });
   }
 
