@@ -40,6 +40,7 @@ import type { CallVoice } from './call-voice';
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
 export const CALL_VOICE_NOTE = '(主控台:這是手機語音通話,你的回覆會用語音念給使用者聽。請用簡短、自然的英文口語回覆,兩三句以內;使用者說中文也請用英文回答。不要用 Markdown、清單、表格、程式碼或網址。需要動手的工作照常做,做完用一兩句英文說明結果。交給其他節點的工作不必在這個回合等它做完:先用一句話說明已經安排,節點的回報和白板更新會在通話中自動送給你,到時再接著處理並用一兩句回報。)\n';
 import type { MemoryVault } from './memory-vault';
+import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
@@ -1654,8 +1655,10 @@ ${text}
       this.broadcast({ usage: u });
       this.trackBudget(u);
     }
-    if (e.spent && (e.spent.tokens > 0 || (e.spent.usd ?? 0) > 0)) {
-      const add = { tokens: Math.max(0, e.spent.tokens), usd: Math.max(0, e.spent.usd ?? 0) };
+    // 花費(白板 #138):有累計值的依這段 session 存下的基準取差,拿不到基準時用估算值(src/main/spend.ts)
+    const settled = e.spent ? this.settleSpent(agent, e.spent) : null;
+    if (settled && (settled.tokens > 0 || settled.usd > 0)) {
+      const add = { tokens: settled.tokens, usd: settled.usd };
       agent.spent = { tokens: agent.spent.tokens + add.tokens, usd: agent.spent.usd + add.usd };
       this.store.updateAgent(agent);
       // 依日期累計,儀表才算得出今天與本週的花費
@@ -1682,6 +1685,24 @@ ${text}
     if (BUSY.has(this.agents.get(task.agentId)?.state ?? 'idle')) throw new Error('節點還在執行,等它停下來再操作。');
     return { task, cwd, base: c.base, end: c.end };
   }
+
+  /** 把轉接器回報的用量換算成這一回合的值,並記下這段 session 最新的累計值當下次的基準(白板 #138)。 */
+  private settleSpent(agent: AgentInfo, spent: SpendReport): { tokens: number; usd: number } {
+    if (!spent.total) return settleSpend(spent, null);
+    const sid = agent.sessionId;
+    // 還不知道 session id(新對話的 id 還沒回報)時,先把基準記在記憶體裡,以節點為單位
+    // (id 回報之後,資料庫還沒有這段 session 的紀錄就沿用記憶體裡的基準,不會把前幾回合再算一次)
+    let base: SpendMetrics | null = this.spendBase.get(agent.id) ?? null;
+    if (sid) { try { base = this.store.sessionSpend(sid) ?? base; } catch { /* 讀不到基準就沿用 */ } }
+    const r = settleSpend(spent, base);
+    if (r.next) {
+      if (sid) { this.spendBase.delete(agent.id); try { this.store.setSessionSpend(sid, r.next); } catch { /* 記不下來下次就用估算 */ } }
+      else this.spendBase.set(agent.id, { ...base, ...r.next });
+    }
+    return r;
+  }
+  /** 還不知道 session id 時的花費基準(節點 id → 累計值)。 */
+  private spendBase = new Map<string, SpendMetrics>();
 
   /** 還原任務的修改。之後又被改過的檔案會跳過。 */
   async revertTask(taskId: string, paths: string[] | null): Promise<RevertResult> {

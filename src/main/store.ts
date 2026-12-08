@@ -58,6 +58,8 @@ export class Store {
       );
       -- 總任務白板的項目(docs/總任務白板規劃.md);刪除只標記,紀錄保留
       CREATE TABLE IF NOT EXISTS board_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      -- 花費記帳(白板 #138):每段 session 上次看到的累計 token 與金額,接回時當基準
+      CREATE TABLE IF NOT EXISTS session_spend (session_id TEXT PRIMARY KEY, tokens REAL, usd REAL, updated_at INTEGER NOT NULL);
       -- 總覽儀表:每天、每個後台、每個節點的花費累計
       CREATE TABLE IF NOT EXISTS spend_daily (
         date TEXT NOT NULL,
@@ -310,6 +312,20 @@ export class Store {
 
   memoryDelete(path: string): void {
     this.db.prepare('DELETE FROM memory_index WHERE path = ?').run(path);
+  }
+
+  /** 這段 session 上次看到的累計值(白板 #138);沒有紀錄是 null。 */
+  sessionSpend(sessionId: string): { tokens?: number; usd?: number } | null {
+    const r = this.db.prepare('SELECT tokens, usd FROM session_spend WHERE session_id = ?').get(sessionId) as { tokens: number | null; usd: number | null } | undefined;
+    if (!r) return null;
+    return { ...(r.tokens !== null ? { tokens: r.tokens } : {}), ...(r.usd !== null ? { usd: r.usd } : {}) };
+  }
+
+  /** 記下這段 session 最新的累計值;只更新有給的項目。 */
+  setSessionSpend(sessionId: string, v: { tokens?: number; usd?: number }): void {
+    this.db.prepare(`INSERT INTO session_spend (session_id, tokens, usd, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET tokens = COALESCE(excluded.tokens, tokens), usd = COALESCE(excluded.usd, usd), updated_at = excluded.updated_at`)
+      .run(sessionId, v.tokens ?? null, v.usd ?? null, Date.now());
   }
 
   /** 把一筆花費加進當天的累計(同一天、同一個後台、同一個節點一筆);節點名稱記最新的。 */

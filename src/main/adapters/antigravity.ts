@@ -170,7 +170,11 @@ class AntigravitySession implements AdapterSession {
     this.reportUsage();
   }
 
+  /** 這次啟動的 agy 開的是新對話(不是接回):花費記帳沒有基準時,累計 token 就是這一回合的(白板 #138)。 */
+  private fresh = false;
+
   private spawn(): void {
+    this.fresh = !this.opts.sessionId;
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
     if (this.opts.sessionId) args.push('--conversation', this.opts.sessionId);
     const model = this.opts.model || process.env.NEXUS_AGY_MODEL;
@@ -397,8 +401,9 @@ class AntigravitySession implements AdapterSession {
 
     if (m.event === 'result') {
       const r = m.result ?? {};
-      const spentTokens = Number(r.usage?.total_tokens) || 0;
-      if (spentTokens > 0) this.emit({ type: 'usage', spent: { tokens: spentTokens } });
+      // 花費(白板 #138):usage.total_tokens 是整段對話的累計,交給主控台依 session 的基準取差(以前每回合都記成累計)
+      const totalTokens = Number(r.usage?.total_tokens) || 0;
+      if (totalTokens > 0) this.emit({ type: 'usage', spent: { tokens: 0, total: { tokens: totalTokens }, fresh: this.fresh } });
       this.reportUsage();
       this.busy = false;
       this.text.clear();

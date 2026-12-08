@@ -260,7 +260,7 @@ export type AdapterEvent =
   | { type: 'question_resolved'; requestId: string; answers: Record<string, string[]> | null }
   /** 回覆生成中的片段;只即時推送,不寫進事件紀錄。 */
   | { type: 'delta'; text: string }
-  | { type: 'usage'; windows?: UsageWindow[]; context?: { used: number; max: number }; spent?: { tokens: number; usd?: number } }
+  | { type: 'usage'; windows?: UsageWindow[]; context?: { used: number; max: number }; spent?: { tokens: number; usd?: number; total?: { tokens?: number; usd?: number }; fresh?: boolean; estimate?: { tokens?: number; usd?: number } } }
   /** 主控台自己產生的說明訊息,例如合併結果。 */
   | { type: 'note'; text: string }
   | { type: 'error'; message: string };

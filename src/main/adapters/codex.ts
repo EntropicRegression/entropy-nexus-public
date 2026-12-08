@@ -122,8 +122,11 @@ class CodexSession implements AdapterSession {
   /** 等待使用者作答的提問:request id → JSON-RPC id。 */
   private questions = new Map<string, number | string>();
   private tokensSeen = 0;
+  /** 這個行程開的是全新的 thread(不是接回或分支):花費記帳沒有基準時,累計 token 就是這一回合的(白板 #138)。 */
+  private readonly fresh: boolean;
 
   constructor(bin: string, private opts: StartOptions, private emit: Emit) {
+    this.fresh = !opts.sessionId && !opts.forkFrom;
     this.child = spawn(bin, ['app-server'], { cwd: opts.cwd, windowsHide: true });
     track(this.child.pid, 'codex');
     this.child.stdout.setEncoding('utf8');
@@ -394,10 +397,11 @@ class CodexSession implements AdapterSession {
         const u = p.tokenUsage ?? {};
         const used = Number(u.last?.totalTokens) || 0, max = Number(u.modelContextWindow) || 0;
         if (!sub && used > 0 && max > 0) this.emit({ type: 'usage', context: { used, max } });
-        // 花費:thread 的累計 token 數,取與上次的差(Codex 不回報金額)
+        // 花費(白板 #138):thread 的累計 token 數(thread/resume 接回也包含過去的),交給主控台依 session 的基準取差;
+        // 拿不到基準時用最後一次請求的 token 估算(Codex 不回報金額)
         const totalTokens = Number(u.total?.totalTokens) || 0;
         if (!sub && totalTokens > this.tokensSeen) {
-          this.emit({ type: 'usage', spent: { tokens: totalTokens - this.tokensSeen } });
+          this.emit({ type: 'usage', spent: { tokens: 0, total: { tokens: totalTokens }, fresh: this.fresh, estimate: { tokens: used } } });
           this.tokensSeen = totalTokens;
         }
         return;
