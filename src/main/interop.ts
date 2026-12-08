@@ -882,8 +882,10 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
       }
       if (!spoke) { this.endMeeting(m, 'failed', '這一輪沒有任何參與者完成發言'); return; }
       const quiet = nothing === spoke;
-      // 所有人都沒有補充:直接散會(stop_when_quiet 預設開;關掉時還有下一輪就先交給主持人決定)
-      if (quiet && (m.stopWhenQuiet || !m.hostTurns || round >= m.rounds)) { this.record(m, 0, '主控台', `第 ${round} 輪所有人都表示沒有補充,提前結束。`, null, round); break; }
+      // 所有人都沒有補充:直接散會(stop_when_quiet 預設開;關掉時還有下一輪就先交給主持人決定)。
+      // 這一輪有人被略過或沒完成發言時不自動散會,交給主持人決定(那位可能還有話要說)
+      const everyone = spoke === m.participants.length;
+      if (quiet && ((m.stopWhenQuiet && everyone) || !m.hostTurns || round >= m.rounds)) { this.record(m, 0, '主控台', `第 ${round} 輪所有人都表示沒有補充,提前結束。`, null, round); break; }
       // 還有下一輪:交給主持人發言或結束
       if (m.hostTurns && round < m.rounds) {
         const end = await this.hostTurn(m, round, quiet);
