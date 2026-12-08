@@ -206,7 +206,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
       return r ? r.path : null;
     },
     send: (id: string, text: string, images?: string[]) => c.send(id, text, Array.isArray(images) ? images : [], 'user', source),
-    updateAgent: (id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode }) => c.updateAgent(id, patch),
+    updateAgent: (id: string, patch: { name?: string; character?: string; model?: string; permissionMode?: PermissionMode; sleepLock?: boolean }) => c.updateAgent(id, patch),
     savePastedImage: (mime: string, data: ArrayBuffer) => savePastedImage(mime, data),
     attachmentPreview: (path: string) => attachmentPreview(path),
     openTerminal: (id: string, cols: number, rows: number) => c.openTerminal(id, cols, rows),
@@ -577,6 +577,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
       changed: (prev, next) => { chiefNotifier?.onChange(prev, next); desktopStatusWriter?.request(); },
+      // 派給休眠節點時自動喚醒(白板 #128):使用者派的一律喚醒;總管(或節點)派的才看「總管可以喚醒/休眠節點」這個設定
+      autoWake: (agentId, actor) => c.autoWakeForBoard(agentId, { byChief: actor.kind !== 'user', chiefPower: s.getSetting('board:chiefPower') !== '0' }),
     });
     core.attachBoard(boardSvc);
     // 桌面狀態檔:寫在主控台資料夾,節點或白板變化時節流更新,關閉主控台時刪掉
