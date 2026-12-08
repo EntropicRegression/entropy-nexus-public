@@ -13,6 +13,11 @@ export function clampIdleMinutes(n: unknown): number {
   return Math.min(IDLE_SLEEP_MAX, Math.max(IDLE_SLEEP_MIN, v));
 }
 
+/** 節點有沒有進行中的節點互相呼叫(ask_node 或會議,它是呼叫方或對象);有就回傳原因。 */
+export function linkBlocker(links: ReadonlyArray<{ from: string; to: string[]; active: boolean }>, id: string): string | null {
+  return links.some(l => l.active && (l.from === id || l.to.includes(id))) ? '有進行中的節點互相呼叫' : null;
+}
+
 export interface IdleSleepAgent {
   state: string;
   /** 目前這個狀態是從什麼時候開始的(毫秒時間戳)。 */

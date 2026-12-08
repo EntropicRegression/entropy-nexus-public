@@ -69,6 +69,9 @@ export function App() {
   const [maxActive, setMaxActive] = useState(4);
   const [quotaStop, setQuotaStop] = useState(0);
   const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
+  // 分鐘數輸入用本地草稿:打字過程不夾限,失焦或按 Enter 才送出(核心會夾到 60 以上)
+  const [idleDraft, setIdleDraft] = useState<string | null>(null);
+  const commitIdleDraft = () => { if (idleDraft === null) return; const n = Math.round(Number(idleDraft)); setIdleDraft(null); if (idleDraft.trim() !== '' && Number.isFinite(n)) void window.nexus.setIdleSleep({ minutes: n }); };
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -323,7 +326,7 @@ ${c.note}` : ''}`}>
           <label className="limit" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">
             <input type="checkbox" className="idle-sleep-on" checked={idleSleep.on} onChange={e => void window.nexus.setIdleSleep({ on: e.target.checked })} />
             <span>閒置休眠</span>
-            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleSleep.minutes} disabled={!idleSleep.on} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 60) void window.nexus.setIdleSleep({ minutes: n }); }} />分
+            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? idleSleep.minutes} disabled={!idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={commitIdleDraft} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setIdleDraft(null); }} />分
           </label>
           <button className={`ghost help ${showLimitHelp ? 'on' : ''}`} onClick={() => setShowLimitHelp(v => !v)} title="說明:同時上限與額度上限" aria-label="說明:同時上限與額度上限">?</button>
         </div>
