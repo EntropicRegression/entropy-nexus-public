@@ -70,7 +70,7 @@ const setRingSettings = (patch: unknown) => {
   return next;
 };
 /** 白板的全域選項(大白板工具列)。 */
-const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false, caseLegacy: store?.getSetting('case:legacyTriggers') === '1' });
+const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') !== '0', notifyQuiet: store?.getSetting('board:notifyQuiet') !== '0', notifySilenced: chiefNotifier?.silenced ?? false, caseLegacy: store?.getSetting('case:legacyTriggers') === '1', autoDispatchDefault: store?.getSetting('board:autoDispatchDefault') !== '0' });
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
@@ -304,11 +304,13 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
       return next;
     },
     ringTest: () => { if (!callRing) throw new Error('來電功能還沒準備好'); return callRing.ring('user', { kind: 'test' }); },
-    boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }) => {
+    boardSetOptions: (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }) => {
       const p = patch && typeof patch === 'object' ? patch : {};
       if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
       if (typeof p.notifyQuiet === 'boolean') store?.setSetting('board:notifyQuiet', p.notifyQuiet ? '1' : '0');
       if (typeof p.caseLegacy === 'boolean') store?.setSetting('case:legacyTriggers', p.caseLegacy ? '1' : '0');
+      // 自動派下游預設開啟(白板 #151);改了要讓白板畫面重算各項目的實際狀態
+      if (typeof p.autoDispatchDefault === 'boolean') { store?.setSetting('board:autoDispatchDefault', p.autoDispatchDefault ? '1' : '0'); }
       if (p.resumeNotify) chiefNotifier?.resume();
       return boardOptions();
     },

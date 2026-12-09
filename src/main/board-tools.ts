@@ -90,7 +90,7 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
     if (v === false || v === 'false') return { autoDispatch: false };
     return {};
   };
-  const autoNote = (i: BoardItem) => (i.autoDispatch ? `解鎖後自動派給 ${i.plannedAssigneeName || '(還沒設定預定承辦節點)'}。` : '');
+  const autoNote = (i: BoardItem) => (d.board.autoDispatchOf(i) ? `解鎖後自動派給 ${i.plannedAssigneeName || '(還沒設定預定承辦節點)'}。` : '');
 
   switch (action) {
     case 'create': {
@@ -157,7 +157,7 @@ async function view(d: BoardToolDeps, caller: AgentInfo, chief: boolean, project
     if (!mine.length) out.push('(沒有未完成的項目)');
     for (const st of BOARD_STATUSES) {
       for (const i of mine.filter(x => x.status === st)) {
-        const flags = [i.proposal ? '提議中' : '', i.suggestion ? `總管建議給 ${i.suggestion.agentName}` : '', i.autoDispatch ? `解鎖後自動派給 ${i.plannedAssigneeName || '?'}` : ''].filter(Boolean).join(',');
+        const flags = [i.proposal ? '提議中' : '', i.suggestion ? `總管建議給 ${i.suggestion.agentName}` : '', d.board.autoDispatchOf(i) ? `解鎖後自動派給 ${i.plannedAssigneeName || '?'}` : ''].filter(Boolean).join(',');
         out.push(`- #${i.seq} [${BOARD_STATUS_LABEL[i.status]}${flags ? `|${flags}` : ''}] ${i.title}(優先度${BOARD_PRIORITY_LABEL[i.priority]}${i.assigneeName ? `,承辦 ${i.assigneeName}` : ''}${i.dependsOn.length ? `,前置 ${i.dependsOn.map(id => `#${items.find(x => x.id === id)?.seq ?? '?'}`).join(' ')}` : ''})${i.lastReport ? `:${i.lastReport.slice(0, 150)}` : ''}`);
       }
     }

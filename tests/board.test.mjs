@@ -317,11 +317,11 @@ test('解鎖後自動派出:共同管理時最後一個前置項目驗收完成�
 
 test('解鎖後自動派出:沒開啟、使用者管理、暫停、達上限、預定承辦節點不在時不派,原因寫進紀錄與最新回報(白板 #135)', async () => {
   const { svc, queued, agents } = rig();
-  // 沒開啟:預設什麼都不變
+  // 明確關掉:不派(白板 #151 之後預設開啟,所以這裡明確傳 false)
   await svc.setProject('c:/p/anima', { mode: 'shared' });
   const a0 = await svc.create({ projectId: 'c:/p/anima', title: 'A0' });
-  const plain = await svc.create({ projectId: 'c:/p/anima', title: '只設預定承辦', dependsOn: [a0.id], plannedAssigneeId: 'a1' });
-  assert.equal(plain.autoDispatch, undefined);
+  const plain = await svc.create({ projectId: 'c:/p/anima', title: '只設預定承辦', dependsOn: [a0.id], plannedAssigneeId: 'a1', autoDispatch: false });
+  assert.equal(plain.autoDispatch, false, '明確關掉存成 false');
   toReview(svc, a0.id, 'ok', 't0'); svc.accept(a0.id); await svc.whenIdle();
   assert.equal(svc.get(plain.id).status, 'todo'); assert.equal(svc.get(plain.id).lastReport, '');
   // 使用者管理
@@ -419,7 +419,7 @@ test('預定承辦節點與自動派出:新增與修改都要明確設定,找不
   const same = svc.update(a.id, { plannedAssigneeId: 'a2', autoDispatch: true });
   assert.equal(same, u, '值沒變不算修改');
   const cleared = svc.update(a.id, { plannedAssigneeId: null, autoDispatch: false });
-  assert.equal(cleared.plannedAssigneeId, undefined); assert.equal(cleared.autoDispatch, undefined);
+  assert.equal(cleared.plannedAssigneeId, undefined); assert.equal(cleared.autoDispatch, false, '明確關掉存成 false(白板 #151)');
   assert.match(cleared.log.at(-1).text, /清掉預定承辦節點.*關閉解鎖後自動派出/);
   // 純函式:沒有前置項目回報時指令不多加段落
   assert.ok(!B.dispatchPrompt(cleared).includes('前置項目的回報'));
@@ -434,6 +434,69 @@ test('純函式:等你處理、同時進行、排序、輸入整理', () => {
   assert.deepEqual(sorted.map(i => i.id), ['stuck', 'high', 'low']);
   assert.deepEqual(B.normalizeProject({ mode: 'x', limit: 99 }), B.DEFAULT_PROJECT);
   assert.equal(B.normalizeCreate({ title: ' a\n b ' }).title, 'a b');
+});
+
+// ---- 白板 #151:自動派下游預設開啟 ----
+test('自動派下游預設開啟:沒有明確設定、有預定承辦節點的項目在共同管理專案自動派出;白板選項關掉就不派(白板 #151)', async () => {
+  const { svc, queued, settings } = rig();
+  assert.equal(svc.autoDispatchDefault(), true, '沒有設定時預設開啟');
+  await svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'A' });
+  const b = await svc.create({ projectId: 'c:/p/anima', title: 'B', dependsOn: [a.id], plannedAssigneeId: 'a1' });
+  assert.equal(b.autoDispatch, undefined, '沒有明確設定');
+  assert.equal(svc.autoDispatchOf(b), true, '依白板預設開啟');
+  toReview(svc, a.id, 'A 好了', 'ta151'); svc.accept(a.id); await svc.whenIdle();
+  assert.equal(svc.get(b.id).status, 'assigned', '依預設自動派出');
+  assert.match(queued.at(-1).text, /A 好了/);
+  // 白板選項關掉:沒有明確設定的不派、也不寫「不派」紀錄
+  settings.set('board:autoDispatchDefault', '0');
+  const c = await svc.create({ projectId: 'c:/p/anima', title: 'C' });
+  const d = await svc.create({ projectId: 'c:/p/anima', title: 'D', dependsOn: [c.id], plannedAssigneeId: 'a1' });
+  assert.equal(svc.autoDispatchOf(d), false);
+  toReview(svc, c.id, 'ok', 'tc151'); svc.accept(c.id); await svc.whenIdle();
+  assert.equal(svc.get(d.id).status, 'todo'); assert.equal(svc.get(d.id).lastReport, '');
+  // 預設關掉時,明確勾選的照樣派
+  const e = await svc.create({ projectId: 'c:/p/anima', title: 'E' });
+  const f = await svc.create({ projectId: 'c:/p/anima', title: 'F', dependsOn: [e.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  toReview(svc, e.id, 'ok', 'te151'); svc.accept(e.id); await svc.whenIdle();
+  assert.equal(svc.get(f.id).status, 'assigned', '明確勾選的不受預設影響');
+});
+
+test('自動派下游預設開啟:沒有預定承辦節點、使用者管理專案只是依預設時安靜略過,不寫紀錄(白板 #151)', async () => {
+  const { svc } = rig();
+  // 共同管理但沒有預定承辦節點:沒有對象可派,不算開啟
+  await svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a = await svc.create({ projectId: 'c:/p/anima', title: 'A' });
+  const b = await svc.create({ projectId: 'c:/p/anima', title: 'B', dependsOn: [a.id] });
+  assert.equal(svc.autoDispatchOf(b), false);
+  toReview(svc, a.id, 'ok', 'ta151b'); svc.accept(a.id); await svc.whenIdle();
+  assert.equal(svc.get(b.id).status, 'todo'); assert.equal(svc.get(b.id).lastReport, '', '不寫「不派」');
+  // 使用者管理:依預設的項目安靜略過;明確勾選的照舊寫原因
+  const c = await svc.create({ projectId: 'c:/lobby', title: 'C' });
+  const d = await svc.create({ projectId: 'c:/lobby', title: 'D', dependsOn: [c.id], plannedAssigneeId: 'a1' });
+  const e = await svc.create({ projectId: 'c:/lobby', title: 'E', dependsOn: [c.id], plannedAssigneeId: 'a1', autoDispatch: true });
+  svc.setStatus(c.id, 'done'); await svc.whenIdle();
+  assert.equal(svc.get(d.id).status, 'todo'); assert.equal(svc.get(d.id).lastReport, '', '依預設的不寫紀錄');
+  assert.match(svc.get(e.id).lastReport, /使用者管理/, '明確勾選的照舊說明原因');
+});
+
+test('升級遷移:既有項目設了預定承辦卻沒開自動派出,定為明確關閉,只做一次,不動其他項目(白板 #151)', () => {
+  const base = { projectId: 'c:/p/anima', projectName: 'anima', body: '', priority: 'mid', status: 'todo', assigneeId: null, assigneeName: '', createdBy: { kind: 'user' }, createdAt: 1, updatedAt: 1, dependsOn: [], taskIds: [], lastReport: '', log: [] };
+  const old = [
+    { ...base, id: 'x1', seq: 1, title: '設了預定承辦、沒勾', plannedAssigneeId: 'a1', plannedAssigneeName: 'Imare' },
+    { ...base, id: 'x2', seq: 2, title: '有勾', plannedAssigneeId: 'a1', plannedAssigneeName: 'Imare', autoDispatch: true },
+    { ...base, id: 'x3', seq: 3, title: '沒設預定承辦' },
+  ];
+  const { svc, settings, db } = rig({ load: () => structuredClone(old) });
+  assert.equal(svc.get('x1').autoDispatch, false, '升級前的「沒勾」保持不派');
+  assert.equal(db.get('x1').autoDispatch, false, '存回資料庫');
+  assert.equal(svc.get('x2').autoDispatch, true, '明確勾選的不動');
+  assert.equal(svc.get('x3').autoDispatch, undefined, '沒有預定承辦的不動(之後設了預定承辦就依預設)');
+  assert.equal(settings.get('board:autoDispatchMigrated'), '1');
+  // 第二次啟動不再遷移:使用者之後新增、依預設的項目不會被改成 false
+  const later = [{ ...base, id: 'y1', seq: 4, title: '升級後新增', plannedAssigneeId: 'a1', plannedAssigneeName: 'Imare' }];
+  const r2 = rig({ load: () => structuredClone(later), getSetting: k => (k === 'board:autoDispatchMigrated' ? '1' : null) });
+  assert.equal(r2.svc.get('y1').autoDispatch, undefined);
 });
 
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }

@@ -57,7 +57,8 @@ export interface BoardItem {
   plannedAssigneeName?: string;
   /**
    * 解鎖後自動派出(白板 #135):最後一個前置項目完成時,自動派給預定承辦節點。
-   * 只在共同管理、沒暫停、同時進行數未達上限的專案生效;不能派時把原因寫進紀錄與最新回報。預設關閉。
+   * 只在共同管理、沒暫停、同時進行數未達上限的專案生效;不能派時把原因寫進紀錄與最新回報。
+   * true / false 是明確設定;沒有值時依白板選項「自動派下游預設開啟」(白板 #151,見 autoDispatchOn)。
    */
   autoDispatch?: boolean;
   /** 已刪除:不顯示,紀錄保留。 */
@@ -94,14 +95,27 @@ const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\r\n?
 export const normalizePriority = (v: unknown): BoardPriority => (v === 'high' || v === 'low' ? v : 'mid');
 
 /** 新增項目的輸入檢查:標題必填;其他欄位整理成合法的值。 */
-export function normalizeCreate(input: unknown): { title: string; body: string; priority: BoardPriority; dependsOn: string[]; plannedAssigneeId: string; autoDispatch: boolean } {
+export function normalizeCreate(input: unknown): { title: string; body: string; priority: BoardPriority; dependsOn: string[]; plannedAssigneeId: string; autoDispatch?: boolean } {
   const x = (input ?? {}) as Record<string, unknown>;
   const title = str(x.title, TITLE_MAX).replace(/\s+/g, ' ');
   if (!title) throw new Error('請填寫標題');
   const dependsOn = Array.isArray(x.dependsOn) ? [...new Set(x.dependsOn.filter((d): d is string => typeof d === 'string' && !!d))].slice(0, 20) : [];
   // 預定承辦節點與自動派出都要明確給值才算(節點是否存在由主行程檢查)
   const plannedAssigneeId = typeof x.plannedAssigneeId === 'string' ? x.plannedAssigneeId.trim() : '';
-  return { title, body: str(x.body, BODY_MAX), priority: normalizePriority(x.priority), dependsOn, plannedAssigneeId, autoDispatch: x.autoDispatch === true };
+  return { title, body: str(x.body, BODY_MAX), priority: normalizePriority(x.priority), dependsOn, plannedAssigneeId, ...(typeof x.autoDispatch === 'boolean' ? { autoDispatch: x.autoDispatch } : {}) };
+}
+
+/** 白板選項「自動派下游預設開啟」存在設定裡的鍵(白板 #151);沒有值或不是 '0' 都算開啟。 */
+export const AUTO_DISPATCH_DEFAULT_KEY = 'board:autoDispatchDefault';
+/** 升級時把既有項目定下來的標記(白板 #151,見 BoardService 建構子)。 */
+export const AUTO_DISPATCH_MIGRATED_KEY = 'board:autoDispatchMigrated';
+
+/**
+ * 這個項目實際上有沒有開「解鎖後自動派出」(白板 #151):明確設定的照設定;
+ * 沒設定時,白板預設開啟而且有預定承辦節點才算開(沒有預定承辦節點就沒有對象可派)。
+ */
+export function autoDispatchOn(i: Pick<BoardItem, 'autoDispatch' | 'plannedAssigneeId'>, defaultOn: boolean): boolean {
+  return i.autoDispatch ?? (defaultOn && !!i.plannedAssigneeId);
 }
 
 export function normalizeProject(v: unknown): BoardProjectSettings {
