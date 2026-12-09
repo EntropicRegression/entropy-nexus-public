@@ -58,6 +58,8 @@ export function App() {
   /** 新增節點面板是不是從總管區塊的「+」打開的(新增後指定為總管,也可以直接指定現有節點)。 */
   const [addingChief, setAddingChief] = useState(false);
   const [chiefId, setChiefId] = useState<string | null>(null);
+  /** 主面板節點的排列順序(白板 #180)。 */
+  const [nodeOrder, setNodeOrder] = useState<string[]>([]);
   const [call, setCall] = useState<CallView | null>(null);
   const [links, setLinks] = useState<LinkInfo[]>([]);
   // 進行中的會議(主面板的會議室虛擬節點)、打開旁聽的會議室,以及它散會時最後的樣子(顯示「會議已結束」後關閉)
@@ -148,6 +150,7 @@ export function App() {
       setQuotaStop(s.quotaStop);
       if (s.idleSleep) setIdleSleep(s.idleSleep);
       setChiefId(s.chiefId ?? null);
+      setNodeOrder(s.nodeOrder ?? []);
       setCall(s.call ?? null);
       setLinks(s.links ?? []);
       setMeetings(s.meetings ?? []);
@@ -190,6 +193,7 @@ export function App() {
       if (u.dispatches) setDispatches(u.dispatches);
       if (u.autopilot !== undefined) setAutopilot(u.autopilot);
       if (u.chiefId !== undefined) setChiefId(u.chiefId);
+      if (u.nodeOrder) setNodeOrder(u.nodeOrder);
       if (u.call !== undefined) setCall(u.call);
       if (u.observed) {
         const o = u.observed;
@@ -416,7 +420,7 @@ ${c.note}` : ''}`}>
         </div>
       )}
       <main className={`stage ${selected || room ? 'dim' : ''}`}>
-        <Board agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} selectedId={selectedId} avatars={avatarsOn} chiefId={chiefId} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onHover={setHover} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />
+        <Board agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} selectedId={selectedId} avatars={avatarsOn} chiefId={chiefId} order={nodeOrder} canReorder={fullAccess} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onHover={setHover} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />
         {boardAvailable && boardFull && <BoardFull ctl={board} agents={list} onClose={() => setBoardFull(false)} onOpenAgent={openAgent} />}
         {hover && agents[hover.id] && <HoverCard agent={agents[hover.id]} usage={usage[agents[hover.id].backend]} x={hover.x} y={hover.y} />}
         {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} call={call && call.agentId === selected.id ? call : null} />}
@@ -473,7 +477,12 @@ function describe(e: NexusEvent): string {
 }
 
 /** PixiJS 主面板的 React 外殼。 */
-function Board({ agents, selectedId, avatars, chiefId, links, meetings, roomId, onRoom, onSelect, onHover, onAddChief }: { agents: AgentInfo[]; selectedId: string | null; avatars: boolean; chiefId: string | null; links: LinkInfo[]; meetings: MeetingView[]; roomId: string | null; onRoom: (meetingId: string) => void; onSelect: (id: string | null) => void; onHover: (h: { id: string; x: number; y: number } | null) => void; onAddChief: () => void }) {
+/** 存節點順序(白板 #180);存不進去(例如權限不足)時把畫面改回主行程的順序。 */
+function saveOrder(ids: string[], revert?: () => void): void {
+  void window.nexus.setNodeOrder(ids).catch(e => { console.error('節點順序存不進去', e); revert?.(); });
+}
+
+function Board({ agents, selectedId, avatars, chiefId, order, canReorder, links, meetings, roomId, onRoom, onSelect, onHover, onAddChief }: { agents: AgentInfo[]; selectedId: string | null; avatars: boolean; chiefId: string | null; order: string[]; canReorder: boolean; links: LinkInfo[]; meetings: MeetingView[]; roomId: string | null; onRoom: (meetingId: string) => void; onSelect: (id: string | null) => void; onHover: (h: { id: string; x: number; y: number } | null) => void; onAddChief: () => void }) {
   const hoverRef = useRef(onHover);
   hoverRef.current = onHover;
   const addChiefRef = useRef(onAddChief);
@@ -485,6 +494,8 @@ function Board({ agents, selectedId, avatars, chiefId, links, meetings, roomId, 
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<BoardScene | null>(null);
   const latest = useRef({ agents, selectedId, avatars, chiefId });
+  const latestOrder = useRef({ order, canReorder });
+  latestOrder.current = { order, canReorder };
   const latestLinks = useRef(links);
   latestLinks.current = links;
   latest.current = { agents, selectedId, avatars, chiefId };
@@ -504,10 +515,12 @@ function Board({ agents, selectedId, avatars, chiefId, links, meetings, roomId, 
 
   useEffect(() => {
     let dead = false;
-    const s = new BoardScene(id => { s.closeMore(); onSelect(id); }, h => hoverRef.current(h), () => addChiefRef.current(), setMore, id => roomRef.current(id));
+    const s = new BoardScene(id => { s.closeMore(); onSelect(id); }, h => hoverRef.current(h), () => addChiefRef.current(), setMore, id => roomRef.current(id), ids => saveOrder(ids, () => s.setOrder(latestOrder.current.order, true)));
     void s.init(host.current!).then(() => {
       if (dead) { s.destroy(); return; }
       scene.current = s;
+      s.setOrder(latestOrder.current.order);
+      s.setReorder(latestOrder.current.canReorder);
       s.setAvatars(latest.current.avatars);
       s.setLinks(latestLinks.current);
       s.setMeetings(latestRooms.current.meetings, latestRooms.current.roomId);
@@ -518,8 +531,13 @@ function Board({ agents, selectedId, avatars, chiefId, links, meetings, roomId, 
 
   useEffect(() => { scene.current?.sync(agents, selectedId, chiefId); }, [agents, selectedId, chiefId]);
   useEffect(() => { scene.current?.setAvatars(avatars); }, [avatars]);
+  useEffect(() => { scene.current?.setOrder(order); }, [order]);
+  useEffect(() => { scene.current?.setReorder(canReorder); }, [canReorder]);
   useEffect(() => { scene.current?.setLinks(links); }, [links]);
   useEffect(() => { scene.current?.setMeetings(meetings, roomId); }, [meetings, roomId]);
+
+  // 「另外 N 個」清單裡的「移到最前面」(白板 #180)
+  const toFront = (id: string) => scene.current?.moveToFront(id);
 
   // 清單放在標記的上方或下方(看哪邊空間大),不超出面板
   const box = host.current?.parentElement;
@@ -551,11 +569,16 @@ function Board({ agents, selectedId, avatars, chiefId, links, meetings, roomId, 
               </button>
             ))}
             {more.ids.map(id => agents.find(a => a.id === id)).filter((a): a is AgentInfo => !!a).map(a => (
-              <button key={a.id} className={`bm-row s-${a.state}`} onClick={() => { scene.current?.closeMore(); onSelect(a.id); }} title={`打開「${a.name}」的對話視窗`}>
-                <i style={{ background: hex(BACKEND_COLOR[a.backend]) }} />
-                <span className="bm-name">{a.parentId ? '↳ ' : ''}{a.name}</span>
-                <span className="bm-state">{a.detail || STATE_LABEL[a.state]}</span>
-              </button>
+              <div key={a.id} className="bm-item">
+                <button className={`bm-row s-${a.state}`} onClick={() => { scene.current?.closeMore(); onSelect(a.id); }} title={`打開「${a.name}」的對話視窗`}>
+                  <i style={{ background: hex(BACKEND_COLOR[a.backend]) }} />
+                  <span className="bm-name">{a.parentId ? '↳ ' : ''}{a.name}</span>
+                  <span className="bm-state">{a.detail || STATE_LABEL[a.state]}</span>
+                </button>
+                {canReorder && !a.parentId && (
+                  <button className="ghost bm-front" onClick={() => toFront(a.id)} title={`把「${a.name}」移到最前面:在每個區塊都排在最前面,不會再被收進「另外 N 個」`} aria-label={`把「${a.name}」移到最前面`}>⤒</button>
+                )}
+              </div>
             ))}
           </div>
         </div>

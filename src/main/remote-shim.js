@@ -156,7 +156,7 @@
     answerQuestion: 'answer', sleep: 'sleep', wake: 'wake', setAutopilot: 'autopilot', setMaxActive: 'maxActive', setIdleSleep: 'idleSleep', getAvatar: 'getAvatar', getPersona: 'getPersona', setPersona: 'setPersona', getAgyAllow: 'getAgyAllow', setAgyAllow: 'setAgyAllow',
     clearFinishedTasks: 'clearTasks', setTaskVerdict: 'taskVerdict', markCase: 'markCase', draftInfo: 'draftInfo', requestDraft: 'requestDraft', requestMemoir: 'requestMemoir', getTaskChanges: 'taskChanges', listOldSessions: 'oldSessions', inspectDir: 'inspectDir', revertTask: 'revertTask', commitTask: 'commitTask',
     sendReviewComments: 'sendReviewComments', requestReview: 'requestReview', worktreeStatus: 'worktreeStatus', mergeWorktree: 'mergeWorktree', openPullRequest: 'openPr',
-    setQuotaStop: 'quotaStop', setDailyBudget: 'setDailyBudget', remoteStatus: 'remoteStatus', remoteSet: 'remoteSet', remoteNewCode: 'remoteNewCode', remoteRevoke: 'remoteRevoke', remotePairAccess: 'remotePairAccess', remoteSetDevice: 'remoteSetDevice', remoteAudit: 'remoteAudit',
+    setQuotaStop: 'quotaStop', setNodeOrder: 'nodeOrder', setDailyBudget: 'setDailyBudget', remoteStatus: 'remoteStatus', remoteSet: 'remoteSet', remoteNewCode: 'remoteNewCode', remoteRevoke: 'remoteRevoke', remotePairAccess: 'remotePairAccess', remoteSetDevice: 'remoteSetDevice', remoteAudit: 'remoteAudit',
     observeStatus: 'observeStatus', observeInstall: 'observeInstall', observeUninstall: 'observeUninstall', observeNewToken: 'observeNewToken', observeTakeover: 'observeTakeover',
     openOldSession: 'openOldSession', forkAgent: 'forkAgent', setChief: 'setChief',
     // 來電設定與測試(白板 #83;只有完整角色呼叫得到)

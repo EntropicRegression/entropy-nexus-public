@@ -340,6 +340,8 @@ export interface Snapshot {
   access?: RemoteAccess;
   /** 總管節點(主控語音模式):使用者對它說的話由它分派給其他節點;null 表示沒有指定。 */
   chiefId: string | null;
+  /** 主面板節點的排列順序(最上層節點的 id;白板 #180,src/shared/node-order.ts)。沒列到的依建立時間接在後面。 */
+  nodeOrder?: string[];
   /** 目前的通話(Nexus 通話);沒有就是 null。 */
   call?: CallView | null;
   /** 總覽儀表的資料:每日預算、花費與今天的任務統計。 */
@@ -456,6 +458,8 @@ export interface Update {
   maxActive?: number;
   idleSleep?: { on: boolean; minutes: number };
   quotaStop?: number;
+  /** 主面板節點的排列順序改了(白板 #180)。 */
+  nodeOrder?: string[];
   usage?: BackendUsage;
   delta?: { agentId: string; text: string };
   /** 終端機模式的輸出。 */
@@ -855,6 +859,8 @@ export interface NexusApi {
   mergeWorktree(id: string): Promise<string>;
   openPullRequest(id: string): Promise<string>;
   setQuotaStop(percent: number): Promise<void>;
+  /** 主面板節點的排列順序(最上層節點的 id;白板 #180)。只有完整權限可以改。 */
+  setNodeOrder(ids: string[]): Promise<void>;
   /** 設定某家後台的每日預算(佔每週額度的百分比,0 到 100;0 表示不提醒);null 表示改回預設值(每週額度的 1/7)。超過只提醒,不擋指令。 */
   setDailyBudget(backend: Backend, percent: number | null): Promise<void>;
   remoteStatus(): Promise<RemoteStatus>;

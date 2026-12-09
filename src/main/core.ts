@@ -46,6 +46,7 @@ import type { MemoryVault } from './memory-vault';
 import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
+import { normalizeOrder } from '../shared/node-order';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
 export interface BoardHooks {
@@ -152,6 +153,8 @@ export class Core {
   /** 正在自動休眠的節點(sleep 是非同步的,期間狀態還是待命,避免下一次檢查重複處理)。 */
   private idleSleeping = new Set<string>();
   private quotaStop = 0;
+  /** 主面板節點的排列順序(白板 #180):最上層節點的 id。 */
+  private nodeOrder: string[] = [];
   /** 子代理 → 子節點的對應,鍵是「父節點 id:subId」。子節點只存在記憶體,不寫進 agents 資料表。 */
   private subs = new Map<string, string>();
   /** 任務面板的資料:每句指令一筆任務。current 記錄每個節點目前的任務。 */
@@ -273,6 +276,7 @@ export class Core {
     try { this.agyAllow = normalizeAgyAllow(JSON.parse(this.store.getSetting('agyAllow') ?? '[]')).rules; } catch { /* 設定壞了就當作沒有 */ }
     const stop = Number(this.store.getSetting('quotaStop'));
     if (Number.isInteger(stop) && stop >= 0 && stop <= 100) this.quotaStop = stop;
+    try { this.nodeOrder = normalizeOrder(JSON.parse(this.store.getSetting('nodeOrder') ?? '[]')); } catch { /* 設定壞了就當作沒有 */ }
     const saved = Number(this.store.getSetting('maxActive'));
     if (Number.isInteger(saved) && saved >= 1) this.maxActive = saved;
     this.idleSleep = { on: this.store.getSetting('idleSleepOn') === '1', minutes: clampIdleMinutes(this.store.getSetting('idleSleepMinutes') ?? IDLE_SLEEP_DEFAULT) };
@@ -308,6 +312,7 @@ export class Core {
       maxActive: this.maxActive,
       idleSleep: this.idleSleep,
       quotaStop: this.quotaStop,
+      nodeOrder: this.liveOrder(),
       tasks: [...this.tasks.values()],
       usage: [...this.usage.values()],
       characters: listCharacters(),
@@ -1534,6 +1539,23 @@ ${text}
     this.quotaStop = n;
     this.store.setSetting('quotaStop', String(n));
     this.broadcast({ quotaStop: n });
+  }
+
+  /** 已經不在面板上的節點不列出(終止的節點留在設定裡無妨,下次存的時候會清掉)。 */
+  private liveOrder(): string[] {
+    return this.nodeOrder.filter(id => { const a = this.agents.get(id); return !!a && !a.parentId; });
+  }
+
+  /** 使用者拖動調換主面板的節點順序(白板 #180):只留存在的最上層節點,存進設定並推送給畫面(含遠端)。 */
+  setNodeOrder(input: unknown): void {
+    if (!Array.isArray(input)) throw new Error('順序要是節點 id 的清單');
+    const tops = new Set([...this.agents.values()].filter(a => !a.parentId).map(a => a.id));
+    const next = normalizeOrder(input, tops);
+    const prev = this.liveOrder();
+    if (next.length === prev.length && next.every((id, i) => id === prev[i])) return;
+    this.nodeOrder = next;
+    this.store.setSetting('nodeOrder', JSON.stringify(next));
+    this.broadcast({ nodeOrder: next });
   }
 
   setMaxActive(n: number): void {
