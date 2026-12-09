@@ -309,8 +309,8 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
       if (typeof p.chiefPower === 'boolean') store?.setSetting('board:chiefPower', p.chiefPower ? '1' : '0');
       if (typeof p.notifyQuiet === 'boolean') store?.setSetting('board:notifyQuiet', p.notifyQuiet ? '1' : '0');
       if (typeof p.caseLegacy === 'boolean') store?.setSetting('case:legacyTriggers', p.caseLegacy ? '1' : '0');
-      // 自動派下游預設開啟(白板 #151);改了要讓白板畫面重算各項目的實際狀態
-      if (typeof p.autoDispatchDefault === 'boolean') { store?.setSetting('board:autoDispatchDefault', p.autoDispatchDefault ? '1' : '0'); }
+      // 自動派下游預設開啟(白板 #151);白板服務每次派出前即時讀取,畫面由選項列改完後通知抽屜更新
+      if (typeof p.autoDispatchDefault === 'boolean') store?.setSetting('board:autoDispatchDefault', p.autoDispatchDefault ? '1' : '0');
       if (p.resumeNotify) chiefNotifier?.resume();
       return boardOptions();
     },

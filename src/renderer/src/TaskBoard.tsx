@@ -486,7 +486,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
-  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
+  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(o => { setOpts(o); window.dispatchEvent(new CustomEvent('nexus:board-options', { detail: o })); }).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
   const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
@@ -599,7 +599,13 @@ function DependsPick({ value, onChange, all, self }: { value: string[]; onChange
 function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onChange: (p: { plannedAssigneeId?: string | null; autoDispatch?: boolean }) => void }) {
   // 白板預設(白板 #151):項目沒有明確設定時,有預定承辦節點就依這個預設
   const [defaultOn, setDefaultOn] = useState(true);
-  useEffect(() => { void window.nexus.boardOptions().then(o => setDefaultOn(o.autoDispatchDefault)).catch(() => {}); }, []);
+  useEffect(() => {
+    void window.nexus.boardOptions().then(o => setDefaultOn(o.autoDispatchDefault)).catch(() => {});
+    // 抽屜開著時在選項列切換預設,跟著更新(選項不從主行程推送,由選項列改完後發這個事件)
+    const on = (e: Event) => { const o = (e as CustomEvent<BoardOptions>).detail; if (o) setDefaultOn(o.autoDispatchDefault); };
+    window.addEventListener('nexus:board-options', on);
+    return () => window.removeEventListener('nexus:board-options', on);
+  }, []);
   const on = autoDispatchOn(item, defaultOn);
   const tops = agents.filter(a => !a.parentId);
   const memberIds = new Set(project?.members.map(m => m.id) ?? []);
