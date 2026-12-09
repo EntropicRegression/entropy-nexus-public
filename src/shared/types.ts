@@ -720,7 +720,7 @@ export interface SpeechClipSet { character: string; counts: Partial<Record<Speec
 /** 來電設定(白板 #83,src/main/call-ring.ts 的 RingSettings)。 */
 export interface RingSettingsView { chiefAllowed: boolean; dnd: { enabled: boolean; start: string; end: string }; perHour: number; prepareSec: number }
 
-export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean; /** 判例:還原舊的自動觸發規則(耗時、對話多不需要改檔案)。 */ caseLegacy: boolean }
+export interface BoardOptions { chiefPower: boolean; notifyQuiet: boolean; notifySilenced: boolean; /** 判例:還原舊的自動觸發規則(耗時、對話多不需要改檔案)。 */ caseLegacy: boolean; /** 沒有明確設定的白板項目,解鎖後是否自動派給預定承辦節點(白板 #151,預設開啟)。 */ autoDispatchDefault: boolean }
 
 export interface NexusApi {
   /**
@@ -937,7 +937,7 @@ export interface NexusApi {
   /** 「打給手機」測試:響給前景開著 App 的手機;沒有就改用桌面通知。 */
   ringTest(): Promise<{ status: 'preparing' | 'merged' | 'fallback'; ringId?: string; message: string }>;
   /** 修改白板選項;resumeNotify 為 true 時恢復通知總管。 */
-  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }): Promise<BoardOptions>;
+  boardSetOptions(patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }): Promise<BoardOptions>;
   /** 【只給驗收測試用】代替總管或節點操作白板(主行程只在 NEXUS_TEST_SCRIPT 模式註冊)。 */
   boardTest?(action: string, args?: Record<string, unknown>): Promise<unknown>;
   onUpdate(cb: (u: Update) => void): () => void;

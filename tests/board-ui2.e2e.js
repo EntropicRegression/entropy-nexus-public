@@ -240,7 +240,14 @@
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, C.id);
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     await until('預定承辦 Calliope', async () => (await item(UB.id)).plannedAssigneeId === C.id, 5000);
-    dr3.querySelector('input[data-auto-dispatch]').click();
+    // 白板 #151:「自動派下游預設開啟」預設開,選了預定承辦後勾選框依預設已勾上,項目本身沒有明確設定
+    ok((await window.nexus.boardOptions()).autoDispatchDefault === true && !!document.querySelector('.bd-full [data-auto-dispatch-default]')?.checked, '大白板選項列有「自動派下游預設開啟」,預設開');
+    const box = await until('勾選框依預設勾上', async () => { const x = document.querySelector('.bd-drawer input[data-auto-dispatch]'); return x?.checked ? x : null; }, 5000);
+    ok(!!box && (await item(UB.id)).autoDispatch === undefined, '選了預定承辦後依白板預設開啟(項目沒有明確設定)');
+    // 取消再勾回:明確存 false / true
+    box.click();
+    await until('明確關閉', async () => (await item(UB.id)).autoDispatch === false, 5000);
+    (await until('勾選框取消', async () => { const x = document.querySelector('.bd-drawer input[data-auto-dispatch]'); return x && !x.checked ? x : null; }, 5000)).click();
     await until('開啟自動派出', async () => (await item(UB.id)).autoDispatch === true, 5000);
     const hint = await until('提示', async () => [...document.querySelectorAll('.bd-drawer .bd-auto .bd-note')].map(n => n.textContent).find(t => t.includes('自動派給 Calliope')), 5000).catch(() => '');
     ok(!!hint, '抽屜提示最後一個前置項目完成時自動派給 Calliope', hint);

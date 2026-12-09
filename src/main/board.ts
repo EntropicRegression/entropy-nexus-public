@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentInfo, TaskFrom, TaskInfo, Update } from '../shared/types';
 import {
-  BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
+  AUTO_DISPATCH_DEFAULT_KEY, AUTO_DISPATCH_MIGRATED_KEY, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
   BODY_MAX, TITLE_MAX,
   type BoardActor, type BoardItem, type BoardMember, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../shared/board';
@@ -60,7 +60,29 @@ export class BoardService {
   constructor(d: BoardDeps) {
     this.d = d;
     for (const i of d.load()) this.items.set(i.id, i);
+    this.migrateAutoDispatch();
   }
+
+  /**
+   * 「自動派下游」改成預設開啟(白板 #151)之前,關掉的勾選沒有存成 false(和沒設定一樣)。
+   * 升級後第一次啟動時,已經設了預定承辦節點、卻沒開自動派出的既有項目明確定為 false,行為和升級前相同;只做一次。
+   */
+  private migrateAutoDispatch(): void {
+    if (this.d.getSetting(AUTO_DISPATCH_MIGRATED_KEY) === '1') return;
+    for (const i of this.items.values()) {
+      if (i.deleted || !i.plannedAssigneeId || i.autoDispatch !== undefined) continue;
+      const next = { ...i, autoDispatch: false };
+      this.items.set(i.id, next);
+      this.d.save(next);
+    }
+    this.d.setSetting(AUTO_DISPATCH_MIGRATED_KEY, '1');
+  }
+
+  /** 白板選項:沒有明確設定的項目,解鎖後是否自動派出(預設開啟;白板 #151)。 */
+  autoDispatchDefault(): boolean { return this.d.getSetting(AUTO_DISPATCH_DEFAULT_KEY) !== '0'; }
+
+  /** 這個項目實際上有沒有開解鎖後自動派出(明確設定,或依白板預設)。 */
+  autoDispatchOf(i: BoardItem): boolean { return autoDispatchOn(i, this.autoDispatchDefault()); }
 
   private now(): number { return this.d.now?.() ?? Date.now(); }
 
@@ -208,7 +230,7 @@ export class BoardService {
       dependsOn: v.dependsOn.filter(id => this.get(id)), taskIds: [], lastReport: '',
       log: [{ ts, actor, kind: 'created', text: opts.proposal ? `${actorName(actor)}提議` : '發布到白板' }],
       ...(planned ? { plannedAssigneeId: planned.id, plannedAssigneeName: planned.name } : {}),
-      ...(v.autoDispatch ? { autoDispatch: true } : {}),
+      ...(typeof v.autoDispatch === 'boolean' ? { autoDispatch: v.autoDispatch } : {}),
       ...(opts.proposal ? { proposal: { by: actor, at: ts } } : {}),
     };
     this.put(item);
@@ -242,7 +264,8 @@ export class BoardService {
     } else if (x.plannedAssigneeId === '' || x.plannedAssigneeId === null) {
       next.plannedAssigneeId = undefined; next.plannedAssigneeName = undefined;
     }
-    if (typeof x.autoDispatch === 'boolean') next.autoDispatch = x.autoDispatch || undefined;
+    // 明確存 true / false(白板 #151:沒有值的項目會依白板預設)
+    if (typeof x.autoDispatch === 'boolean') next.autoDispatch = x.autoDispatch;
     // 值沒有變的欄位不算修改(例如按目前的優先度、失焦時內容相同)
     for (const k of Object.keys(next) as Array<keyof BoardItem>) if (JSON.stringify(next[k]) === JSON.stringify(item[k])) delete next[k];
     if (!Object.keys(next).length) return item;
@@ -308,7 +331,9 @@ export class BoardService {
   private async unlockDownstream(done: BoardItem): Promise<void> {
     const projects = await this.projects().catch(() => null);
     for (const it of this.list()) {
-      if (!it.autoDispatch || it.status !== 'todo' || !it.dependsOn.includes(done.id)) continue;
+      if (!this.autoDispatchOf(it) || it.status !== 'todo' || !it.dependsOn.includes(done.id)) continue;
+      // 只是依白板預設開啟(沒有明確勾選)的項目,在使用者管理的專案裡安靜略過,不寫「不派」的紀錄
+      if (it.autoDispatch === undefined && this.settingsOf(it.projectId).mode !== 'shared') continue;
       const all = this.list();
       if (blockedBy(it, all).length) continue;
       const prereqs = it.dependsOn.map(pid => all.find(x => x.id === pid)).filter((x): x is BoardItem => !!x);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
 import {
-  BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, blockedBy, needsUser, sortItems,
+  BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, needsUser, sortItems,
   type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../../shared/board';
 import { BACKEND_COLOR, hex } from './theme';
@@ -486,7 +486,7 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
   }, []);
-  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(setOpts).catch(e => setOptErr(errText(e))); };
+  const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(o => { setOpts(o); window.dispatchEvent(new CustomEvent('nexus:board-options', { detail: o })); }).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
   const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
@@ -509,6 +509,11 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
         {opts && (
           <label className="bd-option" title="預設:任務耗時超過 30 分鐘、或節點回覆至少 15 則,還要真的改了檔案(或中途失敗後成功)才自動請節點寫判例,其餘改在任務卡顯示「建議記成判例」。開啟時回到舊規則:只憑耗時或回覆數就自動請節點寫。">
             <input type="checkbox" checked={opts.caseLegacy} onChange={e => setOptions({ caseLegacy: e.target.checked })} />判例沿用舊的自動觸發規則
+          </label>
+        )}
+        {opts && (
+          <label className="bd-option" title="開啟時,設了「預定承辦」的項目在前置項目都完成後自動派給它(只在共同管理的專案;項目上明確勾選或取消的照項目的設定)。關掉時只有在項目上明確勾選「解鎖後自動派出」的才會自動派出。">
+            <input type="checkbox" data-auto-dispatch-default checked={opts.autoDispatchDefault} onChange={e => setOptions({ autoDispatchDefault: e.target.checked })} />自動派下游預設開啟
           </label>
         )}
         {opts && (
@@ -592,16 +597,27 @@ function DependsPick({ value, onChange, all, self }: { value: string[]; onChange
  * 只在共同管理的專案生效,預定承辦節點要是專案成員;下方提示目前會不會觸發。被擋下(暫停、到上限)的不會自動重試。
  */
 function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem; project?: BoardProject; agents: AgentInfo[]; onChange: (p: { plannedAssigneeId?: string | null; autoDispatch?: boolean }) => void }) {
+  // 白板預設(白板 #151):項目沒有明確設定時,有預定承辦節點就依這個預設
+  const [defaultOn, setDefaultOn] = useState(true);
+  useEffect(() => {
+    void window.nexus.boardOptions().then(o => setDefaultOn(o.autoDispatchDefault)).catch(() => {});
+    // 抽屜開著時在選項列切換預設,跟著更新(選項不從主行程推送,由選項列改完後發這個事件)
+    const on = (e: Event) => { const o = (e as CustomEvent<BoardOptions>).detail; if (o) setDefaultOn(o.autoDispatchDefault); };
+    window.addEventListener('nexus:board-options', on);
+    return () => window.removeEventListener('nexus:board-options', on);
+  }, []);
+  const on = autoDispatchOn(item, defaultOn);
   const tops = agents.filter(a => !a.parentId);
   const memberIds = new Set(project?.members.map(m => m.id) ?? []);
   const sorted = [...tops.filter(a => memberIds.has(a.id)), ...tops.filter(a => !memberIds.has(a.id)).sort((a, b) => a.name.localeCompare(b.name))];
   const gone = !!item.plannedAssigneeId && !tops.some(a => a.id === item.plannedAssigneeId);
-  const hint = !item.autoDispatch ? ''
-    : project?.mode !== 'shared' ? '只在共同管理的專案生效;這個專案是使用者管理,不會自動派出。'
+  const byDefault = item.autoDispatch === undefined;
+  const hint = !on ? ''
+    : project?.mode !== 'shared' ? `只在共同管理的專案生效;這個專案是使用者管理,不會自動派出${byDefault ? '(依白板預設開啟)' : ''}。`
     : !item.plannedAssigneeId ? '請先選預定承辦節點。'
     : !memberIds.has(item.plannedAssigneeId) ? '預定承辦節點不是專案成員,不會自動派出(請先把它加進成員)。'
     : !item.dependsOn.length ? '沒有前置項目,不會觸發。'
-    : `最後一個前置項目完成時,自動派給 ${item.plannedAssigneeName}。`;
+    : `最後一個前置項目完成時,自動派給 ${item.plannedAssigneeName}${byDefault ? '(依白板預設開啟)' : ''}。`;
   return (
     <div className="bd-deps bd-auto">
       <select data-planned value={item.plannedAssigneeId ?? ''} onChange={e => onChange({ plannedAssigneeId: e.target.value || null })}>
@@ -609,7 +625,7 @@ function AutoDispatchPick({ item, project, agents, onChange }: { item: BoardItem
         {gone && <option value={item.plannedAssigneeId}>{item.plannedAssigneeName}(已不在面板上)</option>}
         {sorted.map(a => <option key={a.id} value={a.id}>{a.name}{memberIds.has(a.id) ? '' : '(非成員)'}</option>)}
       </select>
-      <label className="bd-auto-check"><input type="checkbox" data-auto-dispatch checked={!!item.autoDispatch} onChange={e => onChange({ autoDispatch: e.target.checked })} />解鎖後自動派出</label>
+      <label className="bd-auto-check"><input type="checkbox" data-auto-dispatch checked={on} onChange={e => onChange({ autoDispatch: e.target.checked })} />解鎖後自動派出{byDefault && item.plannedAssigneeId ? <em className="bd-note">(依白板預設)</em> : null}</label>
       {hint && <span className="bd-note">{hint}</span>}
     </div>
   );
