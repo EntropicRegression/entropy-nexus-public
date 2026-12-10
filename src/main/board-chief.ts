@@ -40,7 +40,7 @@ export const QUIET_NOTE = '(承辦節點的純進度回報不另外通知;各項
 interface Change { item: BoardItem; text: string }
 /** 同一項目、同一狀態、同一段說明算重複。 */
 const changeKey = (c: Change) => `${c.item.status}\u0000${c.text}`;
-const isUrgent = (item: BoardItem) => !item.deleted && (item.status === 'review' || item.status === 'stuck');
+const isUrgent = (item: BoardItem) => !item.deleted && (item.status === 'review' || item.status === 'stuck' || (item.status === 'doing' && !!item.reportOverdue));
 
 export class ChiefNotifier {
   private d: ChiefNotifyDeps;
@@ -68,6 +68,8 @@ export class ChiefNotifier {
     const was = this.delivered.get(next.id);
     if (!quiet) this.delivered.clear();
     else if (was !== undefined && !was.startsWith(`${next.status}\u0000`)) this.delivered.delete(next.id);
+    // 太久沒回報的記號清掉了(補充進度、重新開工):忘掉上次的通知,之後再逾時要照常通知(白板 #178)
+    if (prev?.reportOverdue && !next.reportOverdue) this.delivered.delete(next.id);
     const last = next.log[next.log.length - 1];
     if (!last || last.actor.kind === 'chief') return;
     if (this.d.settingsOf(next.projectId).paused) return;
@@ -167,6 +169,8 @@ function describe(prev: BoardItem | undefined, next: BoardItem, logText: string,
   if (prev.suggestion && !next.suggestion && next.status === prev.status) return `使用者略過你的建議(${prev.suggestion.agentName})`;
   // 派出與開工只是照計畫進行,不必叫總管起來看(否則總管自己派的每一筆都會回來佔掉每小時的額度)
   if ((prev.status === 'assigned' && next.status === 'doing') || (prev.status === 'todo' && next.status === 'assigned')) return '';
+  // 回合結束後太久沒回報(白板 #178)
+  if (next.status === 'doing' && next.reportOverdue && !prev.reportOverdue) return `承辦節點回合結束後太久沒回報完成或進度(可能還有背景工作在跑)。可以問承辦節點;確認做完的話,共同管理的專案可以用 board_act update status=review 標成待驗收`;
   if (prev.status !== next.status) return `${BOARD_STATUS_LABEL[prev.status]} → ${BOARD_STATUS_LABEL[next.status]}${next.lastReport && (next.status === 'review' || next.status === 'stuck') ? `(${next.lastReport.slice(0, 120)})` : ''}`;
   // 精簡通知:狀態沒變的純進度回報不叫醒總管(最新回報留在項目上,board_view 看得到)
   if (quiet) return '';

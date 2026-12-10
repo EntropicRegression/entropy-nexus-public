@@ -61,6 +61,13 @@ export interface BoardItem {
    * true / false 是明確設定;沒有值時依白板選項「自動派下游預設開啟」(白板 #151,見 autoDispatchOn)。
    */
   autoDispatch?: boolean;
+  /**
+   * 等承辦節點回報(白板 #178):派工的回合正常結束、但節點還沒用 board_act 回報完成時記下結束的時間。
+   * 完成要由承辦節點明確回報 done(或使用者、總管手動標成待驗收),回合結束不再自動轉成待驗收。
+   */
+  awaitingReport?: number;
+  /** 回合結束後超過 REPORT_WAIT_MS 還沒回報:已經通知過的時間(算在「等你處理」裡)。 */
+  reportOverdue?: number;
   /** 已刪除:不顯示,紀錄保留。 */
   deleted?: boolean;
 }
@@ -145,8 +152,11 @@ export function blockedBy(item: BoardItem, all: readonly BoardItem[]): BoardItem
 /** 已指派或進行中(佔用同時進行名額)的項目。 */
 export const isActive = (i: BoardItem) => !i.deleted && (i.status === 'assigned' || i.status === 'doing');
 
-/** 「等你處理」的筆數:待驗收、卡住、提議、總管建議。 */
-export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || (!!i.suggestion && i.status === 'todo'));
+/** 「等你處理」的筆數:待驗收、卡住、提議、總管建議、回合結束後太久沒回報。 */
+export const needsUser = (i: BoardItem) => !i.deleted && (i.status === 'review' || i.status === 'stuck' || !!i.proposal || (!!i.suggestion && i.status === 'todo') || (i.status === 'doing' && !!i.reportOverdue));
+
+/** 回合結束後等承辦節點回報多久,還沒回報就通知(白板 #178)。 */
+export const REPORT_WAIT_MS = 30 * 60 * 1000;
 
 /** 自動派出時附在指令裡的前置項目回報,每筆的字數上限。 */
 export const PREREQ_REPORT_MAX = 1500;
@@ -170,7 +180,7 @@ export function dispatchPrompt(item: BoardItem, opts: { reject?: string; prereqs
     }
   }
   if (opts.reject) lines.push('', '### 使用者退回的意見', '', opts.reject, '', '請依意見修正後再回報。');
-  lines.push('', '完成後請在回覆最後用一兩句話說明結果(做了什麼、驗證了什麼、還有什麼沒完成);遇到無法繼續的問題也請直接說明卡在哪裡。主控台會把你的回覆摘要更新到白板上。', `工作比較久時,也可以用 board_act(action: report,item: ${item.seq},status: progress/stuck/done,note: 說明)隨時回報進度或卡住。`);
+  lines.push('', `做完請用 board_act(action: report,item: ${item.seq},status: done,note: 說明)回報完成:做了什麼、驗證了什麼、還有什麼沒完成。只結束回合不會把項目轉成待驗收;還在進行(例如背景工作還在跑)就用 status: progress 補充進度,等真的做完再回報 done;遇到無法繼續的問題用 status: stuck 說明卡在哪裡。`);
   return lines.join('\n');
 }
 
@@ -181,16 +191,23 @@ export function onTaskStart(item: BoardItem, taskId: string, ts: number, actor: 
 }
 
 /**
- * 承辦節點的任務結束:正常完成 → 待驗收(附回覆摘要);出錯、失聯或被中斷 → 卡住。
- * 項目已經被使用者改成別的狀態(例如擱置、完成)時不覆蓋。
+ * 承辦節點的任務結束:正常結束 → 維持進行中,記下「等承辦節點回報」(回覆摘要放進最新回報);出錯、失聯或被中斷 → 卡住。
+ * 完成要由承辦節點用 board_act 明確回報 done(白板 #178:回合結束不等於工作做完,例如背景工作還在跑)。
+ * 項目已經被回報完成或被使用者改成別的狀態(例如擱置、完成)時不覆蓋。
  */
 export function onTaskEnd(item: BoardItem, task: { id: string; status: string; note?: string }, summary: string | null, ts: number, actor: BoardActor): BoardItem {
   // 卡住也接受:失聯被標成卡住、之後同一個任務又恢復並完成時,要更新成真正的結果
   if (item.deleted || (item.status !== 'doing' && item.status !== 'stuck') || item.taskIds[item.taskIds.length - 1] !== task.id) return item;
-  if (item.status === 'stuck' && task.status !== 'done') return item;
+  if (item.status === 'stuck') {
+    // 只有「回合結束造成的卡住」(失聯、出錯,紀錄帶 taskId)可以被同一個任務正常結束蓋掉;承辦節點自己回報的卡住要留著
+    if (task.status !== 'done') return item;
+    const lastStuck = [...item.log].reverse().find(l => l.kind === 'stuck');
+    if (!lastStuck?.taskId) return item;
+  }
   if (task.status === 'done') {
-    const report = (summary ?? '').trim() || '已完成,詳情請看對話。';
-    return withLog(item, { ts, actor, kind: 'review', text: report, taskId: task.id }, { status: 'review', lastReport: report });
+    const said = (summary ?? '').trim();
+    const text = `回合結束,等承辦節點用 board_act 回報完成${said ? `。回覆摘要:${said}` : ''}`;
+    return withLog(item, { ts, actor, kind: 'reported', text, taskId: task.id }, { status: 'doing', lastReport: said || item.lastReport, awaitingReport: ts, reportOverdue: undefined });
   }
   const why = task.status === 'interrupted' ? '回合被中斷' : `回合${task.status === 'failed' ? '出錯' : '結束'}${task.note ? `:${task.note}` : ''}`;
   return withLog(item, { ts, actor, kind: 'stuck', text: why, taskId: task.id }, { status: 'stuck', lastReport: why });

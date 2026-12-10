@@ -1,6 +1,6 @@
 // 驗收:總任務白板的畫面(假資料模式,由 tests/board-ui.sh 啟動)。
 // - 右側欄的「白板」分頁:等你處理的筆數、精簡清單、用卡片上的「指派 ▾」派給節點。
-// - 承辦節點做完 → 卡片自動移到「待驗收」;原地展開的退回輸入(Esc 取消、送出後回到進行中);驗收 → 完成。
+// - 承辦節點回合結束 → 維持進行中、卡片標「等回報」(白板 #178:假節點不會用 board_act 回報完成),按「標成待驗收」才移到「待驗收」;原地展開的退回輸入(Esc 取消、送出後回到進行中);驗收 → 完成。
 // - 展開的大白板:卡片在對的欄位、卡住置頂在進行中、前置項目沒完成時上鎖、擱置收在專案底部。
 // - 詳情抽屜與新增項目抽屜(從專案標題列的「+ 新增」進來會預選該專案)。
 // 假節點的回合:說明裡寫〔測試執行:毫秒〕會停在執行中這麼久再完成;〔測試出錯〕會直接出錯(項目變成卡住)。
@@ -62,8 +62,12 @@
     await until('i1 已指派給小白', async () => { const x = await item(i1.id); return x?.assigneeId === A.id && (x.status === 'assigned' || x.status === 'doing' || x.status === 'review'); }, 8000);
     ok(true, '從畫面指派成功');
 
-    // 做完 → 待驗收
-    await until('i1 待驗收', async () => (await item(i1.id))?.status === 'review', 30000);
+    // 回合結束 → 維持進行中、等回報(白板 #178);按卡片上的「標成待驗收」→ 待驗收
+    await until('i1 回合結束、等回報', async () => { const x = await item(i1.id); return x?.status === 'doing' && x.awaitingReport !== undefined; }, 30000);
+    const markBtn = await until('卡片顯示「標成待驗收」', async () => btn(card('.bd-side', i1.id), '標成待驗收'), 5000);
+    ok(card('.bd-side', i1.id).textContent.includes('等回報'), '回合結束的卡片標示「等回報」', card('.bd-side', i1.id).textContent);
+    markBtn.click();
+    await until('i1 待驗收', async () => (await item(i1.id))?.status === 'review', 8000);
     await until('卡片顯示驗收按鈕', async () => btn(card('.bd-side', i1.id), '✓ 驗收'), 5000);
     ok(/白板●2/.test(document.querySelector('.bd-tab-board').textContent.replace(/\s/g, '')), '分頁上的等你處理筆數變成 2(待驗收 + 卡住)', document.querySelector('.bd-tab-board').textContent);
     ok(card('.bd-side', i1.id).textContent.includes('回報:'), '待驗收卡片顯示回報', card('.bd-side', i1.id).textContent);
@@ -111,7 +115,9 @@
     key(input2, 'Enter');
     await until('退回後重新派出', async () => { const x = await item(i1.id); return x && (x.status === 'assigned' || x.status === 'doing') && x.lastReport.startsWith('退回意見'); }, 8000);
     ok(true, '送出退回:項目回到承辦節點');
-    await until('退回後再次待驗收', async () => (await item(i1.id))?.status === 'review', 30000);
+    await until('退回後回合結束、等回報', async () => { const x = await item(i1.id); return x?.status === 'doing' && x.awaitingReport !== undefined; }, 30000);
+    await window.nexus.boardSetStatus(i1.id, 'review');
+    await until('退回後再次待驗收', async () => (await item(i1.id))?.status === 'review', 8000);
     const fc1b = await until('待驗收卡片', async () => full.querySelector(`[data-col="review"] [data-item="${i1.id}"]`), 5000);
     btn(fc1b, '✓ 驗收').click();
     await until('驗收完成', async () => (await item(i1.id))?.status === 'done', 8000);

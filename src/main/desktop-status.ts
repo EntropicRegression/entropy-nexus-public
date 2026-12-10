@@ -44,7 +44,8 @@ export function desktopStatus(agents: AgentInfo[], items: BoardItem[], now: numb
     error: count(a => a.state === 'error' || a.state === 'lost'),
     states: top.slice(0, MAX_STATES).map(a => (STATES.has(a.state) ? a.state : 'unknown')),
   };
-  // 和 shared/board.ts 的 needsUser 一致:提議只算提議;總管建議只算還在待辦的
+  // 和 shared/board.ts 的 needsUser 一致:提議只算提議;總管建議只算還在待辦的。
+  // 例外:回合結束後太久沒回報(白板 #178)沒有列入;格式依 project hoshimi 的〈nexus-唯讀端點規格〉,要加欄位得先和那邊對齊
   const board = {
     review: n(i => i.status === 'review'),
     stuck: n(i => i.status === 'stuck'),

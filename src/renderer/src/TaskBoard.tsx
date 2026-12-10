@@ -98,8 +98,14 @@ const PRIO_MARK: Record<BoardPriority, string> = { high: '▲', mid: '●', low:
 function statusText(item: BoardItem): string {
   if (item.proposal) return '提議';
   if (item.suggestion) return '總管建議待派出';
-  return item.status === 'assigned' ? '已指派 · 排隊中' : BOARD_STATUS_LABEL[item.status];
+  if (item.status === 'assigned') return '已指派 · 排隊中';
+  // 回合結束、等承辦節點回報完成(白板 #178)
+  if (item.status === 'doing' && item.awaitingReport !== undefined) return item.reportOverdue ? '進行中 · 太久沒回報' : '進行中 · 等回報';
+  return BOARD_STATUS_LABEL[item.status];
 }
+
+/** 手動標成待驗收的說明(白板 #178)。 */
+const MARK_REVIEW_HINT = '承辦節點沒回報完成(忘了或已經不在)時,確認做完了就手動轉成待驗收;承辦節點的回合還在執行時不能標';
 
 /** 誰的名字(紀錄裡的人):使用者、總管、節點。 */
 const whoName = (a: BoardActor) => (a.kind === 'user' ? '使用者' : a.name || (a.kind === 'chief' ? '總管' : '節點'));
@@ -112,8 +118,8 @@ function chiefTag(item: BoardItem): string {
   return '';
 }
 
-/** 可以由使用者指派(或改派)的狀態:src/main/board.ts 的 assign 不接受完成與進行中。 */
-const canAssign = (i: BoardItem) => !i.proposal && (i.status === 'todo' || i.status === 'stuck' || i.status === 'assigned' || i.status === 'shelved');
+/** 可以由使用者指派(或改派)的狀態:src/main/board.ts 的 assign 不接受完成與進行中(回合已結束、等回報的進行中可以,白板 #178)。 */
+const canAssign = (i: BoardItem) => !i.proposal && (i.status === 'todo' || i.status === 'stuck' || i.status === 'assigned' || i.status === 'shelved' || (i.status === 'doing' && i.awaitingReport !== undefined));
 
 /** 六角形頭像:外框是後台色,右下角圓點是即時狀態。 */
 export function Hex({ name, backend, state, size = 22, title }: { name: string; backend?: string; state?: string; size?: number; title?: string }) {
@@ -269,6 +275,7 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
             <button onClick={stop(() => void run(() => window.nexus.boardSetStatus(item.id, 'todo')))} title="取消排隊中的交辦,退回待辦">取消指派</button>
           </>}
           {item.status === 'stuck' && <button onClick={stop(() => void run(() => window.nexus.boardSetStatus(item.id, 'shelved')))} title="先擱置,之後可以恢復成待辦">擱置</button>}
+          {item.status === 'doing' && item.awaitingReport !== undefined && <button onClick={stop(() => void run(() => window.nexus.boardSetStatus(item.id, 'review')))} title={MARK_REVIEW_HINT}>標成待驗收</button>}
           {item.status === 'shelved' && <button onClick={stop(() => void run(() => window.nexus.boardSetStatus(item.id, 'todo')))} title="恢復成待辦">恢復待辦</button>}
         </div>
       )}
@@ -644,7 +651,8 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
   const dirty = title.replace(/\s+/g, ' ').trim() !== item.title || body.replace(/\r\n?/g, '\n').trim() !== item.body;
   const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } };
   const save = () => { if (dirty) void run(() => window.nexus.boardUpdate(item.id, { title, body })); };
-  const doing = item.status === 'doing';
+  // 回合已經結束、只是在等回報的(白板 #178)可以擱置、改派或刪除;承辦節點還在跑時主行程會擋
+  const doing = item.status === 'doing' && item.awaitingReport === undefined;
   return (
     <aside className={`bd-drawer st-${item.status} ${item.proposal ? 'proposal' : item.suggestion ? 'suggest' : ''}`} role="dialog" aria-label={`白板項目 #${item.seq}`}>
       <div className="bd-drawer-head">
@@ -712,6 +720,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
           ? <button className="ghost bd-del" onClick={() => void run(async () => { await window.nexus.boardRemove(item.id); ctl.setDrawer(null); })}>再按一次確認刪除</button>
           : <button className="ghost bd-del" disabled={doing} onClick={() => setConfirmDel(true)} title={doing ? '進行中的項目要先在節點的對話中斷' : '刪除(紀錄保留)'}>刪除</button>}
         <span className="spacer" />
+        {(item.status === 'doing' || item.status === 'stuck') && item.assigneeId && !item.proposal && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'review'))} title={MARK_REVIEW_HINT}>標成待驗收</button>}
         {item.status !== 'done' && item.status !== 'review' && !item.proposal && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'done'))} title="不經驗收,直接標成完成">標成完成</button>}
         {item.status === 'review' && <button className="bd-ok" onClick={() => void run(() => window.nexus.boardAccept(item.id))}>✓ 驗收</button>}
         {(item.status === 'review' || item.status === 'done') && item.assigneeId && mode !== 'reject' && <button className="bd-no" onClick={() => setMode('reject')}>{item.status === 'done' ? '✕ 退回重做' : '✕ 退回'}</button>}
