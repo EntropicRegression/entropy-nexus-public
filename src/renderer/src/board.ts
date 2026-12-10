@@ -1,10 +1,13 @@
 import 'pixi.js/unsafe-eval';
-import { Application, Circle, Container, Graphics, Matrix, Text, Texture } from 'pixi.js';
+import { Application, Circle, Container, Graphics, Matrix, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, STATE_ZONE, type AgentInfo, type AgentState, type LinkInfo, type MeetingView, type Zone } from '../../shared/types';
 import { BACKEND_COLOR, COLOR, MEETING_COLOR, STATE_COLOR, ZONE_COLOR, ZONE_TITLE } from './theme';
 import { HEADER_COMPACT, MIN_ZOOM, ZONES, centerOf, planBoard, slotAt, type BoardPlan, type Rect } from './board-layout';
+import { dropOrder, moveToFront, orderAgents, sameOrder, topOrder } from '../../shared/node-order';
 
 const FONT = '"Segoe UI", "Microsoft JhengHei", sans-serif';
+/** 按下節點後移動超過這麼多像素才算拖動(白板 #180),否則照常是點擊。 */
+const DRAG_THRESHOLD = 6;
 
 /** 協作連線畫在面板上的一段:從呼叫者(或主持人)到一個目標;端點被收進「+N」小標記時 toBadge 為 true。 */
 export interface LinkSegment { to: string; x1: number; y1: number; x2: number; y2: number; fromBadge: boolean; toBadge: boolean; speaking: boolean; r1: number; r2: number }
@@ -82,8 +85,10 @@ class NodeView {
   hidden = false;
   /** 正在參加會議(主持人或參與者):卡片保留但淡化,標示「開會中」(任務清單 2-7)。 */
   inMeeting = false;
+  /** 正在被拖動(白板 #180):直接跟著游標,不做滑動動畫。 */
+  dragging = false;
 
-  constructor(readonly id: string, onTap: (id: string) => void, onHover: (id: string | null) => void) {
+  constructor(readonly id: string, onTap: (id: string) => void, onHover: (id: string | null) => void, onDown?: (id: string, e: FederatedPointerEvent) => void) {
     this.name.anchor.set(0.5, 0);
     this.readout.anchor.set(0.5, 0);
     this.name.y = 30;
@@ -97,6 +102,7 @@ class NodeView {
     this.root.on('pointertap', e => { e.stopPropagation(); onTap(id); });
     this.root.on('pointerover', () => onHover(id));
     this.root.on('pointerout', () => onHover(null));
+    if (onDown) this.root.on('pointerdown', e => onDown(id, e));
   }
 
   /** 設定(或拿掉)頭像;下一次 apply 會重畫。 */
@@ -185,8 +191,11 @@ class NodeView {
     const k = 1 - Math.exp(-dt / 160);
     const target = this.scale;
     this.root.scale.set(this.root.scale.x + (target - this.root.scale.x) * k);
-    this.root.x += (this.tx - this.root.x) * k;
-    this.root.y += (this.ty - this.root.y) * k;
+    if (this.dragging) this.root.position.set(this.tx, this.ty);
+    else {
+      this.root.x += (this.tx - this.root.x) * k;
+      this.root.y += (this.ty - this.root.y) * k;
+    }
 
     // 醒目的閃爍只留給待授權;其他狀態保持低調
     let alpha = 1;
@@ -445,8 +454,20 @@ export class BoardScene {
   private addChief = new Container();
   private addChiefZoom = 1;
   private addChiefHover = false;
+  /** 節點的排列順序(白板 #180,最上層節點的 id;src/shared/node-order.ts)。 */
+  private order: string[] = [];
+  /** 可以拖動調換待命區的順序(完整權限才有)。 */
+  private canReorder = false;
+  /** 拖動中的節點:按下的位置、節點中心和游標的差距、是否已經超過門檻開始拖、預覽中排在待命區的第幾格。 */
+  private drag: { id: string; sx: number; sy: number; dx: number; dy: number; active: boolean; index: number; x: number; y: number } | null = null;
+  /** 剛拖完:放開時接著發生的點擊(選取節點、點空白處)不算。 */
+  private suppressTap = false;
+  /** 上一次排版時待命區的節點(拖動預覽中是預覽的順序),放開時依它算出新順序。 */
+  private standbyList: AgentInfo[] = [];
+  /** 送去存、還沒收到主行程推送回來的順序(依送出先後)。連續拖兩次時,第一次的推送不會把畫面暫時改回去。 */
+  private sent: string[][] = [];
 
-  constructor(private onSelect: (id: string | null) => void, private onHover: (hover: { id: string; x: number; y: number } | null) => void = () => {}, private onAddChief: () => void = () => {}, private onMore: (more: BoardMore | null) => void = () => {}, private onRoom: (meetingId: string) => void = () => {}) {}
+  constructor(private onSelect: (id: string | null) => void, private onHover: (hover: { id: string; x: number; y: number } | null) => void = () => {}, private onAddChief: () => void = () => {}, private onMore: (more: BoardMore | null) => void = () => {}, private onRoom: (meetingId: string) => void = () => {}, private onReorder: (ids: string[]) => void = () => {}) {}
 
   /** 總管區塊裡的「+」六角形:按下去開啟新增(或指定)總管節點。 */
   private buildAddChief(): void {
@@ -493,7 +514,14 @@ export class BoardScene {
       this.app.stage.addChild(more.root);
     }
     this.app.stage.eventMode = 'static';
-    this.app.stage.on('pointertap', () => { this.closeMore(); this.onSelect(null); });
+    this.app.stage.on('pointertap', () => { if (this.suppressTap) return; this.closeMore(); this.onSelect(null); });
+    // 拖動調換待命區的順序(白板 #180):按下時由節點開始,移動、放開、按 Esc、視窗失去焦點都在這裡處理
+    this.app.stage.on('pointerdown', () => { if (!this.drag) this.suppressTap = false; });
+    this.app.stage.on('globalpointermove', e => this.dragMove(e));
+    this.app.stage.on('pointerup', () => this.endDrag(true));
+    this.app.stage.on('pointerupoutside', () => this.endDrag(true));
+    window.addEventListener('keydown', this.onDragKey, true);
+    window.addEventListener('blur', this.onDragBlur);
     this.app.renderer.on('resize', () => this.layout());
     // 對話視窗開關時面板的高度會變;視窗大小沒變,所以要自己偵測容器尺寸
     this.observer = new ResizeObserver(() => { if (this.ready) this.app.resize(); });
@@ -539,6 +567,10 @@ export class BoardScene {
       hiddenRooms: () => ZONES.map(z => ({ zone: z, ids: this.hiddenRooms.get(z) ?? [] })).filter(x => x.ids.length > 0),
       // 和在面板上點會議室相同
       tapRoom: (id: string) => { if (!this.rooms.has(id)) return false; this.onRoom(id); return true; },
+      // 節點順序(白板 #180):目前的最上層節點順序、待命區由左到右的節點、拖動中的狀態
+      order: () => topOrder(this.agents, this.order),
+      standby: () => this.standbyList.map(a => a.id),
+      dragging: () => (this.drag ? { id: this.drag.id, active: this.drag.active, index: this.drag.index } : null),
     };
   }
 
@@ -657,6 +689,8 @@ export class BoardScene {
 
   destroy(): void {
     this.observer?.disconnect();
+    window.removeEventListener('keydown', this.onDragKey, true);
+    window.removeEventListener('blur', this.onDragBlur);
     if (this.ready) this.app.destroy(true, { children: true });
     this.ready = false;
   }
@@ -698,7 +732,7 @@ export class BoardScene {
     for (const a of agents) {
       let view = this.nodes.get(a.id);
       if (!view) {
-        const created = new NodeView(a.id, id => this.onSelect(id), id => this.setHover(id));
+        const created = new NodeView(a.id, id => { if (!this.suppressTap) this.onSelect(id); }, id => { if (!this.drag?.active) this.setHover(id); }, (id, e) => this.startDrag(id, e));
         view = created;
         this.nodes.set(a.id, view);
         this.nodeLayer.addChild(view.root);
@@ -709,6 +743,137 @@ export class BoardScene {
     for (const a of agents) this.nodes.get(a.id)!.apply(a, a.id === selectedId);
     this.place();
   }
+
+  /**
+   * 設定節點的排列順序。主行程推送的順序如果是較早送出、已經被後來的拖動取代的,略過(畫面維持最新的);
+   * force:存不進去時改回主行程的順序,不管還有沒有送出中的。
+   */
+  setOrder(order: string[], force = false): void {
+    if (force) this.sent = [];
+    else {
+      const at = this.sent.findIndex(s => sameOrder(s, order));
+      if (at >= 0) { this.sent.splice(0, at + 1); if (this.sent.length) return; }
+    }
+    if (sameOrder(order, this.order)) return;
+    this.order = [...order];
+    if (this.ready) this.place();
+  }
+
+  /** 目前畫面上的最上層節點順序(含還沒存好的)。 */
+  currentOrder(): string[] {
+    return topOrder(this.agents, this.order);
+  }
+
+  /** 把節點移到最前面(「另外 N 個」清單的按鈕)。 */
+  moveToFront(id: string): void {
+    const all = this.currentOrder();
+    this.commitOrder(moveToFront(all, id), all);
+  }
+
+  /** 套用新順序並交給主行程存起來;和原本一樣就不送。 */
+  private commitOrder(next: string[], prev: string[]): void {
+    if (sameOrder(next, prev)) return;
+    this.order = next;
+    this.sent.push(next);
+    this.onReorder(next);
+    if (this.ready) this.place();
+  }
+
+  /** 開關拖動調換順序(完整權限才開);關掉時取消進行中的拖動。 */
+  setReorder(on: boolean): void {
+    this.canReorder = on;
+    if (!on) this.endDrag(false);
+  }
+
+  // ---- 拖動調換待命區的順序(白板 #180) ----
+
+  /** 按下待命區看得到的最上層節點(左鍵或觸控):先記下來,移動超過門檻才算開始拖。 */
+  private startDrag(id: string, e: FederatedPointerEvent): void {
+    this.suppressTap = false;
+    // 還沒開始拖的舊記錄(放開的事件遺失,例如 pointercancel)直接換掉,不讓它卡住
+    if (this.drag && !this.drag.active) this.drag = null;
+    if (!this.canReorder || this.drag || e.button !== 0) return;
+    const a = this.agents.find(x => x.id === id);
+    const view = this.nodes.get(id);
+    if (!a || a.parentId || !view || view.hidden || !this.standbyList.some(x => x.id === id)) return;
+    this.drag = { id, sx: e.global.x, sy: e.global.y, dx: view.root.x - e.global.x, dy: view.root.y - e.global.y, active: false, index: -1, x: e.global.x, y: e.global.y };
+  }
+
+  private dragMove(e: FederatedPointerEvent): void {
+    const d = this.drag;
+    if (!d) return;
+    // 滑鼠按鍵已經放開(放開的事件沒收到):取消
+    if (e.pointerType === 'mouse' && e.buttons === 0) { this.endDrag(false); return; }
+    d.x = e.global.x;
+    d.y = e.global.y;
+    const view = this.nodes.get(d.id);
+    if (!view) { this.endDrag(false); return; }
+    if (!d.active) {
+      if (Math.hypot(d.x - d.sx, d.y - d.sy) < DRAG_THRESHOLD) return;
+      d.active = true;
+      d.index = this.standbyList.findIndex(x => x.id === d.id);
+      view.dragging = true;
+      // 拖動中的節點畫在最上層
+      this.nodeLayer.addChild(view.root);
+      this.setHover(null);
+      this.closeMore();
+      // 游標一直在被拖的節點上:改它自己的游標樣式(Pixi 會依滑過的物件設定游標)
+      view.root.cursor = 'grabbing';
+    }
+    view.tx = d.x + d.dx;
+    view.ty = d.y + d.dy;
+    const next = this.dropIndex(view.tx, view.ty);
+    if (next >= 0 && next !== d.index) { d.index = next; this.place(); }
+  }
+
+  /** 拖動中的節點離哪一格最近(只算看得到的格子);待命區沒有格子可放時回傳 -1。 */
+  private dropIndex(x: number, y: number): number {
+    const p = this.plan?.zones.standby;
+    if (!p || p.collapsed || p.shown <= 0) return -1;
+    const total = p.shown + (p.hidden ? 1 : 0);
+    const n = Math.min(p.shown, this.standbyList.length);
+    let best = -1, dist = Infinity;
+    for (let i = 0; i < n; i++) {
+      const s = slotAt(p, i, total);
+      const k = Math.hypot(s.x - x, s.y - y);
+      if (k < dist) { dist = k; best = i; }
+    }
+    return best;
+  }
+
+  /** 放開(commit)或取消拖動。放開的位置在待命區裡才改順序;改了就先套用在畫面上,再交給主行程存起來。 */
+  private endDrag(commit: boolean): void {
+    const d = this.drag;
+    if (!d) return;
+    this.clearDrag();
+    if (!d.active) return;
+    const r = this.plan?.zones.standby.rect;
+    const inside = !!r && d.x >= r.x && d.x <= r.x + r.w && d.y >= r.y && d.y <= r.y + r.h;
+    const all = this.currentOrder();
+    const next = commit && inside && this.standbyList.some(a => a.id === d.id) ? dropOrder(all, this.standbyList, d.id) : all;
+    if (!sameOrder(next, all)) this.commitOrder(next, all);
+    else if (this.ready) this.place();
+    // 游標還停在節點上:資訊卡照常出現(移開時 checkHover 會收起來)
+    if (this.ready && this.nodes.has(d.id)) this.setHover(d.id);
+  }
+
+  /** 結束拖動的狀態(不改順序):節點回到格位、游標還原;已經開始拖的,接著發生的點擊不算。 */
+  private clearDrag(): void {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    const view = this.nodes.get(d.id);
+    if (view) { view.dragging = false; view.root.cursor = 'pointer'; }
+    if (d.active) this.suppressTap = true;
+  }
+
+  private onDragKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || !this.drag?.active) return;
+    e.stopPropagation();
+    this.endDrag(false);
+  };
+
+  private onDragBlur = (): void => { this.endDrag(false); };
 
   /** 打開或關掉某個區塊的「另外 N 個」清單。 */
   private toggleMore(z: Zone): void {
@@ -820,16 +985,29 @@ export class BoardScene {
     const { width: w, height: h } = this.app.screen;
     if (w < 80 || h < 60) return;
     const byZone = new Map<Zone, AgentInfo[]>(ZONES.map(z => [z, []]));
-    // 子節點排在呼叫它的節點後面
-    const rootTime = (a: AgentInfo) => this.agents.find(x => x.id === a.parentId)?.createdAt ?? a.createdAt;
-    const ordered = [...this.agents].sort((p, q) => rootTime(p) - rootTime(q) || Number(Boolean(p.parentId)) - Number(Boolean(q.parentId)) || p.createdAt - q.createdAt);
+    // 依使用者排的順序(白板 #180;沒排過的依建立時間),子節點排在呼叫它的節點後面
+    const ordered = orderAgents(this.agents, this.order);
     const chief = this.agents.find(a => a.id === this.chiefId && !a.parentId);
     for (const a of ordered) byZone.get(a === chief ? 'chief' : STATE_ZONE[a.state])!.push(a);
+    // 拖動預覽:被拖的節點放在預覽的位置;它已經不在待命區(狀態變了)就取消拖動
+    const standby = byZone.get('standby')!;
+    const d = this.drag;
+    if (d?.active) {
+      const from = standby.findIndex(a => a.id === d.id);
+      if (from < 0) this.clearDrag();
+      else if (d.index >= 0 && d.index !== from) {
+        const [moved] = standby.splice(from, 1);
+        standby.splice(Math.min(d.index, standby.length), 0, moved);
+      }
+    }
+    this.standbyList = standby;
     const count = (z: Zone) => byZone.get(z)!.length;
     // 會議室排在執行區的最前面(先佔格子,不會被收進「另外 N 個」)
     const rooms = [...this.rooms.values()];
     const plan = planBoard(w, h, { planning: count('planning'), active: count('active') + rooms.length, chief: count('chief'), standby: count('standby'), auth: count('auth'), fault: count('fault') });
     this.plan = plan;
+    // 拖動中視窗縮小到待命區收合或只剩一格:沒有地方可放,取消拖動
+    if (this.drag?.active && (plan.zones.standby.collapsed || plan.zones.standby.shown <= 0)) { this.clearDrag(); this.place(); return; }
     for (const z of ZONES) {
       const p = plan.zones[z];
       const list = byZone.get(z)!;
@@ -881,11 +1059,14 @@ export class BoardScene {
         continue;
       }
       // 選取中的節點如果排在會被收起來的位置,把它換到最後一個看得到的格子(那一格不能是會議室的)
-      if (p.hidden && p.shown > roomCount && sel >= p.shown) slots.splice(p.shown - 1, 0, ...slots.splice(sel, 1));
+      // 拖動中的待命區不換:放開的位置要和預覽的格子一致
+      if (p.hidden && p.shown > roomCount && sel >= p.shown && !(z === 'standby' && this.drag?.active)) slots.splice(p.shown - 1, 0, ...slots.splice(sel, 1));
       const total = p.shown + (p.hidden ? 1 : 0);
       slots.forEach((x, i) => {
         const view = x.view;
         if (!view) return;
+        // 拖動中的節點跟著游標,不放進格位
+        if (view instanceof NodeView && view.dragging) { view.hidden = false; return; }
         view.hidden = i >= p.shown;
         if (view.hidden) return;
         const s = slotAt(p, i, total);

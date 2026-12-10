@@ -80,6 +80,8 @@ const RPC: Record<string, Rule> = {
   // 只有完整角色能用,而且只是讀取或太頻繁,不寫紀錄
   remoteStatus: ADMIN_QUIET, remoteAudit: ADMIN_QUIET, observeStatus: ADMIN_QUIET, getPersona: ADMIN_QUIET, oldSessions: ADMIN_QUIET, getAgyAllow: ADMIN_QUIET,
   findMemoryArchive: ADMIN_QUIET,
+  // 主面板節點順序(白板 #180):只限完整權限;只是版面,不記進操作紀錄
+  nodeOrder: ADMIN_QUIET,
   inspectDir: ADMIN_QUIET, termAttach: ADMIN_QUIET, termWrite: ADMIN_QUIET, termResize: ADMIN_QUIET,
 };
 
@@ -171,7 +173,7 @@ export const filterDispatches = (list: DispatchEntry[], see: (id: string) => boo
 export const filterMeetings = (list: MeetingView[], see: (id: string) => boolean): MeetingView[] => list.filter(m => see(m.hostId) && m.participants.every(p => see(p.id)));
 
 /** 狀態快照只留這支裝置看得到的節點;非完整角色不提供外部觀察節點與立繪資料夾的位置。 */
-export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Partial<Pick<Snapshot, 'events' | 'observed' | 'portraitsDir' | 'dashboard' | 'links' | 'dispatches' | 'meetings' | 'call'>>>(s: T, access: RemoteAccess, rootOf: (id: string) => string | null): T {
+export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Partial<Pick<Snapshot, 'events' | 'observed' | 'portraitsDir' | 'dashboard' | 'links' | 'dispatches' | 'meetings' | 'call' | 'nodeOrder'>>>(s: T, access: RemoteAccess, rootOf: (id: string) => string | null): T {
   if (access.role === 'full') return s;
   const see = (id: string) => visible(access, rootOf(id));
   const out = { ...s, agents: s.agents.filter(a => see(a.id)), tasks: s.tasks.filter(t => see(t.agentId)) };
@@ -181,6 +183,8 @@ export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Pa
   if (s.links) out.links = filterLinks(s.links, see);
   if (s.dispatches) out.dispatches = filterDispatches(s.dispatches, see);
   if (s.meetings) out.meetings = filterMeetings(s.meetings, see);
+  // 節點順序(白板 #180):只留看得到的節點
+  if (s.nodeOrder) out.nodeOrder = s.nodeOrder.filter(see);
   if ('observed' in s) out.observed = [];
   if ('portraitsDir' in s) out.portraitsDir = '';
   // 通話:看得到接聽的節點(總管)才給
@@ -210,6 +214,7 @@ export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: strin
   if (u.meetings) out.meetings = filterMeetings(u.meetings, see);
   if (u.maxActive !== undefined) out.maxActive = u.maxActive;
   if (u.quotaStop !== undefined) out.quotaStop = u.quotaStop;
+  if (u.nodeOrder) out.nodeOrder = u.nodeOrder.filter(see);
   if (u.autopilot !== undefined) out.autopilot = u.autopilot;
   // 總管換了:看得到新總管才給 id;解除或換成看不到的節點時送 null(手機的撥號按鈕才會收起來)
   if (u.chiefId !== undefined) out.chiefId = u.chiefId && see(u.chiefId) ? u.chiefId : null;

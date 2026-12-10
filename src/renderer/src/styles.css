@@ -404,6 +404,11 @@ button.mute { font-size: 12px; }
 .bm-row.s-error, .bm-row.s-lost { border-left-color: var(--bad); }
 .bm-row.s-sleeping { opacity: 0.6; }
 .bm-row i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+/* 「另外 N 個」清單的一列:節點按鈕加右邊的「移到最前面」(白板 #180) */
+.bm-item { display: flex; align-items: stretch; gap: 2px; }
+.bm-item .bm-row { flex: 1; min-width: 0; }
+.bm-front { flex: none; width: 26px; padding: 0; font-size: 13px; color: var(--dim); border: 1px solid transparent; }
+.bm-front:hover { color: var(--text); border-color: var(--line); background: rgba(63, 216, 230, 0.1); }
 .bm-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bm-state { flex: none; max-width: 45%; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 對話視窗向上展開到佔滿面板;輸入框展開成多行編輯 */
