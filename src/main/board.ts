@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentInfo, TaskFrom, TaskInfo, Update } from '../shared/types';
 import {
-  AUTO_DISPATCH_DEFAULT_KEY, AUTO_DISPATCH_MIGRATED_KEY, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
+  AUTO_DISPATCH_DEFAULT_KEY, AUTO_DISPATCH_MIGRATED_KEY, BOARD_STATUS_LABEL, DEFAULT_PROJECT, REPORT_WAIT_MS, autoDispatchOn, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
   BODY_MAX, TITLE_MAX,
   type BoardActor, type BoardItem, type BoardMember, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../shared/board';
@@ -38,12 +38,20 @@ export interface BoardDeps {
    * 沒喚醒時也寫進最新回報(卡片上看得到原因)。節點沒在休眠時回傳 null。
    */
   autoWake?(agentId: string, actor: BoardActor): { woke: boolean; text: string } | null;
+  /** 系統通知使用者(回合結束後太久沒回報,使用者管理的專案用;白板 #178)。 */
+  notifyUser?(title: string, body: string): void;
+  /** 等回報多久才通知(毫秒),預設 REPORT_WAIT_MS;測試用。 */
+  reportWaitMs?: number;
   now?(): number;
 }
 
 const USER: BoardActor = { kind: 'user', name: '使用者' };
 /** 解鎖後自動派出用的身分(白板 #135):不記成觸發它的使用者或總管,也就不算進總管的重派次數。 */
 const AUTO: BoardActor = { kind: 'system', name: '白板自動派出' };
+/** 回合結束後太久沒回報的提醒(白板 #178)。 */
+const WATCH: BoardActor = { kind: 'system', name: '白板' };
+/** 承辦節點正在跑回合(這時候不算「沒回報」,等它跑完再看)。 */
+const RUNNING = new Set(['planning', 'working', 'awaiting']);
 /** 節點傳了預定承辦節點或自動派出時的錯誤(設定它們等於派工,節點不能派工)。 */
 const NODE_NO_AUTO = '一般節點不能設定預定承辦節點(planned_node)或解鎖後自動派出(auto_dispatch):這等於派工,請由使用者或總管設定';
 const hasAutoFields = (x: Record<string, unknown>) => x.plannedAssigneeId !== undefined || x.autoDispatch !== undefined;
@@ -105,6 +113,8 @@ export class BoardService {
   private put(item: BoardItem): BoardItem {
     // 總管建議只對待辦或卡住的項目有意義:狀態變了(完成、擱置、派出、開工……)就清掉,免得一直算在「等你處理」裡
     if (item.suggestion && item.status !== 'todo' && item.status !== 'stuck') item = { ...item, suggestion: undefined };
+    // 等回報的記號只對進行中的項目有意義(回報完成、卡住、被改狀態就清掉)
+    if (item.status !== 'doing' && (item.awaitingReport !== undefined || item.reportOverdue !== undefined)) item = { ...item, awaitingReport: undefined, reportOverdue: undefined };
     const prev = this.items.get(item.id);
     this.items.set(item.id, item);
     this.d.save(item);
@@ -158,6 +168,8 @@ export class BoardService {
     for (const i of [...this.items.values()]) {
       if (i.deleted) continue;
       if (i.status === 'doing') {
+        // 回合已經結束、只是在等承辦節點回報(白板 #178):不是被中斷的回合,不要再處理一次
+        if (i.awaitingReport !== undefined) continue;
         const id = i.taskIds[i.taskIds.length - 1];
         const t = id ? this.d.task(id) : undefined;
         if (t && t.endedAt === null) continue;
@@ -285,7 +297,7 @@ export class BoardService {
   assign(id: string, agentId: string, actor: BoardActor = USER, opts: { reject?: string; auto?: { prereqs: BoardItem[] } } = {}): BoardItem {
     const item = this.must(id);
     if (item.status === 'done' && !opts.reject) throw new Error('這個項目已經完成了');
-    if (item.status === 'doing') throw new Error('這個項目正在進行中,等它結束或先擱置再改派');
+    if (item.status === 'doing' && !this.idleDoing(item)) throw new Error('這個項目正在進行中,等它結束或先擱置再改派');
     if (item.proposal) throw new Error('這個項目還是提議,要先上白板才能派出');
     const blocked = blockedBy(item, this.list());
     if (blocked.length) throw new Error(`要先完成前置項目:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`);
@@ -389,12 +401,13 @@ export class BoardService {
     return this.assign(id, item.assigneeId, actor, { reject: text });
   }
 
-  /** 使用者手動改狀態:擱置、恢復成待辦、直接標成完成。 */
+  /** 使用者手動改狀態:擱置、恢復成待辦、直接標成完成,或把進行中、卡住的項目標成待驗收。 */
   setStatus(id: string, status: BoardStatus, actor: BoardActor = USER): BoardItem {
     const item = this.must(id);
+    if (status === 'review') return this.markReview(item, actor);
     if (!['todo', 'shelved', 'done'].includes(status)) throw new Error('這個狀態只能由流程自動變更');
     if (item.status === status) return item;
-    if (item.status === 'doing' && status !== 'done') throw new Error('項目正在進行中,請先在節點的對話中斷再改狀態');
+    if (item.status === 'doing' && status !== 'done' && !this.idleDoing(item)) throw new Error('項目正在進行中,請先在節點的對話中斷再改狀態');
     const cleared = this.dropQueued(item);
     const kind = status === 'shelved' ? 'shelved' : status === 'todo' ? 'restored' : 'status';
     const out = this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind, text: `改成${BOARD_STATUS_LABEL[status]}` }, { status, ...(status === 'todo' ? { assigneeId: null, assigneeName: '' } : {}) }));
@@ -403,10 +416,68 @@ export class BoardService {
     return out;
   }
 
+  /**
+   * 手動標成待驗收(白板 #178):承辦節點沒回報完成(忘了、已經不在了)時,由使用者或總管(共同管理)判斷可以驗收了。
+   * 只限進行中或卡住、而且承辦節點的回合已經結束的項目。
+   */
+  private markReview(item: BoardItem, actor: BoardActor): BoardItem {
+    if (item.status === 'review') return item;
+    this.checkMarkReview(item);
+    const text = `${actorName(actor)}手動標成待驗收`;
+    // 承辦節點沒留下任何回報時,卡片上的「回報」寫明是手動標的
+    return this.put(withLog(item, { ts: this.now(), actor, kind: 'review', text }, { status: 'review', lastReport: item.lastReport || `${text}(承辦節點沒有回報)` }));
+  }
+
+  /** 能不能手動標成待驗收;不行時丟出原因。 */
+  private checkMarkReview(item: BoardItem): void {
+    if (item.proposal) throw new Error('這個項目還是提議,不能標成待驗收');
+    if (item.status !== 'doing' && item.status !== 'stuck') throw new Error(`只有進行中或卡住的項目可以標成待驗收(目前是「${BOARD_STATUS_LABEL[item.status]}」)`);
+    if (!item.assigneeId) throw new Error('這個項目沒有承辦節點,請直接標成完成');
+    if (this.turnRunning(item)) throw new Error('承辦節點的回合還在執行,等它結束再標成待驗收');
+  }
+
+  /** 承辦節點還在跑回合:這個項目最後一個任務沒結束,或承辦節點正在執行(例如使用者在對話裡接著叫它做)。 */
+  private turnRunning(item: BoardItem): boolean {
+    const lastTask = item.taskIds[item.taskIds.length - 1];
+    if (lastTask && this.d.task(lastTask)?.endedAt === null) return true;
+    const a = item.assigneeId ? this.d.agents().find(x => x.id === item.assigneeId) : undefined;
+    return !!a && RUNNING.has(a.state);
+  }
+
+  /** 回合已經結束、只是在等承辦節點回報的進行中項目(白板 #178):沒有回合在跑,可以像卡住的項目一樣擱置、改派或刪除。 */
+  private idleDoing(item: BoardItem): boolean {
+    return item.status === 'doing' && item.awaitingReport !== undefined && !this.turnRunning(item);
+  }
+
+  /**
+   * 回合結束後太久沒回報(白板 #178):承辦節點回合結束超過 REPORT_WAIT_MS、還沒用 board_act 回報,而且現在沒在跑回合,
+   * 就標記一次並通知(總管走白板通知;使用者管理的專案另外發系統通知)。只通知、不自動追問節點。由 index.ts 定時呼叫。
+   */
+  checkOverdue(): void {
+    const now = this.now();
+    const wait = this.d.reportWaitMs ?? REPORT_WAIT_MS;
+    const agents = new Map(this.d.agents().map(a => [a.id, a]));
+    for (const i of [...this.items.values()]) {
+      if (i.deleted || i.status !== 'doing' || i.awaitingReport === undefined || i.reportOverdue !== undefined) continue;
+      if (now - i.awaitingReport < wait) continue;
+      // 暫停中的專案不通知(總管也收不到);恢復後再檢查
+      if (this.settingsOf(i.projectId).paused) continue;
+      const a = i.assigneeId ? agents.get(i.assigneeId) : undefined;
+      if (a && RUNNING.has(a.state)) continue;
+      const mins = Math.round((now - i.awaitingReport) / 60000);
+      const who = i.assigneeName || '承辦節點';
+      const text = `${who}的回合結束已經 ${mins} 分鐘,還沒回報完成或進度(可能還有背景工作在跑)。可以去問它,或確認做完後手動標成待驗收。`;
+      this.put(withLog(i, { ts: now, actor: WATCH, kind: 'status', text }, { reportOverdue: now }));
+      if (this.settingsOf(i.projectId).mode !== 'shared') {
+        try { this.d.notifyUser?.(`白板 #${i.seq} 等回報`, `「${i.title}」:${text}`); } catch { /* 通知失敗不影響白板 */ }
+      }
+    }
+  }
+
   /** 刪除:只標記,紀錄保留;佇列裡還沒送出的交辦一併取消。 */
   remove(id: string, actor: BoardActor = USER): void {
     const item = this.must(id);
-    if (item.status === 'doing') throw new Error('項目正在進行中,請先在節點的對話中斷再刪除');
+    if (item.status === 'doing' && !this.idleDoing(item)) throw new Error('項目正在進行中,請先在節點的對話中斷再刪除');
     const cleared = this.dropQueued(item);
     this.put(withLog({ ...item, ...cleared }, { ts: this.now(), actor, kind: 'deleted', text: '刪除' }, { deleted: true }));
   }
@@ -575,8 +646,14 @@ export class BoardService {
   async chiefUpdate(id: string, patch: Record<string, unknown>, chief: BoardActor): Promise<BoardItem> {
     const item = this.must(id);
     if (this.ensureOpen(item.projectId).mode !== 'shared') throw new Error('使用者管理時只能建議,不能改項目');
-    if (patch.status !== undefined && patch.status !== 'shelved' && patch.status !== 'todo') throw new Error('update 的 status 只能是 shelved(擱置)或 todo(恢復待辦);完成請用 accept');
-    if (patch.status !== undefined && item.status === 'doing') throw new Error('項目正在進行中,不能改狀態');
+    if (patch.status !== undefined && patch.status !== 'shelved' && patch.status !== 'todo' && patch.status !== 'review') throw new Error('update 的 status 只能是 shelved(擱置)、todo(恢復待辦)或 review(承辦節點沒回報時手動標成待驗收);完成請用 accept');
+    if (patch.status === 'review') {
+      // 先確認能標,再改內容(不能標時整筆都不動)
+      if (item.status !== 'review') this.checkMarkReview(item);
+      if (patch.title !== undefined || patch.body !== undefined || patch.priority !== undefined) this.update(id, { title: patch.title, body: patch.body, priority: patch.priority }, chief);
+      return this.markReview(this.must(id), chief);
+    }
+    if (patch.status !== undefined && item.status === 'doing' && !this.idleDoing(item)) throw new Error('項目正在進行中,不能改狀態');
     // 還是提議的項目(白板 #6):status=todo 就讓它上白板(共同管理時總管可以自己轉正);提議不能擱置
     if (item.proposal && patch.status === 'shelved') throw new Error('這個項目還是提議,不能擱置;用 status=todo 讓它上白板,或請使用者婉拒');
     await this.ensurePlannedMember(item.projectId, patch);
@@ -586,7 +663,7 @@ export class BoardService {
     return out;
   }
 
-  /** 承辦節點回報:進行中補充進度、卡住、完成(變成待驗收)。只有手上那筆的承辦節點可以回報。 */
+  /** 承辦節點回報:進行中補充進度、卡住、完成(變成待驗收;回合結束不會自動變,白板 #178)。只有手上那筆的承辦節點可以回報。 */
   report(id: string, node: BoardActor, status: string, note: string): BoardItem {
     const item = this.must(id);
     if (!node.id || item.assigneeId !== node.id) throw new Error('只有這個項目的承辦節點可以回報');
@@ -602,7 +679,9 @@ export class BoardService {
       const cleared = item.status === 'assigned' ? this.dropQueued(item) : {};
       return this.put(withLog({ ...item, ...cleared }, { ts, actor: node, kind: 'stuck', text }, { status: 'stuck', lastReport: text }));
     }
-    return this.put(withLog(item, { ts, actor: node, kind: 'reported', text }, { lastReport: text }));
+    // 回合結束後補充進度:重新開始等回報的計時(還在做,就再等一段時間)
+    const waiting = item.status === 'doing' && item.awaitingReport !== undefined ? { awaitingReport: ts, reportOverdue: undefined } : {};
+    return this.put(withLog(item, { ts, actor: node, kind: 'reported', text }, { lastReport: text, ...waiting }));
   }
 
   // ---- core 通知 ----
@@ -616,7 +695,7 @@ export class BoardService {
     if (next !== item) this.put(next);
   }
 
-  /** 任務結束:正常完成 → 待驗收(附回覆摘要);出錯、失聯、中斷 → 卡住。 */
+  /** 任務結束:正常結束 → 維持進行中、等承辦節點回報完成(白板 #178);出錯、失聯、中斷 → 卡住。 */
   taskEnded(task: TaskInfo, summary: string | null): void {
     const itemId = task.from?.board?.itemId;
     const item = itemId ? this.items.get(itemId) : undefined;

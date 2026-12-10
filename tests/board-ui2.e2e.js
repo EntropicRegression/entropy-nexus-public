@@ -10,6 +10,9 @@
   const ok = (cond, what, extra = '') => { if (!cond) bad++; log(cond ? '通過' : '不符', what + (cond || !extra ? '' : ` → ${String(extra).slice(0, 300)}`)); };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const until = async (what, fn, timeout = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(150); } throw new Error(`等不到:${what}`); };
+  // 白板 #178:回合結束只會變成「進行中 · 等回報」(假節點不會用 board_act 回報完成);要待驗收就手動標
+  const ended = async (what, id) => until(what, async () => { const i = (await window.nexus.boardState()).items.find(x => x.id === id); return i?.status === 'doing' && i.awaitingReport !== undefined; }, 30000);
+  const markReview = async (what, id) => { await ended(`${what}:回合結束`, id); await window.nexus.boardSetStatus(id, 'review'); };
   // 先等開啟動畫(大白板、抽屜約 0.2 秒)跑完再截圖
   const shot = async name => { await wait(400); document.title = `SHOT:${name}`; await wait(900); document.title = 'Entropy Nexus'; await wait(100); };
   const btn = (root, text) => root && [...root.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text));
@@ -121,7 +124,8 @@
     const tagged = await until('總管派小標', async () => full.querySelector(`[data-item="${K.id}"] .bd-chief-tag`), 5000).catch(() => null);
     ok(tagged?.textContent === '總管派', '共同管理時總管直接派出,卡片有「總管派」');
     await shot('board2-shared');
-    await until('K 待驗收', async () => (await item(K.id)).status === 'review', 30000);
+    await markReview('K', K.id);
+    await until('K 待驗收', async () => (await item(K.id)).status === 'review', 5000);
     await T('chiefAccept', { ...chief, id: K.id });
     await until('K 完成', async () => (await item(K.id)).status === 'done', 5000);
     sec().querySelector('.bd-col-strip')?.click();
@@ -211,9 +215,9 @@
     await window.nexus.boardAssign(W1.id, D.id);
     const w1 = await item(W1.id);
     ok(w1.log.some(l => /已自動喚醒/.test(l.text)), '派給休眠節點:項目紀錄寫「已自動喚醒」', JSON.stringify(w1.log.map(l => l.text)));
-    await until('Thalia 醒來開工', async () => { const i = await item(W1.id); return i.status === 'doing' || i.status === 'review'; });
+    await until('Thalia 醒來開工', async () => { const i = await item(W1.id); return i.status === 'doing'; });
     ok(true, '休眠節點醒來後自動開工');
-    await until('W1 結束', async () => (await item(W1.id)).status === 'review', 30000);
+    await ended('W1 結束', W1.id);
     await until('Thalia 待命(W1 後)', async () => (await agentOf(D.id))?.state === 'idle');
     await window.nexus.updateAgent(D.id, { sleepLock: true });
     ok((await agentOf(D.id))?.sleepLock === true, '節點設定可以鎖定休眠');
@@ -253,13 +257,14 @@
     ok(!!hint, '抽屜提示最後一個前置項目完成時自動派給 Calliope', hint);
     await shot('board2-auto-dispatch');
     await window.nexus.boardAssign(UA.id, C.id);
-    await until('UA 待驗收', async () => (await item(UA.id)).status === 'review', 30000);
+    await markReview('UA', UA.id);
+    await until('UA 待驗收', async () => (await item(UA.id)).status === 'review', 5000);
     ok((await item(UB.id)).status === 'todo', '前置項目還沒驗收時下游不派');
     await window.nexus.boardAccept(UA.id);
     const ub = await until('UB 自動派出', async () => { const i = await item(UB.id); return i.status !== 'todo' ? i : null; }, 5000);
     ok(ub.assigneeId === C.id && (ub.status === 'assigned' || ub.status === 'doing' || ub.status === 'review'), '驗收前置項目後下游自動派給 Calliope', JSON.stringify({ status: ub.status, who: ub.assigneeName }));
     ok(ub.log.some(l => l.kind === 'assigned' && /自動派出給 Calliope/.test(l.text) && /解鎖後自動派出/.test(l.text)), '紀錄標明是自動派出', JSON.stringify(ub.log.map(l => l.text)));
-    await until('UB 結束', async () => (await item(UB.id)).status === 'review', 30000);
+    await ended('UB 結束', UB.id);
 
     await window.nexus.interrupt(A.id).catch(() => {});
     await window.nexus.interrupt(B.id).catch(() => {});

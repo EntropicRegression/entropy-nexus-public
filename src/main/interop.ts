@@ -357,7 +357,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'board_act',
-    description: '在總任務白板上做事。action:create(新增項目;其他節點可以直接發布到自己所屬的專案,總管在共同管理的專案直接上白板、使用者管理時則是提議)、assign(總管分派;使用者管理時變成「總管建議」等使用者按派出)、update(修改標題、說明、優先度或改成 shelved/todo:總管只限共同管理;其他節點只能改自己發布或自己承辦的,擱置/恢復只限自己發布的)、accept / reject(總管驗收或退回,只限共同管理)、report(承辦節點回報自己手上的項目:progress 補充進度、stuck 卡住、done 完成)、notify_user(總管用系統通知回報使用者,不會念出來)。項目用 item 指定白板編號(例如 "#12")。',
+    description: '在總任務白板上做事。action:create(新增項目;其他節點可以直接發布到自己所屬的專案,總管在共同管理的專案直接上白板、使用者管理時則是提議)、assign(總管分派;使用者管理時變成「總管建議」等使用者按派出)、update(修改標題、說明、優先度或改成 shelved/todo:總管只限共同管理;其他節點只能改自己發布或自己承辦的,擱置/恢復只限自己發布的;總管在共同管理的專案還可以用 status=review 把承辦節點沒回報的項目手動標成待驗收)、accept / reject(總管驗收或退回,只限共同管理)、report(承辦節點回報自己手上的項目:progress 補充進度、stuck 卡住、done 完成並轉成待驗收;只結束回合不會轉成待驗收,做完一定要回報 done)、notify_user(總管用系統通知回報使用者,不會念出來)。項目用 item 指定白板編號(例如 "#12")。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -372,7 +372,7 @@ const TOOL_DEFS = [
         auto_dispatch: { type: 'boolean', description: 'create / update 用,只限總管:解鎖後自動派出。最後一個前置項目完成時自動派給 planned_node;只在共同管理、沒暫停、未達上限的專案生效,不能派時原因寫進項目紀錄。預設關閉。' },
         node: { type: 'string', description: 'assign 用:要派給哪個節點(名稱或 id)。' },
         reason: { type: 'string', description: 'assign 用:為什麼派給這個節點(會顯示給使用者看)。' },
-        status: { type: 'string', description: 'report 用:progress、stuck 或 done;update 用:shelved(擱置)或 todo(恢復待辦)。' },
+        status: { type: 'string', description: 'report 用:progress、stuck 或 done;update 用:shelved(擱置)、todo(恢復待辦),總管另可用 review(手動標成待驗收)。' },
         note: { type: 'string', description: 'report / reject 用:回報內容或退回意見。' },
         text: { type: 'string', description: 'notify_user 用:要回報使用者的內容(500 字內)。' },
       },

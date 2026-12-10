@@ -585,8 +585,15 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       changed: (prev, next) => { chiefNotifier?.onChange(prev, next); desktopStatusWriter?.request(); },
       // 派給休眠節點時自動喚醒(白板 #128):使用者派的一律喚醒;總管(或節點)派的才看「總管可以喚醒/休眠節點」這個設定
       autoWake: (agentId, actor) => c.autoWakeForBoard(agentId, { byChief: actor.kind !== 'user', chiefPower: s.getSetting('board:chiefPower') !== '0' }),
+      // 回合結束後太久沒回報(白板 #178):使用者管理的專案發系統通知(boardNotify 在下面定義,呼叫時已經有了)
+      notifyUser: (title, body) => boardNotify(title, body),
+      ...(Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) > 0 ? { reportWaitMs: Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) } : {}),
     });
     core.attachBoard(boardSvc);
+    {
+      const bs = boardSvc;
+      setInterval(() => { try { bs.checkOverdue(); } catch (e) { console.error('白板等回報檢查失敗', e); } }, Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) > 0 ? 1000 : 60_000);
+    }
     // 桌面狀態檔:寫在主控台資料夾,節點或白板變化時節流更新,關閉主控台時刪掉
     {
       const bs = boardSvc;

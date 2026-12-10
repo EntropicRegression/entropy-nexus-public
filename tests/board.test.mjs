@@ -71,7 +71,7 @@ test('分派:排進節點的佇列(from.board、帶專案)、狀態已指派;指
   assert.equal(queued.length, 1);
   assert.deepEqual(queued[0].from.board, { itemId: a.id });
   assert.equal(queued[0].from.project.id, 'c:/p/anima');
-  assert.ok(queued[0].text.includes('#1') && queued[0].text.includes('補立繪遮罩') && queued[0].text.includes('邊緣羽化要自然') && queued[0].text.includes('回覆最後'));
+  assert.ok(queued[0].text.includes('#1') && queued[0].text.includes('補立繪遮罩') && queued[0].text.includes('邊緣羽化要自然') && queued[0].text.includes('status: done'));
   assert.deepEqual(x.queued, { agentId: 'a1', queuedId: 'q1' });
   assert.throws(() => svc.assign(a.id, 'nobody'), /節點/);
 });
@@ -85,7 +85,7 @@ test('前置項目沒完成時不能分派', async () => {
   assert.equal(svc.assign(b.id, 'a1').status, 'assigned');
 });
 
-test('任務開工 → 進行中;正常結束 → 待驗收(附摘要);驗收 → 完成', async () => {
+test('任務開工 → 進行中;正常結束 → 維持進行中、等承辦節點回報(白板 #178);回報完成 → 待驗收;驗收 → 完成', async () => {
   const { svc } = rig();
   const a = await svc.create({ projectId: 'c:/p/anima', title: '補立繪遮罩' });
   svc.assign(a.id, 'a1');
@@ -95,8 +95,12 @@ test('任務開工 → 進行中;正常結束 → 待驗收(附摘要);驗收 �
   assert.equal(x.status, 'doing'); assert.deepEqual(x.taskIds, ['t1']); assert.equal(x.queued, undefined);
   svc.taskEnded({ ...t, status: 'done' }, '已修正羽化並附截圖');
   x = svc.get(a.id);
-  assert.equal(x.status, 'review'); assert.equal(x.lastReport, '已修正羽化並附截圖');
-  assert.throws(() => svc.setStatus(a.id, 'review'), /自動/);
+  assert.equal(x.status, 'doing', '回合結束不等於做完'); assert.equal(x.lastReport, '已修正羽化並附截圖');
+  assert.equal(typeof x.awaitingReport, 'number'); assert.equal(x.log.at(-1).kind, 'reported');
+  assert.throws(() => svc.accept(a.id), /待驗收/);
+  x = svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '羽化修好了,附截圖');
+  assert.equal(x.status, 'review'); assert.equal(x.lastReport, '羽化修好了,附截圖');
+  assert.equal(x.awaitingReport, undefined, '轉成待驗收就清掉等回報的記號');
   assert.equal(svc.accept(a.id).status, 'done');
   assert.throws(() => svc.accept(a.id), /待驗收/);
 });
@@ -127,6 +131,7 @@ test('退回:意見必填,重新排進承辦節點的佇列並附上意見', asy
   svc.assign(a.id, 'a1');
   const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
   svc.taskStarted(t); svc.taskEnded({ ...t, status: 'done' }, '好了');
+  svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '好了');
   assert.throws(() => svc.reject(a.id, '  '), /意見/);
   const x = svc.reject(a.id, '圖層順序還是反的');
   assert.equal(x.status, 'assigned');
@@ -190,7 +195,7 @@ test('重開主控台的核對:進行中但任務已結束 → 卡住;已指派�
   assert.equal(r.svc.get(c.id).status, 'assigned', '佇列還在的維持已指派');
 });
 
-test('失聯被標成卡住、同一個任務之後正常完成 → 待驗收;卡住時又出錯不覆蓋', async () => {
+test('失聯被標成卡住、同一個任務之後正常結束 → 回到進行中等回報;卡住時又出錯不覆蓋', async () => {
   const { svc } = rig();
   const a = await svc.create({ projectId: 'c:/p/anima', title: '很久的工作' });
   svc.assign(a.id, 'a1');
@@ -201,8 +206,9 @@ test('失聯被標成卡住、同一個任務之後正常完成 → 待驗收;�
   svc.taskEnded({ ...t, status: 'failed', note: '又錯' }, null);
   assert.ok(svc.get(a.id).lastReport.includes('失聯'), '卡住時再出錯不覆蓋');
   svc.taskEnded({ ...t, status: 'done' }, '其實做完了');
-  assert.equal(svc.get(a.id).status, 'review');
+  assert.equal(svc.get(a.id).status, 'doing');
   assert.equal(svc.get(a.id).lastReport, '其實做完了');
+  assert.ok(svc.get(a.id).awaitingReport !== undefined);
 });
 
 test('已指派時直接標成完成:取消佇列,之後那筆就算開工也不會把項目翻回進行中', async () => {
@@ -279,6 +285,173 @@ test('派給休眠節點:呼叫自動喚醒並寫進紀錄;沒喚醒時寫進最
   assert.equal(svc.assign(d.id, 'a2').status, 'assigned');
 });
 
+// ---- 白板 #178:完成由承辦節點明確回報;回合結束後太久沒回報只通知;手動標成待驗收 ----
+/** 派給 a1、開工、回合正常結束(沒回報完成)。 */
+function endTurn(svc, id, tid = 't1') {
+  svc.assign(id, 'a1');
+  const t = task({ id: tid, from: { id: 'board', name: '白板', board: { itemId: id } } });
+  svc.taskStarted(t);
+  svc.taskEnded({ ...t, status: 'done' }, '先做到這裡');
+  return t;
+}
+
+test('回合結束後太久沒回報:承辦節點沒在跑回合才標記一次;使用者管理的專案發系統通知(白板 #178)', async () => {
+  let clock = 1000;
+  const notes = [];
+  const r = rig({ now: () => clock, reportWaitMs: 60_000, notifyUser: (t, b) => notes.push({ t, b }) });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '背景工作' });
+  endTurn(r.svc, a.id);
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(a.id).reportOverdue, undefined, '還沒到時間');
+  clock += 60_000;
+  r.agents[0].state = 'working';
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(a.id).reportOverdue, undefined, '承辦節點正在跑回合時先不算');
+  r.agents[0].state = 'idle';
+  r.svc.checkOverdue();
+  const x = r.svc.get(a.id);
+  assert.equal(x.status, 'doing'); assert.equal(x.reportOverdue, clock);
+  assert.ok(x.log.at(-1).text.includes('還沒回報'));
+  assert.ok(B.needsUser(x), '算在等你處理');
+  assert.equal(notes.length, 1); assert.ok(notes[0].t.includes(`#${x.seq}`));
+  r.svc.checkOverdue();
+  assert.equal(notes.length, 1, '只通知一次');
+  assert.equal(r.queued.length, 1, '不會自動追問節點(佇列裡只有原本的交辦)');
+});
+
+test('回合結束後補充進度:重新開始等回報的計時;回報完成或卡住就清掉記號', async () => {
+  let clock = 1000;
+  const r = rig({ now: () => clock, reportWaitMs: 60_000 });
+  const IM = { kind: 'node', id: 'a1', name: 'Imare' };
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '背景工作' });
+  endTurn(r.svc, a.id);
+  clock += 50_000;
+  assert.equal(r.svc.report(a.id, IM, 'progress', '背景子代理還在跑').awaitingReport, clock);
+  clock += 50_000;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(a.id).reportOverdue, undefined, '從補充進度起算');
+  clock += 20_000;
+  r.svc.checkOverdue();
+  assert.ok(r.svc.get(a.id).reportOverdue);
+  const y = r.svc.report(a.id, IM, 'done', '全部做完');
+  assert.equal(y.status, 'review'); assert.equal(y.awaitingReport, undefined); assert.equal(y.reportOverdue, undefined);
+  // 沒回合結束過的進度回報不會開始計時
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  r.svc.assign(b.id, 'a1');
+  r.svc.taskStarted(task({ id: 't9', from: { id: 'board', name: '白板', board: { itemId: b.id } } }));
+  assert.equal(r.svc.report(b.id, IM, 'progress', '開始做').awaitingReport, undefined);
+});
+
+test('共同管理時太久沒回報只通知總管(不發系統通知)', async () => {
+  let clock = 1000;
+  const notes = [];
+  const r = rig({ now: () => clock, reportWaitMs: 1000, notifyUser: (t, b) => notes.push(t) });
+  await r.svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  endTurn(r.svc, a.id);
+  clock += 5000;
+  r.svc.checkOverdue();
+  assert.ok(r.svc.get(a.id).reportOverdue);
+  assert.equal(notes.length, 0);
+});
+
+test('手動標成待驗收:使用者可以標進行中或卡住的項目;回合還在跑、其他狀態不行(白板 #178)', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  assert.throws(() => r.svc.setStatus(a.id, 'review'), /進行中或卡住/);
+  r.svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  r.tasks.set('t1', { ...t, endedAt: null });
+  r.svc.taskStarted(t);
+  assert.throws(() => r.svc.setStatus(a.id, 'review'), /還在執行/);
+  r.tasks.set('t1', { ...t, status: 'done', endedAt: 5 });
+  r.svc.taskEnded({ ...t, status: 'done' }, '摘要');
+  const x = r.svc.setStatus(a.id, 'review');
+  assert.equal(x.status, 'review'); assert.equal(x.log.at(-1).kind, 'review'); assert.ok(x.log.at(-1).text.includes('使用者手動'));
+  assert.equal(x.awaitingReport, undefined);
+  assert.equal(r.svc.accept(a.id).status, 'done');
+  // 卡住的也可以
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  r.svc.assign(b.id, 'a1');
+  const t2 = task({ id: 't2', from: { id: 'board', name: '白板', board: { itemId: b.id } } });
+  r.svc.taskStarted(t2);
+  r.svc.taskEnded({ ...t2, status: 'failed', note: '失聯' }, null);
+  assert.equal(r.svc.setStatus(b.id, 'review').status, 'review');
+});
+
+test('總管用 update status=review 手動標成待驗收:只限共同管理;一般節點不行', async () => {
+  const r = rig();
+  const CHIEF = { kind: 'chief', id: 'c0', name: 'Hestia' };
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  endTurn(r.svc, a.id);
+  await assert.rejects(r.svc.chiefUpdate(a.id, { status: 'review' }, CHIEF), /使用者管理/);
+  await r.svc.setProject('c:/p/anima', { mode: 'shared' });
+  const x = await r.svc.chiefUpdate(a.id, { status: 'review' }, CHIEF);
+  assert.equal(x.status, 'review'); assert.equal(x.log.at(-1).actor.kind, 'chief');
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' }, { kind: 'node', id: 'a1', name: 'Imare' });
+  await assert.rejects(r.svc.nodeUpdate(b.id, { status: 'review' }, { kind: 'node', id: 'a1', name: 'Imare' }), /shelved/);
+});
+
+test('等回報的項目:重開主控台不再處理;沒有回合在跑時可以擱置、改派、刪除;承辦節點在跑時不能標待驗收', async () => {
+  let clock = 1000;
+  const r = rig({ now: () => clock, reportWaitMs: 1000 });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  endTurn(r.svc, a.id);
+  clock += 5000;
+  r.svc.checkOverdue();
+  const before = r.svc.get(a.id);
+  assert.ok(before.reportOverdue);
+  // 任務紀錄已經不在(只載入最近的任務):重開時不能被當成中斷的回合
+  r.svc.reconcile();
+  assert.deepEqual(r.svc.get(a.id), before, '重開主控台不動等回報的項目');
+  // 承辦節點正在跑別的回合:不能標待驗收、不能擱置
+  r.agents[0].state = 'working';
+  assert.throws(() => r.svc.setStatus(a.id, 'review'), /還在執行/);
+  assert.throws(() => r.svc.setStatus(a.id, 'shelved'), /進行中/);
+  r.agents[0].state = 'idle';
+  assert.equal(r.svc.setStatus(a.id, 'shelved').status, 'shelved');
+  // 改派
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  endTurn(r.svc, b.id, 't2');
+  assert.equal(r.svc.assign(b.id, 'a2').assigneeName, 'Hagemi');
+  // 刪除
+  const c = await r.svc.create({ projectId: 'c:/p/anima', title: 'z' });
+  endTurn(r.svc, c.id, 't3');
+  r.svc.remove(c.id);
+  assert.equal(r.svc.get(c.id), undefined);
+});
+
+test('承辦節點自己回報卡住後回合正常結束:卡住不被蓋掉;暫停的專案不標逾時', async () => {
+  let clock = 1000;
+  const r = rig({ now: () => clock, reportWaitMs: 1000 });
+  const IM = { kind: 'node', id: 'a1', name: 'Imare' };
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'x' });
+  r.svc.assign(a.id, 'a1');
+  const t = task({ from: { id: 'board', name: '白板', board: { itemId: a.id } } });
+  r.svc.taskStarted(t);
+  r.svc.report(a.id, IM, 'stuck', '缺權限');
+  r.svc.taskEnded({ ...t, status: 'done' }, '回合摘要');
+  assert.equal(r.svc.get(a.id).status, 'stuck'); assert.equal(r.svc.get(a.id).lastReport, '缺權限');
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  endTurn(r.svc, b.id, 't2');
+  await r.svc.setProject('c:/p/anima', { paused: true });
+  clock += 5000;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(b.id).reportOverdue, undefined);
+  await r.svc.setProject('c:/p/anima', { paused: false });
+  r.svc.checkOverdue();
+  assert.ok(r.svc.get(b.id).reportOverdue);
+});
+
+test('總管 update status=review 不能標時,同時傳的內容修改也不套用', async () => {
+  const r = rig();
+  const CHIEF = { kind: 'chief', id: 'c0', name: 'Hestia' };
+  await r.svc.setProject('c:/p/anima', { mode: 'shared' });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '原標題' });
+  await assert.rejects(r.svc.chiefUpdate(a.id, { status: 'review', title: '新標題' }, CHIEF), /進行中或卡住/);
+  assert.equal(r.svc.get(a.id).title, '原標題');
+});
+
 // ---- 白板 #135:前置項目完成 → 自動派出下游 ----
 /** 把項目做到待驗收(派給 a1、開工、正常結束附回報)。 */
 function toReview(svc, id, report, tid) {
@@ -286,6 +459,7 @@ function toReview(svc, id, report, tid) {
   const t = task({ id: tid, from: { id: 'board', name: '白板', board: { itemId: id } } });
   svc.taskStarted(t);
   svc.taskEnded({ ...t, status: 'done' }, report);
+  svc.report(id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', report);
 }
 
 test('解鎖後自動派出:共同管理時最後一個前置項目驗收完成就派給預定承辦節點,指令附前置項目的回報(白板 #135)', async () => {

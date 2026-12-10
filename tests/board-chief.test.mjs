@@ -99,6 +99,7 @@ test('驗收、退回、修改:共同管理時總管可以,使用者管理時不
   r.svc.assign(a.id, 'a1');
   r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
   r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+  r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '好了');
   assert.throws(() => r.svc.chiefAccept(a.id, CHIEF), /使用者管理/);
   await assert.rejects(r.svc.chiefUpdate(a.id, { priority: 'high' }, CHIEF), /使用者管理/);
   await shared(r);
@@ -279,6 +280,7 @@ test('總管退回:只限共同管理的待驗收項目,也算重派次數;使�
   const finish = (tid) => {
     r.svc.taskStarted({ id: tid, agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
     r.svc.taskEnded({ id: tid, agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+    r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '好了');
   };
   await r.svc.chiefAssign(a.id, 'a1', '', CHIEF); finish('t1');
   await r.svc.chiefReject(a.id, '再修', CHIEF); finish('t2');
@@ -302,6 +304,7 @@ test('總管分派:只能派給專案成員;只能派待辦或卡住的(待驗�
   r.svc.assign(b.id, 'a1');
   r.svc.taskStarted({ id: 'tb', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: b.id } } });
   r.svc.taskEnded({ id: 'tb', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: b.id } } }, '好了');
+  r.svc.report(b.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '好了');
   await assert.rejects(r.svc.chiefAssign(b.id, 'a2', '', CHIEF), /待驗收/);
 });
 
@@ -449,6 +452,24 @@ test('精簡通知:待驗收與卡住走快路徑(合併計時器提前),一般�
   assert.ok(q.sent.at(-1).includes('卡住') && q.sent.at(-1).includes('缺權限'));
 });
 
+test('回合結束後太久沒回報(白板 #178):精簡通知下照樣通知總管、走快路徑;回合結束本身(純進度)不通知', () => {
+  const q = quietRig();
+  const ended = q.item('i1', 1, { awaitingReport: 1, lastReport: '摘要', log: [{ actor: { kind: 'node' }, kind: 'started', text: '' }, { actor: { kind: 'node' }, kind: 'reported', text: '回合結束,等承辦節點用 board_act 回報完成' }] });
+  q.n.onChange(q.item('i1', 1), ended);
+  assert.equal(q.live().length, 0, '回合結束不叫醒總管');
+  const overdue = { ...ended, reportOverdue: 2, log: [...ended.log, { actor: { kind: 'system', name: '白板' }, kind: 'status', text: 'Imare的回合結束已經 30 分鐘,還沒回報' }] };
+  q.n.onChange(ended, overdue);
+  assert.equal(q.live()[0].ms, URGENT_DELAY_MS);
+  q.fire();
+  assert.ok(q.sent[0].includes('#1') && q.sent[0].includes('太久沒回報') && q.sent[0].includes('status=review'));
+  // 補充進度清掉記號,之後再逾時要照常通知(不被「已送過」略過)
+  const progressed = { ...overdue, reportOverdue: undefined, log: [...overdue.log, { actor: { kind: 'node' }, kind: 'reported', text: '還在跑' }] };
+  q.n.onChange(overdue, progressed);
+  q.n.onChange(progressed, { ...progressed, reportOverdue: 3, log: [...progressed.log, { actor: { kind: 'system', name: '白板' }, kind: 'status', text: '又太久沒回報' }] });
+  q.fire();
+  assert.equal(q.sent.length, 2, '第二次逾時照常通知');
+});
+
 test('精簡通知:同一項目、同一狀態、同一段說明已送過就不再列;內容變了照送', () => {
   const q = quietRig();
   q.toReview('i1', 1, '好了');
@@ -592,6 +613,7 @@ test('白板 #6:驗收失敗時說明目前狀態,已完成的寫出是誰、什
   r.svc.assign(a.id, 'a1');
   r.svc.taskStarted({ id: 't1', agentId: 'a1', agentName: 'Imare', from: { board: { itemId: a.id } } });
   r.svc.taskEnded({ id: 't1', agentId: 'a1', agentName: 'Imare', status: 'done', from: { board: { itemId: a.id } } }, '好了');
+  r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'done', '好了');
   r.svc.accept(a.id);
   assert.throws(() => r.svc.chiefAccept(a.id, CHIEF), /已由使用者在 .+ 驗收/);
   const b = await r.svc.create({ projectId: 'c:/p/anima', title: 'y' });
