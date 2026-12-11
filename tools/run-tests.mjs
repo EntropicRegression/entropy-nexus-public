@@ -30,6 +30,7 @@ const SUITES = [
   { name: 'project-choice', group: 'unit', min: 0.1, ...node('tests/project-choice.test.mjs') },
   { name: 'board-layout', group: 'unit', min: 0.1, ...node('tests/board-layout.test.mjs') },
   { name: 'node-order', group: 'unit', min: 0.1, ...node('tests/node-order.test.mjs') },
+  { name: 'quota-resume', group: 'unit', min: 0.1, ...node('tests/quota-resume.test.mjs') },
   { name: 'voice-summary', group: 'unit', min: 0.1, ...node('tests/voice-summary.test.mjs') },
   { name: 'agy-allow', group: 'unit', min: 0.1, ...node('tests/agy-allow.test.mjs') },
   { name: 'mcp-schema', group: 'unit', min: 0.1, ...node('tests/mcp-schema.test.mjs') },

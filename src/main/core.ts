@@ -47,6 +47,7 @@ import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 import { normalizeOrder } from '../shared/node-order';
+import { FAILED_USED, holdResetAt, isQuotaError, liveUsed, QUOTA_PAUSE_PREFIX, QuotaResume, resetFromMessage, RESUME_TEXT, resumable, waitText, type QuotaHold } from './quota-resume';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
 export interface BoardHooks {
@@ -54,6 +55,8 @@ export interface BoardHooks {
   taskEnded(task: TaskInfo, summary: string | null): void;
   queueCancelled(queuedId: string): void;
   agentRemoved(agentId: string): void;
+  /** 額度恢復後的自動接續能不能接這個白板項目(白板 #218)。 */
+  canResume?(itemId: string, taskId: string): boolean;
 }
 
 /** 執行中超過這段時間沒有任何事件就標成失聯;NEXUS_STALL_MS 可在測試時縮短。 */
@@ -153,6 +156,9 @@ export class Core {
   /** 正在自動休眠的節點(sleep 是非同步的,期間狀態還是待命,避免下一次檢查重複處理)。 */
   private idleSleeping = new Set<string>();
   private quotaStop = 0;
+  /** 額度恢復後自動繼續(白板 #218,預設關閉)。 */
+  private quotaResumeOn = false;
+  private quotaResume!: QuotaResume;
   /** 主面板節點的排列順序(白板 #180):最上層節點的 id。 */
   private nodeOrder: string[] = [];
   /** 子代理 → 子節點的對應,鍵是「父節點 id:subId」。子節點只存在記憶體,不寫進 agents 資料表。 */
@@ -276,6 +282,28 @@ export class Core {
     try { this.agyAllow = normalizeAgyAllow(JSON.parse(this.store.getSetting('agyAllow') ?? '[]')).rules; } catch { /* 設定壞了就當作沒有 */ }
     const stop = Number(this.store.getSetting('quotaStop'));
     if (Number.isInteger(stop) && stop >= 0 && stop <= 100) this.quotaStop = stop;
+    this.quotaResumeOn = this.store.getSetting('quotaResumeOn') === '1';
+    let holds: QuotaHold[] = [];
+    try { const v = JSON.parse(this.store.getSetting('quotaHolds') ?? '[]'); if (Array.isArray(v)) holds = v; } catch { /* 存壞了就當作沒有 */ }
+    this.quotaResume = new QuotaResume({
+      on: () => this.quotaResumeOn,
+      agent: id => this.agents.get(id),
+      windows: a => usageWindowsFor(a.model, this.usage.get(a.backend)?.windows ?? []),
+      usageAt: b => this.usage.get(b)?.updatedAt ?? 0,
+      threshold: () => (this.quotaStop > 0 ? this.quotaStop / 100 : FAILED_USED),
+      canStart: () => this.activeCount() < this.maxActive,
+      release: h => this.releaseQuotaHold(h),
+      changed: (list, agentId) => {
+        this.store.setSetting('quotaHolds', JSON.stringify(list));
+        const a = this.agents.get(agentId);
+        if (!a) return;
+        const h = list.find(x => x.agentId === agentId);
+        if (h) a.quotaHold = { resetsAt: h.resetsAt }; else delete a.quotaHold;
+        this.broadcast({ agent: { ...a, queued: a.queued.map(q => ({ ...q })) } });
+      },
+      note: (id, text) => this.note(id, text),
+    }, holds.filter(h => this.agents.has(h?.agentId)));
+    for (const h of this.quotaResume.list()) { const a = this.agents.get(h.agentId); if (a) a.quotaHold = { resetsAt: h.resetsAt }; }
     try { this.nodeOrder = normalizeOrder(JSON.parse(this.store.getSetting('nodeOrder') ?? '[]')); } catch { /* 設定壞了就當作沒有 */ }
     const saved = Number(this.store.getSetting('maxActive'));
     if (Number.isInteger(saved) && saved >= 1) this.maxActive = saved;
@@ -312,6 +340,7 @@ export class Core {
       maxActive: this.maxActive,
       idleSleep: this.idleSleep,
       quotaStop: this.quotaStop,
+      quotaResume: this.quotaResumeOn,
       nodeOrder: this.liveOrder(),
       tasks: [...this.tasks.values()],
       usage: [...this.usage.values()],
@@ -1079,8 +1108,13 @@ export class Core {
         if (fromQueue) {
           // 佇列送出時被擋:這筆留在佇列開頭並暫停,等使用者調整後按佇列的「繼續」
           this.requeue(agent, fromQueue);
-          if (this.pauseQueue(agent, `額度已達上限 ${this.quotaStop}%`) && source === 'desktop') this.speak({ kind: 'failed', agentId: id, agentName: agent.name, ts: Date.now(), reason: 'quota', queuePaused: true });
-          this.onAdapterEvent(id, { type: 'note', text: `${what},佇列已暫停,排隊的指令都還在。調高額度上限或等額度重置後,按佇列的「繼續」。` });
+          if (this.pauseQueue(agent, `${QUOTA_PAUSE_PREFIX} ${this.quotaStop}%`) && source === 'desktop') this.speak({ kind: 'failed', agentId: id, agentName: agent.name, ts: Date.now(), reason: 'quota', queuePaused: true });
+          const hold = agent.queuePaused?.startsWith(QUOTA_PAUSE_PREFIX) && !agent.parentId
+            ? this.quotaResume.add({ agentId: id, backend: agent.backend, kind: 'paused', resetsAt: holdResetAt(this.quotaWindows(agent), this.quotaStop / 100, Date.now()) })
+            : null;
+          this.onAdapterEvent(id, { type: 'note', text: hold
+            ? `${what},佇列已暫停,排隊的指令都還在。${waitText(hold.resetsAt)};也可以調高額度上限後按佇列的「繼續」。`
+            : `${what},佇列已暫停,排隊的指令都還在。調高額度上限或等額度重置後,按佇列的「繼續」。` });
           return;
         }
         if (origin === 'autopilot') return;
@@ -1107,6 +1141,9 @@ export class Core {
         const project = from?.project ?? await projectOf(agent.cwd).catch(() => null);
         const git = from?.project ? from.project.git : (project as { isGit?: boolean } | null)?.isGit;
         const task = this.startTask(agent, text, source, project ? { id: project.id, name: project.name, ...(typeof git === 'boolean' ? { git } : {}) } : undefined, from);
+        // 使用者自己接手(桌面或遠端送出新的一句,含排隊送出的)、或同一個白板項目重新開工:不再等額度恢復後自動繼續
+        const hold = this.quotaResume.get(id);
+        if (hold && !from?.resume && ((!from && (source === 'desktop' || source === 'remote')) || (from?.board && from.board.itemId === hold.from?.board?.itemId))) this.quotaResume.drop(id);
         if (from?.call) this.callTasks.set(from.call.callId, task.id);
         await this.captureBase(agent, task);
       } finally {
@@ -1313,6 +1350,8 @@ ${text}
 
   resumeQueue(id: string): void {
     const agent = this.agents.get(id);
+    // 使用者自己按了「繼續」:不再等額度恢復後自動繼續
+    if (agent?.quotaHold) this.quotaResume.drop(id);
     if (!agent?.queuePaused) return;
     agent.queuePaused = null;
     this.saveQueue(agent);
@@ -1397,9 +1436,56 @@ ${text}
   /** 這家後台(依節點的模型)的額度用到使用者設定的上限了沒有;到了回傳說明,沒設上限或還沒到是 null。 */
   private quotaReached(agent: AgentInfo): string | null {
     if (this.quotaStop <= 0) return null;
-    const worst = usageWindowsFor(agent.model, this.usage.get(agent.backend)?.windows ?? []).reduce<UsageWindow | null>((m, w) => (!m || w.used > m.used ? w : m), null);
-    if (!worst || worst.used * 100 < this.quotaStop) return null;
+    // 重置時間已經過了的視窗當成歸零(用量要等下一個回合才會更新,否則額度早就重置了還一直被擋)
+    const now = Date.now();
+    const worst = this.quotaWindows(agent).reduce<UsageWindow | null>((m, w) => (!m || liveUsed(w, now) > liveUsed(m, now) ? w : m), null);
+    if (!worst || liveUsed(worst, now) * 100 < this.quotaStop) return null;
     return `${BACKEND_LABEL[agent.backend]} 的${worst.group ? `「${worst.group}」` : ''}${worst.label}額度已用 ${Math.round(worst.used * 100)}%,達到你設定的上限 ${this.quotaStop}%`;
+  }
+
+  /** 和這個節點(依模型)有關的額度視窗。 */
+  private quotaWindows(agent: AgentInfo): UsageWindow[] {
+    return usageWindowsFor(agent.model, this.usage.get(agent.backend)?.windows ?? []);
+  }
+
+  /**
+   * 回合因為後台額度用完而失敗(白板 #218):設定開著、是使用者或白板交辦的頂層任務時,記下等待,額度重置後自動接著做。
+   * 接續的那個回合又因額度失敗就不再重試,留言請使用者處理。
+   */
+  private quotaFailed(agent: AgentInfo, task: TaskInfo | null, detail: string): void {
+    if (!this.quotaResumeOn || !task || agent.parentId) return;
+    const msg = [task.note, detail].filter(Boolean).join(' ');
+    if (!isQuotaError(msg)) return;
+    if (task.from?.resume) { queueMicrotask(() => this.note(agent.id, '額度恢復後自動接續的回合又因額度中斷,不再自動重試;請確認額度後手動繼續。')); return; }
+    if (!resumable(task.from, task.source ?? 'desktop')) return;
+    const now = Date.now();
+    const resetsAt = resetFromMessage(msg, now) ?? holdResetAt(this.quotaWindows(agent), FAILED_USED, now);
+    const hold = this.quotaResume.add({ agentId: agent.id, backend: agent.backend, kind: 'failed', resetsAt, ...(task.from ? { from: task.from } : {}), source: task.source ?? 'desktop', taskId: task.id });
+    if (hold) queueMicrotask(() => this.note(agent.id, `這個回合因為額度用完而中斷,${waitText(hold.resetsAt)}(可以在「?」面板關掉「額度恢復後自動繼續」)。`));
+  }
+
+  /** 等待的時間到了:解除額度上限造成的佇列暫停,或把接續的那句排到佇列最前面送出。 */
+  private releaseQuotaHold(h: QuotaHold): void {
+    const agent = this.agents.get(h.agentId);
+    if (!agent) return;
+    if (h.kind === 'paused') {
+      if (!agent.queuePaused?.startsWith(QUOTA_PAUSE_PREFIX)) return;
+      this.note(agent.id, '額度已恢復,主控台自動解除佇列暫停,排隊的指令接著送出。');
+      agent.queuePaused = null;
+      this.saveQueue(agent);
+    } else {
+      if (agent.queued.length >= MAX_QUEUED) { this.note(agent.id, '額度已恢復,但佇列已滿,沒有自動繼續;請手動處理。'); return; }
+      // 白板項目已經被改派、取消、擱置或完成:不接續
+      if (h.from?.board && !(h.taskId && this.board?.canResume?.(h.from.board.itemId, h.taskId))) { this.note(agent.id, '額度已恢復,但原本的白板項目已經改派或不在卡住狀態,沒有自動繼續。'); return; }
+      const from: TaskFrom = h.from?.board ? { ...h.from, resume: true } : { id: 'quota-resume', name: '額度恢復自動繼續', resume: true };
+      this.note(agent.id, '額度已恢復,主控台自動送出「接著剛才中斷的工作繼續」。');
+      agent.queued.unshift({ id: randomUUID(), text: RESUME_TEXT, images: [], createdAt: h.since, source: h.source ?? 'desktop', from });
+      agent.queuePaused = null;
+      this.saveQueue(agent);
+    }
+    // 休眠或失聯的節點先喚醒,醒來後佇列自動送出(使用者鎖定休眠的在 tick 就已經放棄等待)
+    if ((agent.state === 'sleeping' || agent.state === 'lost') && !agent.sleepLock) void this.wake(agent.id).catch(() => {});
+    this.schedulePump();
   }
 
   /**
@@ -1532,6 +1618,15 @@ ${text}
     this.agyAllow = r.rules;
     this.store.setSetting('agyAllow', JSON.stringify(r.rules));
     return r;
+  }
+
+  /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待。 */
+  setQuotaResume(on: boolean): void {
+    if (typeof on !== 'boolean' || on === this.quotaResumeOn) return;
+    this.quotaResumeOn = on;
+    this.store.setSetting('quotaResumeOn', on ? '1' : '0');
+    if (!on) this.quotaResume.clear();
+    this.broadcast({ quotaResume: on });
   }
 
   setQuotaStop(n: number): void {
@@ -1760,6 +1855,7 @@ ${text}
       this.store.setSetting(`usage:${agent.backend}`, JSON.stringify(u));
       this.broadcast({ usage: u });
       this.trackBudget(u);
+      try { this.quotaResume.usageUpdated(agent.backend); } catch (err) { console.error('額度恢復更新失敗', err); }
     }
     // 花費(白板 #138):有累計值的依這段 session 存下的基準取差,拿不到基準時用估算值(src/main/spend.ts)
     const settled = e.spent ? this.settleSpent(agent, e.spent) : null;
@@ -1908,7 +2004,7 @@ ${text}
   caseParticipants(task: TaskInfo): string[] {
     const ids = new Set<string>([task.agentId]);
     // 協作流程的交辦者是流程本身(flow:<流程 id>),不是節點
-    if (task.from?.id && !task.from.id.startsWith('flow:')) ids.add(task.from.id);
+    if (task.from?.id && !task.from.id.startsWith('flow:') && task.from.id !== 'quota-resume') ids.add(task.from.id);
     if (task.from?.meeting) {
       const m = this.meetings().find(x => x.ids.includes(task.agentId) && x.ids.includes(task.from!.id) && task.startedAt >= x.startedAt - 1000 && task.startedAt <= x.endedAt + 1000);
       for (const id of m?.ids ?? []) ids.add(id);
@@ -2316,7 +2412,9 @@ ${section}
               .then(() => { clearTimeout(timer); this.cases?.onTaskEnded(done); }, () => { clearTimeout(timer); this.cases?.onTaskEnded(done); });
           }
         } else if (e.state === 'error') {
-          this.speakEnd(agent, this.finishTask(agent.id, 'failed', e.detail ?? ''), 'error');
+          const failed = this.finishTask(agent.id, 'failed', e.detail ?? '');
+          this.speakEnd(agent, failed, 'error');
+          this.quotaFailed(agent, failed, e.detail ?? '');
         } else if (e.state === 'lost') {
           this.speakEnd(agent, this.finishTask(agent.id, 'failed', e.detail || '失聯', true), 'lost');
         } else if (e.state === 'sleeping') {
@@ -2399,6 +2497,7 @@ ${section}
   private watchdogTick(): void {
     const now = Date.now();
     this.idleSleepTick(now);
+    try { this.quotaResume.tick(); } catch (e) { console.error('額度恢復檢查失敗', e); }
     for (const agent of this.agents.values()) {
       if (agent.state !== 'planning' && agent.state !== 'working') continue;
       if (!this.sessions.has(agent.id)) continue;

@@ -10,6 +10,7 @@ import { ForkPanel } from './Fork';
 import { MovePanel } from './Move';
 import { MicButton } from './Voice';
 import { accumulatedChars, shouldOfferDraft } from '../../shared/memory-draft';
+import { resetLabel } from '../../shared/reset-label';
 
 type Item =
   | { kind: 'user'; seq: number; text: string }
@@ -475,6 +476,11 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
 
         {isSub ? <div className="dlg-readonly">子代理由上層節點指揮,這裡只能觀看它的進度。要下指令請到 {parentName || '上層節點'}。</div> : (
         <div className="dlg-inputwrap">
+        {a.quotaHold && (
+          <div className="queue-paused quota-hold">
+            <span>等額度恢復:{a.quotaHold.resetsAt ? `約 ${resetLabel(a.quotaHold.resetsAt)} 重置後自動繼續` : '讀不到重置時間,額度資料顯示恢復後(最晚 5 小時後試一次)自動繼續'}。自己送出下一句就不再自動繼續。</span>
+          </div>
+        )}
         {a.queued.length > 0 && (
           <div className="dlg-queue">
             {a.queuePaused && (

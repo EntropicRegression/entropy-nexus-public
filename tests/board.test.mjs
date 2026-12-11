@@ -114,7 +114,11 @@ test('任務出錯或被中斷 → 卡住;卡住的項目可以改派', async ()
   svc.taskEnded({ ...t, status: 'failed', note: '缺權重檔' }, null);
   let x = svc.get(a.id);
   assert.equal(x.status, 'stuck'); assert.ok(x.lastReport.includes('缺權重檔'));
+  // 額度恢復後的自動接續(白板 #218):只接仍被同一個任務卡住的項目
+  assert.ok(svc.canResume(a.id, t.id));
+  assert.ok(!svc.canResume(a.id, 'other'));
   assert.equal(svc.assign(a.id, 'a2').assigneeName, 'Hagemi');
+  assert.ok(!svc.canResume(a.id, t.id), '改派之後不接續');
   const t2 = task({ id: 't2', agentId: 'a2', agentName: 'Hagemi', from: { id: 'board', name: '白板', board: { itemId: a.id } } });
   svc.taskStarted(t2);
   svc.taskEnded({ ...t2, status: 'interrupted' }, null);
