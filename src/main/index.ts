@@ -246,6 +246,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     mergeWorktree: (id: string) => c.mergeWorktree(id),
     openPr: (id: string) => c.openPullRequest(id),
     quotaStop: (n: number) => c.setQuotaStop(n),
+    quotaResume: (on: boolean) => c.setQuotaResume(on === true),
     nodeOrder: (ids: unknown) => c.setNodeOrder(ids),
     setDailyBudget: (backend: Backend, percent: number | null) => c.setDailyBudget(backend, percent),
     remoteStatus: () => remoteStatus(),

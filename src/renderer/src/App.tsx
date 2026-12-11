@@ -70,6 +70,7 @@ export function App() {
   const [dispatches, setDispatches] = useState<DispatchEntry[]>([]);
   const [maxActive, setMaxActive] = useState(4);
   const [quotaStop, setQuotaStop] = useState(0);
+  const [quotaResume, setQuotaResume] = useState(false);
   const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
   // 分鐘數輸入用本地草稿:打字過程不夾限,失焦或按 Enter 才送出(核心會夾到 60 以上)
   const [idleDraft, setIdleDraft] = useState<string | null>(null);
@@ -148,6 +149,7 @@ export function App() {
       setAutopilot(s.autopilot);
       setMaxActive(s.maxActive);
       setQuotaStop(s.quotaStop);
+      setQuotaResume(!!s.quotaResume);
       if (s.idleSleep) setIdleSleep(s.idleSleep);
       setChiefId(s.chiefId ?? null);
       setNodeOrder(s.nodeOrder ?? []);
@@ -182,6 +184,7 @@ export function App() {
       }
       if (u.maxActive !== undefined) setMaxActive(u.maxActive);
       if (u.quotaStop !== undefined) setQuotaStop(u.quotaStop);
+      if (u.quotaResume !== undefined) setQuotaResume(u.quotaResume);
       if (u.idleSleep) setIdleSleep(u.idleSleep);
       if (u.task) { const t = u.task; setTasks(prev => (prev.some(x => x.id === t.id) ? prev.map(x => (x.id === t.id ? t : x)) : [...prev, t])); }
       if (u.tasks) setTasks(u.tasks);
@@ -392,6 +395,17 @@ ${c.note}` : ''}`}>
             <li>已達上限時:你直接送出的指令不會送出,對話裡顯示錯誤;排隊中的指令留在佇列並暫停,調高上限或等額度重置後,按佇列的「繼續」才會恢復。</li>
             <li>只擋新指令,已經在執行的回合不會被中斷;其他後台不受影響。</li>
           </ul>
+          <div className="remote-sub">額度恢復後自動繼續({quotaResume ? '開啟' : '關閉'})</div>
+          <p className="remote-note">開啟後,因為額度停下的節點會在額度重置後自動接著做:被額度上限暫停的佇列自動恢復;回合因為後台額度用完而中斷的,自動送一句「接著剛才中斷的工作繼續」。預設關閉。</p>
+          <ul className="help-list">
+            <li>重置時間讀自各後台回報的額度資料(或錯誤訊息);讀不到時,等額度資料更新顯示已恢復,最晚 5 小時後試一次。重置後再等 2 分鐘才動作。</li>
+            <li>只接續你自己交辦、遠端或白板交辦的任務;協作流程、會議、通話、節點互相呼叫的不接。同一家後台一次只放一個節點,並遵守同時執行上限。</li>
+            <li>接續的回合又因額度中斷就不再自動重試。你自己送出下一句、按佇列的「繼續」、鎖定休眠或關掉這個開關,都會取消等待;白板項目已經改派或不在卡住狀態時也不接續。</li>
+          </ul>
+          <label className="limit quota-resume" title="因為額度停下的節點,在額度重置後自動繼續。預設關閉。">
+            <input type="checkbox" className="quota-resume-on" checked={quotaResume} onChange={e => void window.nexus.setQuotaResume(e.target.checked)} />
+            <span>額度恢復後自動繼續</span>
+          </label>
           <div className="remote-sub">閒置休眠({idleSleep.on ? `開啟,待命超過 ${idleSleep.minutes} 分鐘` : '關閉'})</div>
           <p className="remote-note">開啟後,待命超過門檻(分鐘,至少 60)的節點自動休眠,省下常駐的行程。總管、通話或開會中、有排隊指令、等授權、有進行中的節點互相呼叫、終端機模式、被鎖定休眠的節點不會;白板派工會自動喚醒休眠的節點。預設關閉。</p>
           <label className="limit idle-sleep" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">

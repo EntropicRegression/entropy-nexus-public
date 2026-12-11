@@ -60,6 +60,7 @@ const api: NexusApi = {
   openPullRequest: id => ipcRenderer.invoke('nexus:openPr', id),
   setIdleSleep: p => ipcRenderer.invoke('nexus:idleSleep', p),
   setQuotaStop: n => ipcRenderer.invoke('nexus:quotaStop', n),
+  setQuotaResume: on => ipcRenderer.invoke('nexus:quotaResume', on),
   setNodeOrder: ids => ipcRenderer.invoke('nexus:nodeOrder', ids),
   setDailyBudget: (backend, percent) => ipcRenderer.invoke('nexus:setDailyBudget', backend, percent),
   remoteStatus: () => ipcRenderer.invoke('nexus:remoteStatus'),
