@@ -34,6 +34,8 @@ import { BoardService } from './board';
 import { ChiefNotifier } from './board-chief';
 import { DESKTOP_STATUS_FILE, DesktopStatusWriter } from './desktop-status';
 import { boardTool } from './board-tools';
+import { ScheduleService } from './schedule';
+import { scheduleTool } from './schedule-tools';
 import { needsUser, BOARD_STATUS_LABEL, type BoardProjectSettings, type BoardStatus } from '../shared/board';
 import { CallRing, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
@@ -59,6 +61,7 @@ let vault: MemoryVault | null = null;
 let cases: CaseService | null = null;
 let drafts: DraftService | null = null;
 let boardSvc: BoardService | null = null;
+let scheduleSvc: ScheduleService | null = null;
 let chiefNotifier: ChiefNotifier | null = null;
 /** 來電(白板 #83):主控台主動打給前景開著 App 的手機。 */
 let callRing: CallRing | null = null;
@@ -189,7 +192,18 @@ type Methods = Record<string, (...args: any[]) => unknown>;
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
   const board = () => { if (!boardSvc) throw new Error('白板還沒準備好'); return boardSvc; };
+  const sched = () => { if (!scheduleSvc) throw new Error('排程還沒準備好'); return scheduleSvc; };
+  const userActor = { kind: 'user' as const };
   return {
+    // 排程喚醒(白板 #179):只給主控台那台電腦的桌面畫面(遠端的方法表不給)
+    ...(source === 'desktop' ? {
+    scheduleState: () => ({ schedules: sched().list(), nodesAllowed: store?.getSetting('schedule:nodes') !== '0' }),
+    scheduleCreate: (input: { agentId?: unknown; at?: unknown; prompt?: unknown; itemId?: unknown }) => sched().create({ agentId: String(input?.agentId ?? ''), at: Number(input?.at), prompt: String(input?.prompt ?? ''), ...(typeof input?.itemId === 'string' && input.itemId ? { itemId: input.itemId } : {}), by: userActor }),
+    scheduleUpdate: (id: string, patch: { at?: unknown; prompt?: unknown }) => sched().update(String(id ?? ''), { ...(patch?.at !== undefined ? { at: Number(patch.at) } : {}), ...(typeof patch?.prompt === 'string' ? { prompt: patch.prompt } : {}) }, userActor),
+    scheduleCancel: (id: string) => sched().cancel(String(id ?? ''), userActor),
+    scheduleFire: (id: string) => sched().fireNow(String(id ?? '')),
+    scheduleNodes: (on: boolean) => { store?.setSetting('schedule:nodes', on === false ? '0' : '1'); win?.webContents.send('nexus:update', { scheduleNodes: on !== false }); },
+    } : {}),
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
     snapshot: () => ({ ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }),
     history: (id: string) => c.history(id),
@@ -595,6 +609,22 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       const bs = boardSvc;
       setInterval(() => { try { bs.checkOverdue(); } catch (e) { console.error('白板等回報檢查失敗', e); } }, Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) > 0 ? 1000 : 60_000);
     }
+    // 排程喚醒(白板 #179):到期時排進節點的佇列(休眠的先喚醒);額度到上限等額度恢復,其他原因標成未觸發交給使用者
+    {
+      const bs = boardSvc;
+      scheduleSvc = new ScheduleService({
+        load: () => s.loadSchedules(),
+        save: x => s.saveSchedule(x),
+        remove: id => s.deleteSchedule(id),
+        agent: id => c.agentById(id),
+        fire: (x, text) => c.fireSchedule(x, text, { chiefPower: s.getSetting('board:chiefPower') !== '0' }),
+        boardItem: id => { const it = bs.get(id); return it ? { seq: it.seq, title: it.title, lastReport: it.lastReport, status: it.status, deleted: it.deleted } : undefined; },
+        note: (id, text) => c.note(id, text),
+        changed: list => { win?.webContents.send('nexus:update', { schedules: list }); },
+      });
+      const ss = scheduleSvc;
+      setInterval(() => { try { ss.tick(); } catch (e) { console.error('排程檢查失敗', e); } }, Number(process.env.NEXUS_SCHEDULE_TICK_MS) > 0 ? Number(process.env.NEXUS_SCHEDULE_TICK_MS) : 30_000);
+    }
     // 桌面狀態檔:寫在主控台資料夾,節點或白板變化時節流更新,關閉主控台時刪掉
     {
       const bs = boardSvc;
@@ -713,6 +743,18 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       chiefPower: () => s.getSetting('board:chiefPower') !== '0',
     }, callerId, name, args);
     interop.caseSubmit = (callerId, args) => caseSvc.submit(callerId, args);
+    {
+      const ss = scheduleSvc!;
+      interop.scheduleTool = (callerId, args) => scheduleTool({
+        schedules: ss,
+        agents: () => c.agentList(),
+        isChief: id => c.isChief(id),
+        nodesAllowed: () => s.getSetting('schedule:nodes') !== '0',
+        chiefPower: () => s.getSetting('board:chiefPower') !== '0',
+        currentFrom: id => c.currentFrom(id),
+        findItem: key => { const k = key.replace(/^#/, ''); const it = /^\d+$/.test(k) ? bsvc.list().find(x => x.seq === Number(k)) : bsvc.get(k); return it && !it.deleted ? it.id : null; },
+      }, callerId, args);
+    }
     // 對話草稿:使用者在對話視窗按「儲存這段記憶」,請節點整理成草稿(未確認),節點用 memory_draft 提交
     drafts = new DraftService({
       vaultDir: v.dir,

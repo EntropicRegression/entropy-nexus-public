@@ -3,6 +3,7 @@ import type { AdapterEvent, AgentInfo, AuditEntry, Backend, NexusEvent, QueuedPr
 import type { DispatchEntry, MemoryEntry } from '../shared/types';
 import type { QuotaBaseline, SpendRow } from '../shared/dashboard';
 import type { BoardItem } from '../shared/board';
+import type { ScheduleItem } from '../shared/schedule';
 
 function parseJson<T>(v: unknown): T | null {
   if (typeof v !== 'string' || !v) return null;
@@ -58,6 +59,8 @@ export class Store {
       );
       -- 總任務白板的項目(docs/總任務白板規劃.md);刪除只標記,紀錄保留
       CREATE TABLE IF NOT EXISTS board_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      -- 排程喚醒(白板 #179);已觸發、取消的保留 7 天
+      CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
       -- 花費記帳(白板 #138):每段 session 上次看到的累計 token 與金額,接回時當基準
       CREATE TABLE IF NOT EXISTS session_spend (session_id TEXT PRIMARY KEY, tokens REAL, usd REAL, updated_at INTEGER NOT NULL);
       -- 總覽儀表:每天、每個後台、每個節點的花費累計
@@ -262,6 +265,21 @@ export class Store {
   saveBoardItem(item: BoardItem): void {
     this.db.prepare('INSERT INTO board_items (id, project_id, updated_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, updated_at = excluded.updated_at, data = excluded.data')
       .run(item.id, item.projectId, item.updatedAt, JSON.stringify(item));
+  }
+
+  saveSchedule(s: ScheduleItem): void {
+    this.db.prepare('INSERT INTO schedules (id, updated_at, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data').run(s.id, s.updatedAt, JSON.stringify(s));
+  }
+
+  deleteSchedule(id: string): void {
+    this.db.prepare('DELETE FROM schedules WHERE id = ?').run(id);
+  }
+
+  loadSchedules(): ScheduleItem[] {
+    const rows = this.db.prepare('SELECT data FROM schedules ORDER BY updated_at').all() as Array<{ data: string }>;
+    const out: ScheduleItem[] = [];
+    for (const r of rows) { try { out.push(JSON.parse(r.data) as ScheduleItem); } catch { /* 存壞的略過 */ } }
+    return out;
   }
 
   loadBoardItems(): BoardItem[] {

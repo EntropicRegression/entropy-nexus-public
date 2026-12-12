@@ -14,8 +14,9 @@ const aStart = shim.indexOf('Object.assign(api, {');
 const extra = [...shim.slice(aStart, shim.indexOf('window.nexus = api')).matchAll(/^\s{4}([a-zA-Z]+)[,:(]/gm)].map(m => m[1]);
 const have = new Set([...mapped, ...extra]);
 
-// 只在桌面畫面提供:協作流程(App.tsx 依 window.nexus.flowStart 是否存在決定顯示)、總任務白板(依 window.nexus.boardState 是否存在)
-const DESKTOP_ONLY = /^(flow|board)[A-Z]/;
+// 只在桌面畫面提供:協作流程(App.tsx 依 window.nexus.flowStart 是否存在決定顯示)、總任務白板(依 window.nexus.boardState 是否存在)、
+// 排程喚醒(白板 #179,依 window.nexus.scheduleState 是否存在)
+const DESKTOP_ONLY = /^(flow|board|schedule)[A-Z]|^setScheduleNodes$/;
 assert.ok(preNames.length > 50, `preload 的方法讀不到(${preNames.length})`);
 const missing = preNames.filter(n => !have.has(n) && !DESKTOP_ONLY.test(n));
 assert.deepEqual(missing, [], `瀏覽器版缺少這些方法:${missing.join(', ')}`);
@@ -37,4 +38,4 @@ assert.ok(have.has('callHangup'), '瀏覽器版缺少 callHangup');
 for (const f of ['ok: true; phase', 'reason: string', 'phase: CallPhase; reply', 'said: string | null', 'agentId: string; pendingApproval', 'stuck?: true']) assert.ok(hold.includes(f), `call-hold.ts 的回應沒有「${f}」`);
 assert.ok(/chiefId,\s*call: seen\.call/.test(remote), '/api/state 沒有回 chiefId 與 call');
 for (const f of ['r.phase', 'r.reply', 'r.pendingApproval', 'r.stuck', 'r.reason', 'r.said', 'r.agentId', 's.chiefId', 's.call', 'u.call', 'u.chiefId']) assert.ok(page.includes(f), `手機版頁面沒有讀「${f}」`);
-console.log(`remote-shim-api:手機版的通話端點與主控台對齊;桌面版 ${preNames.length} 個方法,瀏覽器版都有(協作流程與白板除外)。全部通過`);
+console.log(`remote-shim-api:手機版的通話端點與主控台對齊;桌面版 ${preNames.length} 個方法,瀏覽器版都有(協作流程、白板與排程除外)。全部通過`);

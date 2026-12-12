@@ -47,6 +47,8 @@ import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 import { normalizeOrder } from '../shared/node-order';
+import type { ScheduleItem } from '../shared/schedule';
+import type { FireResult } from './schedule';
 import { FAILED_USED, holdResetAt, isQuotaError, liveUsed, QUOTA_PAUSE_PREFIX, QuotaResume, resetFromMessage, RESUME_TEXT, resumable, waitText, type QuotaHold } from './quota-resume';
 
 /** core 通知白板服務的接口(src/main/board.ts 的 BoardService 實作)。 */
@@ -1489,6 +1491,37 @@ ${text}
   }
 
   /**
+   * 排程喚醒到期(白板 #179):能送就排進節點的佇列,休眠或失聯的先喚醒,在忙的等這一回合結束再送。
+   * 額度到上限回傳 quota(排程服務會等額度恢復後再試);轉移或終止中、佇列暫停、鎖定休眠、總管設定的而使用者關掉「總管可以喚醒/休眠節點」時回傳原因。
+   */
+  fireSchedule(s: ScheduleItem, text: string, opts: { chiefPower: boolean }): FireResult {
+    const agent = this.agents.get(s.agentId);
+    if (!agent || agent.parentId) return { ok: false, reason: '找不到這個節點' };
+    const blocked = this.wakeBlocker(agent.id);
+    if (blocked) return { ok: false, reason: blocked };
+    const quota = this.quotaReached(agent);
+    if (quota) return { ok: false, reason: quota, quota: true };
+    // 額度上限造成的佇列暫停:額度剛重置、佇列還沒被解除暫停時也算在等額度(之後再試),不要標成未觸發
+    if (agent.queuePaused?.startsWith(QUOTA_PAUSE_PREFIX)) return { ok: false, reason: `佇列因額度上限暫停中`, quota: true };
+    if (agent.queuePaused) return { ok: false, reason: `佇列暫停中(${agent.queuePaused})` };
+    if (agent.queued.length >= MAX_QUEUED) return { ok: false, reason: '佇列已滿' };
+    const asleep = agent.state === 'sleeping' || agent.state === 'lost';
+    if (asleep && agent.sleepLock) return { ok: false, reason: '使用者鎖定了這個節點的休眠' };
+    if (asleep && s.createdBy.kind === 'chief' && s.createdBy.id !== agent.id && !opts.chiefPower) return { ok: false, reason: '使用者關掉了「總管可以喚醒/休眠節點」' };
+    this.pushQueue(agent, text, [], 'schedule', { id: 'schedule', name: '排程喚醒', schedule: { id: s.id } });
+    if (asleep) {
+      this.note(agent.id, '排程喚醒到期,主控台自動喚醒這個節點,醒來後送出排程的提示。');
+      void this.wake(agent.id).catch(() => {});
+    }
+    return { ok: true };
+  }
+
+  /** 節點目前這個回合的來源(排程鏈的判斷用);沒有在跑的任務時是 undefined。 */
+  currentFrom(agentId: string): TaskFrom | undefined {
+    return this.tasks.get(this.current.get(agentId) ?? '')?.from;
+  }
+
+  /**
    * 白板派工的自動喚醒(白板 #128):承辦節點在休眠才動作,醒來後佇列裡的交辦自動送出。
    * 不喚醒的情況:正在轉移或終止(wakeBlocker)、使用者鎖定休眠、這家後台的額度到了上限、總管派的而使用者關掉了「總管可以喚醒/休眠節點」。
    * 回傳要寫進白板項目的結果;節點沒在休眠時是 null。
@@ -2004,7 +2037,7 @@ ${text}
   caseParticipants(task: TaskInfo): string[] {
     const ids = new Set<string>([task.agentId]);
     // 協作流程的交辦者是流程本身(flow:<流程 id>),不是節點
-    if (task.from?.id && !task.from.id.startsWith('flow:') && task.from.id !== 'quota-resume') ids.add(task.from.id);
+    if (task.from?.id && !task.from.id.startsWith('flow:') && task.from.id !== 'quota-resume' && task.from.id !== 'schedule') ids.add(task.from.id);
     if (task.from?.meeting) {
       const m = this.meetings().find(x => x.ids.includes(task.agentId) && x.ids.includes(task.from!.id) && task.startedAt >= x.startedAt - 1000 && task.startedAt <= x.endedAt + 1000);
       for (const id of m?.ids ?? []) ids.add(id);

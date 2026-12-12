@@ -56,7 +56,7 @@ const MAX_DEPTH = 3;
 const MAX_PROMPT = 20000;
 const MAX_REPLY = 30000;
 export const INTEROP_SERVER = 'nexus';
-export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user'];
+export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user', 'schedule_act'];
 
 /** 轉接器啟動 CLI 時用來掛上工具的資訊。 */
 export interface InteropOptions {
@@ -394,6 +394,24 @@ const TOOL_DEFS = [
     },
   },
   {
+    name: 'schedule_act',
+    description: '排程喚醒:設定一個時間,到時主控台把你寫的提示送進節點的佇列(休眠的會先喚醒,在忙的等這個回合結束)。適合「先結束回合,等背景工作跑完再回來確認」。action:create(at 絕對時間或 after 相對時間擇一、prompt 必填、item 可關聯白板項目;總管可以用 node 替其他節點設定)、list(列出自己的排程)、update / cancel(用 list 看到的 id,只能動自己設定的)。限制:至少 10 分鐘後、最遠 7 天;每個節點由節點設定、還沒觸發的最多 3 筆;在排程喚醒的回合裡再排下一次最多連續 3 次。排程回合不會改動白板項目的狀態,做完仍要用 board_act report 回報。使用者可以關掉這個功能。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'list', 'update', 'cancel'], description: '要做的事。' },
+        at: { type: 'string', description: 'create / update 用:絕對時間(本機時間),例如 "2026-12-11 09:00"、"12/11 09:00"、"09:00"(今天,已經過了就是明天)。' },
+        after: { type: 'string', description: 'create / update 用:相對時間,例如 "90m"、"2h"、"1h30m"。和 at 擇一。' },
+        prompt: { type: 'string', description: 'create 必填 / update 選填:到時要送給節點的提示(2000 字內),寫清楚要回來做什麼。' },
+        item: { type: 'string', description: 'create 用,選填:關聯的白板項目編號(例如 "#12"),項目刪除或完成時排程自動取消。' },
+        node: { type: 'string', description: 'create 用,只限總管:替哪個節點設定(名稱或 id);不填是自己。' },
+        id: { type: 'string', description: 'update / cancel 用:排程 id(list 看得到前 8 碼)。' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'call_user',
     description: '只有總管可以用:打電話給使用者的手機(手機要前景開著 App 才會響,否則改成桌面通知)。只能在兩種情況使用:有白板項目需要使用者處理(待驗收、卡住、提議、總管建議),或有節點在等授權;擇一指定 item 或 node。使用者要先在主控台開啟「允許總管來電」;勿擾時段、每小時上限、同一件事 30 分鐘內只響一次。不符條件時會回錯誤,請改用 board_act 的 notify_user。',
     inputSchema: {
@@ -425,6 +443,8 @@ export class Interop {
   stepReport: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
   /** 總任務白板的工具(board_view、board_act、node_power);由 index.ts 接上 src/main/board-tools.ts。 */
   boardTool: ((callerId: string, name: string, args: Record<string, unknown>) => Promise<string>) | null = null;
+  /** 排程喚醒的工具 schedule_act(白板 #179)。 */
+  scheduleTool: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
   /** 總管打給使用者的手機(call_user,白板 #83);由 index.ts 接上 src/main/call-ring.ts。 */
   callUser: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
 
@@ -680,6 +700,10 @@ export class Interop {
         if (params?.name === 'board_view' || params?.name === 'board_act' || params?.name === 'node_power') {
           if (!this.boardTool) throw new Error('白板功能沒有啟用。');
           return text(await this.boardTool(callerId, params.name, args));
+        }
+        if (params?.name === 'schedule_act') {
+          if (!this.scheduleTool) throw new Error('排程喚醒功能沒有啟用。');
+          return text(await this.scheduleTool(callerId, args));
         }
         if (params?.name === 'step_report') {
           if (!this.stepReport) throw new Error('協作流程功能沒有啟用。');
