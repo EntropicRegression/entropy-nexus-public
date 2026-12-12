@@ -11,6 +11,7 @@ import { MovePanel } from './Move';
 import { MicButton } from './Voice';
 import { accumulatedChars, shouldOfferDraft } from '../../shared/memory-draft';
 import { resetLabel } from '../../shared/reset-label';
+import { ScheduleButton } from './Schedule';
 
 type Item =
   | { kind: 'user'; seq: number; text: string }
@@ -335,6 +336,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
           <span className="spacer" />
           <span className="state">{STATE_LABEL[a.state]}</span>
           {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
+          {!isSub && <ScheduleButton opts={{ agentId: a.id }} className="ghost need-full" />}
           {!isSub && <button className={`ghost need-full ${editing ? 'on' : ''}`} onClick={openSettings} title="修改名稱、角色或模型">設定</button>}
           {!isSub && <span className="need-full" title={forkWhy || '從目前的對話分支出新節點,之後兩邊各自發展'}><button className={`ghost ${forking ? 'on' : ''}`} disabled={forkWhy !== ''} onClick={() => setForking(v => !v)}>分支對話</button></span>}
           {!isSub && !a.simulated && <button className={`ghost need-full ${a.terminal ? 'on' : ''}`} disabled={busy} onClick={() => void toggleTerminal()} title="切換到原生 CLI 的終端機畫面,或回到對話模式">{a.terminal ? '回到對話' : '終端機'}</button>}
