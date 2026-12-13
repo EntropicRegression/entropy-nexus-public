@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
 const B = await import('../src/shared/board.ts');
-const { BoardService } = await import('../src/main/board.ts');
+const { BoardService, STILL_WORKING_MAX } = await import('../src/main/board.ts');
 
 let passed = 0;
 const tests = [];
@@ -344,6 +344,48 @@ test('回合結束後補充進度:重新開始等回報的計時;回報完成或
   r.svc.assign(b.id, 'a1');
   r.svc.taskStarted(task({ id: 't9', from: { id: 'board', name: '白板', board: { itemId: b.id } } }));
   assert.equal(r.svc.report(b.id, IM, 'progress', '開始做').awaitingReport, undefined);
+});
+
+test('還有工作在進行(子節點在跑、掛著待觸發的排程)時不算太久沒回報(白板 #219)', async () => {
+  let clock = 1000;
+  let busy = true;
+  const seen = [];
+  const r = rig({ now: () => clock, reportWaitMs: 60_000, stillWorking: i => { seen.push(i.id); return busy; } });
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '背景工作' });
+  endTurn(r.svc, a.id);
+  clock += 120_000;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(a.id).reportOverdue, undefined, '還有工作在進行就先不算');
+  assert.deepEqual(seen, [a.id]);
+  busy = false;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(a.id).reportOverdue, clock, '工作結束後照常標記');
+  // 一直有工作在進行也最多延後到門檻的 STILL_WORKING_MAX 倍(子節點卡住時不會永遠不通知)
+  busy = true;
+  const c = await r.svc.create({ projectId: 'c:/p/anima', title: '卡住的子節點' });
+  endTurn(r.svc, c.id, 't2');
+  clock += 60_000 * STILL_WORKING_MAX - 1;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(c.id).reportOverdue, undefined);
+  clock += 1;
+  r.svc.checkOverdue();
+  assert.equal(r.svc.get(c.id).reportOverdue, clock, '超過上限就照常標記');
+  // 檢查本身出錯就照常標記,不會卡住
+  const r2 = rig({ now: () => clock, reportWaitMs: 1000, stillWorking: () => { throw new Error('壞了'); } });
+  const b = await r2.svc.create({ projectId: 'c:/p/anima', title: 'y' });
+  endTurn(r2.svc, b.id);
+  clock += 5000;
+  r2.svc.checkOverdue();
+  assert.ok(r2.svc.get(b.id).reportOverdue);
+});
+
+test('clipReport:超過上限才截斷,並標出總字數與查看全文的方法(白板 #219)', () => {
+  assert.equal(B.clipReport('  短的  ', 10, 3), '短的');
+  const long = 'x'.repeat(450);
+  const c = B.clipReport(long, 400, 7);
+  assert.ok(c.startsWith('x'.repeat(400)) && !c.startsWith('x'.repeat(401)));
+  assert.ok(c.includes('共 450 字') && c.includes('item: "#7"'));
+  assert.ok(!B.clipReport(long, 400).includes('board_view'), '沒給編號就不提 board_view');
 });
 
 test('共同管理時太久沒回報只通知總管(不發系統通知)', async () => {

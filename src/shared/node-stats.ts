@@ -166,3 +166,26 @@ export function chiefStatsSection(nodes: StatsNode[], stats: Map<string, NodeSta
   return out.join('\n');
 }
 
+
+/** 總管看的節點名單(白板 #219):用來判斷名單有沒有變,不含會一直變的完成數。 */
+export interface RosterEntry { id: string; name: string; backendLabel: string; model: string; strengths: string }
+
+/**
+ * 節點名單的差異(白板 #219):新增、移除、改名、換模型、特長更新;沒有變化時回傳空字串。
+ * 平常的指令前只附這一段,不再整份重貼統計(完整統計在總管守則裡,即時狀態用 list_nodes)。
+ */
+export function rosterDiff(prev: RosterEntry[], next: RosterEntry[]): string {
+  const before = new Map(prev.map(n => [n.id, n]));
+  const after = new Map(next.map(n => [n.id, n]));
+  const desc = (n: RosterEntry) => `${n.name}(${n.backendLabel}${n.model ? ` · ${n.model}` : ''})`;
+  const out: string[] = [];
+  for (const n of next) {
+    const o = before.get(n.id);
+    if (!o) { out.push(`新增 ${desc(n)}${n.strengths ? `,特長:${n.strengths}` : ''}`); continue; }
+    if (o.name !== n.name) out.push(`「${o.name}」改名為「${n.name}」`);
+    if (o.backendLabel !== n.backendLabel || o.model !== n.model) out.push(`${n.name} 改用 ${n.backendLabel}${n.model ? ` · ${n.model}` : ''}`);
+    if (o.strengths !== n.strengths && n.strengths) out.push(`${n.name} 的特長更新:${n.strengths}`);
+  }
+  for (const o of prev) if (!after.has(o.id)) out.push(`移除 ${o.name}`);
+  return out.join(';');
+}

@@ -28,7 +28,7 @@ import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
 import { addTaskCost, excludeSuspectSpend, suspectCumulative } from '../shared/spend-suspect';
-import { chiefStatsSection, computeNodeStats, isWorkTask, type StatsNode } from '../shared/node-stats';
+import { chiefStatsSection, computeNodeStats, isWorkTask, rosterDiff, strengthsLine, type RosterEntry, type StatsNode } from '../shared/node-stats';
 import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
@@ -169,7 +169,8 @@ export class Core {
   private tasks = new Map<string, TaskInfo>();
   private current = new Map<string, string>();
   /** 上一次送給總管的節點統計段落與時間;用來判斷下一則指令前要不要再通知。 */
-  private chiefStatsSent = { text: '', at: 0 };
+  /** 上次告訴總管的節點名單(白板 #219:之後只附名單的差異)與時間。 */
+  private chiefStatsSent: { roster: RosterEntry[]; at: number } = { roster: [], at: 0 };
   private endCaptures = new Map<string, Promise<void>>();
   private cases: { onTaskEnded(task: TaskInfo): unknown; requestEnded?(task: TaskInfo): unknown } | null = null;
   /** 總任務白板:帶 from.board 的任務開工/結束、佇列被手動取消、節點刪除時通知它(index.ts 接上)。 */
@@ -528,6 +529,20 @@ export class Core {
 
   history(id: string): NexusEvent[] {
     return this.store.agentEvents(id, 2000);
+  }
+
+  /** 節點底下(含多層)還有執行中的子節點(背景子代理);白板 #219 的等回報檢查用。 */
+  hasRunningSubs(id: string): boolean {
+    const busy = new Set(['planning', 'working', 'awaiting']);
+    for (const a of this.agents.values()) {
+      if (!a.parentId || !busy.has(a.state)) continue;
+      let up: AgentInfo | undefined = a;
+      for (let n = 0; up?.parentId && n < 8; n++) {
+        if (up.parentId === id) return true;
+        up = this.agents.get(up.parentId);
+      }
+    }
+    return false;
   }
 
   /** 節點的名稱與所屬的最上層節點(子代理跟著呼叫它的節點);遠端裝置的節點範圍以最上層節點為準。節點不存在時是 null。 */
@@ -1183,7 +1198,7 @@ export class Core {
     if (agent.id !== this.chiefId) return '';
     // 守則送出時一併帶上最新的節點統計,並記下內容與時間,之後的通知才知道有沒有變
     const stats = this.chiefStats();
-    this.chiefStatsSent = { text: stats, at: Date.now() };
+    this.chiefStatsSent = { roster: this.chiefRoster(), at: Date.now() };
     return `你是這個主控台的「總管」節點。使用者交代給你的事(常常是用語音說的、由語音辨識轉成的文字,可能有錯字或同音字)是要分派出去的工作:
 - 先用 list_nodes 看面板上有哪些節點、各自的後台、模型、狀態與工作目錄,再判斷這件事適合交給誰。使用者在句首直接叫了某個節點的名字(或聽起來像那個名字)時,就交給那個節點。
 - 用 ask_node 交辦。對方看不到你和使用者的對話,所以 prompt 要寫完整:背景、要做什麼、要讀的檔案(絕對路徑)、希望怎麼回覆。需要多方意見或討論時用 start_meeting。要跑很久的工作(實作、跑測試、整理大量資料)用 ask_node 的 async: true:送出就返回,不必一直 wait_reply,對方做完時結果會當成「節點回報」補送給你。
@@ -2214,27 +2229,41 @@ ${text}
     return `${out}\n\n`;
   }
 
-  /** 總管守則用:每個最上層節點(不含總管自己)的統計。資料取自資料庫,包含任務面板已清除的任務。 */
-  private chiefStats(): string {
-    const stats = computeNodeStats(this.store.loadTasksForStats(Date.now() - STATS_DAYS * 24 * 3600 * 1000), isWorkTask);
+  /** 總管看的節點(不含總管自己)與各自的特長(取自節點側寫)。 */
+  private chiefNodes(): { nodes: StatsNode[]; strengths: Map<string, string> } {
     const nodes: StatsNode[] = [...this.agents.values()].filter(a => !a.parentId && a.id !== this.chiefId)
       .map(a => ({ id: a.id, name: a.name, backendLabel: BACKEND_LABEL[a.backend], model: a.model }));
     const strengths = new Map<string, string>();
     if (this.vault) for (const n of nodes) { const t = readNodeStrengths(this.vault.dir, n); if (t) strengths.set(n.id, t); }
+    return { nodes, strengths };
+  }
+
+  /** 總管守則用:每個最上層節點(不含總管自己)的統計。資料取自資料庫,包含任務面板已清除的任務。 */
+  private chiefStats(): string {
+    const stats = computeNodeStats(this.store.loadTasksForStats(Date.now() - STATS_DAYS * 24 * 3600 * 1000), isWorkTask);
+    const { nodes, strengths } = this.chiefNodes();
     return chiefStatsSection(nodes, stats, Date.now(), undefined, strengths);
   }
 
+  /** 節點名單(白板 #219):判斷要不要在指令前附差異。 */
+  private chiefRoster(): RosterEntry[] {
+    const { nodes, strengths } = this.chiefNodes();
+    return nodes.map(n => ({ ...n, strengths: strengthsLine(strengths.get(n.id) ?? '').replace(/^\s*特長:/, '') }));
+  }
+
   /**
-   * 總管在平常的指令前補充統計:統計有變、而且離上次告知超過 CHIEF_STATS_MS 才附上(每個任務結束都通知會太吵)。
-   * session 啟動與守則更新時,守則本身就帶了最新的統計(見 chiefRules),這裡不會重複。
+   * 總管在平常的指令前補充節點名單的變化(白板 #219):只有節點新增、移除、改名、換模型或特長更新時才附一行差異,
+   * 不再整份重貼統計(完成數每個任務都會變,整份重貼幾乎每次都會出現,總管也不靠它判斷)。
+   * 完整統計在總管守則裡(session 啟動與守則更新時帶上,見 chiefRules);離上次檢查不到 CHIEF_STATS_MS 時不檢查。
    */
   private takeStatsNotice(agent: AgentInfo): string {
     if (agent.id !== this.chiefId || Date.now() - this.chiefStatsSent.at < CHIEF_STATS_MS) return '';
-    const section = this.chiefStats();
-    if (!section || section === this.chiefStatsSent.text) return '';
-    this.chiefStatsSent = { text: section, at: Date.now() };
-    return `(主控台通知:各節點的統計已更新,以下內容取代先前的節點近況。)
-${section}
+    const roster = this.chiefRoster();
+    // 還沒有基準(例如守則還沒送過):先記下來,不把整份名單當成「新增」貼出去
+    const diff = this.chiefStatsSent.at ? rosterDiff(this.chiefStatsSent.roster, roster) : '';
+    this.chiefStatsSent = { roster, at: Date.now() };
+    if (!diff) return '';
+    return `(主控台通知:節點名單有變:${diff}。各節點的即時狀態用 list_nodes 查,特長與經驗用 memory_search 查。)
 
 `;
   }

@@ -152,15 +152,18 @@
     ok(persona.includes('你是這個主控台的「總管」節點') && lineOf(persona, 'GammaC').includes('完成率 50%(1/2)'), 'session 啟動時的身分設定帶有節點統計', persona.slice(-400));
     await idle(D.id);
 
-    // ---- 通知頻率:統計有變、而且超過間隔才通知
+    // ---- 平常的指令前(白板 #219):不再整份重貼統計,只在節點名單有變(新增、移除、改名、換模型、特長)時附一行差異
     const t0 = Date.now();
     const a4 = await run(A.id, '〔測試執行:200〕甲任務三');
     const quick = await ask(D.id, '再看一下');
     ok(!quick.includes('主控台通知') && quick === '再看一下', '統計有變但離上次告知還沒超過間隔:不通知', quick.slice(0, 200));
     await wait(Math.max(0, 5600 - (Date.now() - t0)));
     const later = await ask(D.id, '第三次');
-    const lA2 = lineOf(later, 'AlphaA');
-    ok(later.includes('各節點的統計已更新') && lA2.includes(`完成率 ${Math.round((doneA + 1) / (finA + 1) * 100)}%(${doneA + 1}/${finA + 1})`), '超過間隔後通知,數字包含新完成的任務', lA2);
+    ok(later === '第三次' && !later.includes('各節點的近況'), '超過間隔、只有完成數變了:不重貼統計', later.slice(0, 200));
+    await window.nexus.updateAgent(C.id, { name: 'GammaZ' });
+    await wait(5600);
+    const renamed = await ask(D.id, '第三次半');
+    ok(renamed.includes('節點名單有變') && renamed.includes('「GammaC」改名為「GammaZ」') && !renamed.includes('完成率'), '節點改名:下一則指令前只附名單差異', renamed.slice(0, 300));
     // 清除任務面板的已結束任務:統計仍然算得到,而且沒有變化就不通知
     await window.nexus.clearFinishedTasks();
     ok((await snap()).tasks.filter(t => t.endedAt !== null && t.agentId !== D.id).length === 0, '任務面板已清除');

@@ -361,6 +361,32 @@ test('通知總管:派出、開工不通知;排進佇列失敗時保留變化;�
   assert.ok(sent[0].includes('待驗收'));
 });
 
+test('board_view 的 item:看單一項目的完整說明、回報與紀錄;非成員看不到;通知裡的長回報截到 400 字(白板 #219)', async () => {
+  const r = rig();
+  const long = '回報'.repeat(300);
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'anima 的事', body: '說明內文' });
+  await r.svc.create({ projectId: 'c:/other', title: '別的專案的事' });
+  r.svc.assign(a.id, 'a1');
+  r.svc.report(a.id, { kind: 'node', id: 'a1', name: 'Imare' }, 'progress', long);
+  const v = await r.tool('chief', 'board_view', { item: '#1' });
+  assert.ok(v.includes('#1') && v.includes('說明內文') && v.includes(long) && v.includes('最近紀錄'), v);
+  const list = await r.tool('chief', 'board_view', {});
+  assert.ok(list.includes('已截斷') && list.includes('item: "#1"') && !list.includes(long));
+  assert.ok((await r.tool('a1', 'board_view', { item: a.id })).includes('說明內文'), '也可以用 id');
+  await assert.rejects(r.tool('a1', 'board_view', { item: '#2' }), /不屬於/);
+  r.svc.assign(r.svc.list().find(x => x.seq === 2).id, 'a1');
+  assert.ok((await r.tool('a1', 'board_view', { item: '#2' })).includes('別的專案的事'), '承辦節點看得到自己承辦的項目');
+  await assert.rejects(r.tool('chief', 'board_view', { item: '#99' }));
+  const sent = [];
+  let timer = null;
+  const n = new ChiefNotifier({ chief: () => r.agents[0], settingsOf: id => r.svc.settingsOf(id), enqueue: (_, text) => { sent.push(text); return 'q'; }, notifyUser: () => {}, setTimer: fn => { timer = fn; return 1; } });
+  const item = (over = {}) => ({ id: 'i1', seq: 1, projectId: 'c:/p/anima', projectName: 'anima', title: 't', status: 'doing', assigneeName: 'Imare', lastReport: '', log: [{ actor: { kind: 'node' }, kind: 'review', text: '' }], ...over });
+  n.onChange(item(), item({ status: 'review', lastReport: long }));
+  timer?.(); n.tick();
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].includes('回報'.repeat(200)) && !sent[0].includes(long) && sent[0].includes('共 600 字'), sent[0]);
+});
+
 test('工具:board_view 總管看全部、其他節點只看自己的專案;board_act 的權限', async () => {
   const r = rig();
   await r.svc.create({ projectId: 'c:/p/anima', title: 'anima 的事' });

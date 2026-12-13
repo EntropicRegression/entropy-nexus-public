@@ -269,5 +269,19 @@ test('修正:請總管替自己再排也算進排程鏈(目標節點剛被排程
   assert.match(await call('c', { action: 'create', node: 'Atlas', after: '1h', prompt: '隔很久了' }), /已設定/);
 });
 
+test('hasPendingFor:只算承辦節點替這個項目排的、還待觸發的排程(白板 #219)', () => {
+  const { st, svc } = rig();
+  st.items.set('i1', { seq: 7, title: 't', lastReport: '', status: 'doing' });
+  assert.equal(svc.hasPendingFor('i1', 'a'), false);
+  const other = svc.create({ agentId: 'b', at: T0 + HOUR, prompt: 'x', itemId: 'i1', by: user });
+  assert.equal(svc.hasPendingFor('i1', 'a'), false, '別的節點掛同一個項目不算');
+  assert.equal(svc.hasPendingFor('i1', 'b'), true);
+  svc.create({ agentId: 'a', at: T0 + 30 * MIN, prompt: 'x', itemId: 'i1', by: user });
+  assert.equal(svc.hasPendingFor('i1', 'a'), true);
+  st.now = T0 + 30 * MIN; svc.tick();
+  assert.equal(svc.hasPendingFor('i1', 'a'), false, '觸發後就不算');
+  assert.equal(svc.get(other.id).status, 'pending');
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);
