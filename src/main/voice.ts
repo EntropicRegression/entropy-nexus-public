@@ -7,6 +7,7 @@ import { app } from 'electron';
 import type { VoiceStatus, VoiceTranscript } from '../shared/types';
 import type { Store } from './store';
 import { listCharacters, voiceOf } from './portraits';
+import { removeVoiceHandshake, voiceHandshake, writeVoiceHandshake } from './voice-handshake';
 
 /**
  * 語音模式(實驗性,Phase 1):主控台啟動並看管本機的語音服務(tools/voice-server/server.py),
@@ -40,6 +41,43 @@ let log: string[] = [];
 let timer: NodeJS.Timeout | null = null;
 /** 每次啟動加一;舊行程的事件與輪詢結果一律略過。 */
 let generation = 0;
+/** 交握檔的路徑(給同一台電腦的其他程式共用語音服務,見 voice-handshake.ts);空字串表示不寫。 */
+let handshakeFile = '';
+/** 交握檔目前寫的是哪一次啟動的服務;0 表示沒有。 */
+let published = 0;
+/** 交握檔的寫入依序進行:舊一次啟動的寫入(與寫完後的清理)做完才寫新的,不會蓋掉新的內容。 */
+let writing: Promise<void> = Promise.resolve();
+/** 這次啟動寫交握檔失敗了幾次;到上限就不再試(例如 PowerShell 被系統原則擋下),免得每次輪詢都開行程、洗掉服務的輸出。 */
+let publishFails = 0;
+let publishFailsGen = 0;
+const PUBLISH_TRIES = 3;
+
+/** 服務就緒時寫出交握檔(這次啟動已經寫過就不再寫);寫完發現服務已經停了或換了一次啟動,就刪掉。 */
+function publish(gen: number, pid: number): void {
+  if (!handshakeFile || published === gen) return;
+  if (publishFailsGen !== gen) { publishFailsGen = gen; publishFails = 0; }
+  if (publishFails >= PUBLISH_TRIES) return;
+  published = gen;
+  const file = handshakeFile;
+  const data = voiceHandshake({ port, token, pid, consolePid: process.pid, startedAt: Date.now() });
+  writing = writing.then(async () => {
+    if (published !== gen) return;
+    const ok = await writeVoiceHandshake(file, data);
+    if (!ok) {
+      if (published === gen) published = 0;
+      // 服務已經停了或換了一次啟動(暫存檔被刪)造成的失敗不算,也不記在新一次的輸出裡
+      if (gen === generation && child && ++publishFails === PUBLISH_TRIES) addLog('無法寫出語音服務的交握檔,其他程式不能共用語音服務(語音服務本身照常)');
+      return;
+    }
+    if (gen !== generation || published !== gen || !child) removeVoiceHandshake(file);
+  }).catch(() => {});
+}
+
+/** 服務停止、出錯或重新啟動時刪除交握檔。 */
+function unpublish(): void {
+  published = 0;
+  if (handshakeFile) removeVoiceHandshake(handshakeFile);
+}
 
 /** 開發模式在專案的 tools/voice-server;打包版由 electron-builder 的 extraResources 放在 resources/voice-server。 */
 function defaultCommand(): string {
@@ -76,8 +114,11 @@ function freePort(): Promise<number> {
 }
 
 /** prompt:辨識時附上的提示詞(節點名稱),幫助辨識專有名詞。 */
-export function initVoice(s: Store, status: (st: VoiceStatus) => void, prompt: () => string, character: (agentId: string) => string | null = () => null): void {
+export function initVoice(s: Store, status: (st: VoiceStatus) => void, prompt: () => string, character: (agentId: string) => string | null = () => null, handshake = ''): void {
   store = s;
+  // 上次主控台沒有正常結束時留下的交握檔先刪掉(那個服務已經跟著結束了)
+  handshakeFile = handshake;
+  unpublish();
   onStatus = status;
   hint = prompt;
   characterOf = character;
@@ -127,6 +168,7 @@ async function start(): Promise<void> {
     if (child === proc) child = null;
     if (gen !== generation) return;
     stopPolling();
+    unpublish();
     const last = [...log].reverse().find(l => !l.startsWith('>')) ?? '';
     update({ state: 'error', detail: `語音服務已結束(代碼 ${code ?? '?'})${last ? `:${last}` : ''}` });
   });
@@ -145,16 +187,18 @@ function poll(gen: number): void {
     if (gen !== generation || !child) return;
     try {
       const r = await fetch(`http://127.0.0.1:${port}/health`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000) });
-      const h = await r.json() as { status?: string; error?: string; device?: string; tts?: { status?: string; error?: string; vramMB?: number } };
+      const h = await r.json() as { status?: string; error?: string; device?: string; pid?: number; tts?: { status?: string; error?: string; vramMB?: number } };
       if (gen !== generation) return;
       const t = ttsFromHealth(h.tts);
       if (t.state !== tts.state || t.detail !== tts.detail || t.vramMB !== tts.vramMB) { tts = t; onStatus(voiceStatus()); }
-      if (h.status === 'ready') { if (state !== 'ready') update({ state: 'ready', detail: '', device: h.device ?? '' }); }
-      else if (h.status === 'error') { update({ state: 'error', detail: h.error || '模型載入失敗' }); return; }
+      if (h.status === 'ready') {
+        if (state !== 'ready') update({ state: 'ready', detail: '', device: h.device ?? '' });
+        publish(gen, typeof h.pid === 'number' ? h.pid : 0);
+      } else if (h.status === 'error') { unpublish(); update({ state: 'error', detail: h.error || '模型載入失敗' }); return; }
       else if (state !== 'warming') update({ state: 'warming', detail: '模型載入中' });
     } catch {
       // 服務還沒開始聆聽;已經可以用的服務查不到才算異常
-      if (gen === generation && state === 'ready') update({ state: 'error', detail: '語音服務沒有回應' });
+      if (gen === generation && state === 'ready') { unpublish(); update({ state: 'error', detail: '語音服務沒有回應' }); }
     }
     if (gen === generation && child) poll(gen);
   }, state === 'ready' && tts.state !== 'warming' ? 15000 : 1000);
@@ -192,6 +236,7 @@ export async function voiceTtsPower(load: boolean): Promise<VoiceStatus> {
 export function stopVoice(): Promise<void> {
   generation++;
   stopPolling();
+  unpublish();
   const proc = child;
   child = null;
   if (!proc || proc.exitCode !== null) return Promise.resolve();

@@ -28,6 +28,8 @@
     ok(s.state === 'ready', '服務啟動並載入模型', JSON.stringify(s).slice(0, 400));
     ok(seen.includes('starting') && seen.includes('ready'), '畫面收到狀態推送', seen.join());
     ok(s.log.some(l => l.includes('聆聽 127.0.0.1')), '設定面板拿得到服務的輸出(UTF-8 沒有亂碼)', s.log.join(' / '));
+    // 交握檔(voice.sh 在背景觀察):就緒後寫出,給它時間寫完
+    await wait(3000);
 
     // 辨識
     const bin = Uint8Array.from(atob(WAV_B64), c => c.charCodeAt(0));
@@ -56,11 +58,15 @@
     s = await window.nexus.voiceSet({ enabled: false });
     ok(s.state === 'off' && !s.enabled && s.command === VOICE_CMD, '停用後狀態是關閉,啟動指令保留', JSON.stringify(s));
     ok((await errOf(window.nexus.voiceTranscribe(bin.buffer))).includes('沒有在執行'), '停用後不能辨識');
+    await wait(2000); // 讓 voice.sh 看到停用後交握檔被刪掉
 
     // 再啟用一次,讓 voice.sh 檢查主控台結束時有沒有把服務一起結束
+    // 等到就緒,讓 voice.sh 確認交握檔換成新的連接埠與權杖
     s = await window.nexus.voiceSet({ enabled: true });
-    for (let i = 0; i < 40 && s.state === 'starting'; i++) { await wait(250); s = await window.nexus.voiceStatus(); }
-    ok(s.state === 'starting' || s.state === 'warming' || s.state === 'ready', '重新啟用', s.state);
+    const t2 = Date.now();
+    while (s.state !== 'ready' && s.state !== 'error' && Date.now() - t2 < 180000) { await wait(500); s = await window.nexus.voiceStatus(); }
+    ok(s.state === 'ready', '重新啟用', s.state);
+    await wait(6000);
     log('主控台端結束');
   } catch (err) {
     log('失敗', err.stack ?? err.message);
