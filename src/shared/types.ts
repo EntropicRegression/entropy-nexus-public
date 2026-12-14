@@ -101,6 +101,8 @@ export interface AgentInfo {
   queuePaused: string | null;
   /** 使用者鎖定休眠(白板 #128):白板派工不會自動喚醒,總管也不能用 node_power 喚醒;使用者自己按喚醒不受影響。沒有值等於 false。 */
   sleepLock?: boolean;
+  /** 在等額度恢復後自動繼續(白板 #218);resetsAt 是預計重置的時間(毫秒),不知道時 null。沒有值表示沒在等。 */
+  quotaHold?: { resetsAt: number | null };
 }
 
 /** 排在節點佇列裡、還沒送出的一句指令。 */
@@ -129,6 +131,8 @@ export interface TaskFrom {
   board?: { itemId: string };
   /** Nexus 通話送出的回合(id 是 call):略過通話預約檢查與同時執行上限。 */
   call?: { callId: string };
+  /** 額度恢復後主控台自動送出的接續回合(白板 #218):這個回合又因額度中斷就不再自動重試。 */
+  resume?: boolean;
 }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
@@ -329,6 +333,8 @@ export interface Snapshot {
   idleSleep: { on: boolean; minutes: number };
   /** 某後台的額度用到這個百分比就不再送出新指令;0 表示不限制。 */
   quotaStop: number;
+  /** 額度恢復後自動繼續(白板 #218,預設關閉)。 */
+  quotaResume: boolean;
   tasks: TaskInfo[];
   usage: BackendUsage[];
   /** 立繪資料夾裡可用的角色。 */
@@ -458,6 +464,7 @@ export interface Update {
   maxActive?: number;
   idleSleep?: { on: boolean; minutes: number };
   quotaStop?: number;
+  quotaResume?: boolean;
   /** 主面板節點的排列順序改了(白板 #180)。 */
   nodeOrder?: string[];
   usage?: BackendUsage;
@@ -813,6 +820,8 @@ export interface NexusApi {
   setMaxActive(n: number): Promise<void>;
   /** 閒置自動休眠的開關與門檻(分鐘,至少 60,會被夾進範圍)。 */
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
+  /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
+  setQuotaResume(on: boolean): Promise<void>;
   openPortraitsFolder(): Promise<void>;
   /** 角色的 Q 版頭像(data URL;立繪資料夾\<角色>\avatar.png 或 chibi_avatar.png),沒有就是 null。 */
   getAvatar(character: string): Promise<string | null>;

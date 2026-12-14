@@ -686,6 +686,12 @@ export class BoardService {
 
   // ---- core 通知 ----
 
+  /** 額度恢復後的自動接續(白板 #218)能不能接這個項目:項目還在、仍是被這個任務卡住的(沒有被改派、取消、擱置或完成)。 */
+  canResume(itemId: string, taskId: string): boolean {
+    const item = this.items.get(itemId);
+    return !!item && !item.deleted && item.status === 'stuck' && item.taskIds[item.taskIds.length - 1] === taskId && !item.queued;
+  }
+
   /** 帶 from.board 的任務開始:項目變成進行中,清掉佇列記號。 */
   taskStarted(task: TaskInfo): void {
     const itemId = task.from?.board?.itemId;
