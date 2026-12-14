@@ -22,6 +22,7 @@ import { DraftService } from './memory-draft';
 import { CASE_DAILY_CAP, detectCandidate, suggestedReasons } from '../shared/case-candidates';
 import { attachArchive, findArchive } from './memory-archive';
 import { flushHeat } from './vault-sidecar';
+import { VOICE_HANDSHAKE_FILE } from './voice-handshake';
 import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
 import { atomicWriteJson, buildVaultStats, StatsWriter, STATS_FILE } from './vault-stats';
 import { findWakeUrl, parseWakeUrl, WAKE_PROTOCOL } from './wake';
@@ -856,7 +857,10 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     initVoice(store, s => win?.webContents.send('nexus:voice', s), () => {
       const names = core?.snapshot().agents.filter(a => !a.parentId).map(a => a.name) ?? [];
       return names.length ? `節點名稱:${names.join('、')}。` : '';
-    }, id => core?.snapshot().agents.find(a => a.id === id)?.character || null);
+    }, id => core?.snapshot().agents.find(a => a.id === id)?.character || null,
+    // 交握檔:同一台電腦的其他程式(project hoshimi)共用語音服務;放在本機(不漫遊)的資料夾,獨立資料夾模式放在資料夾裡
+    process.env.NEXUS_DATA_DIR ? join(app.getPath('userData'), VOICE_HANDSHAKE_FILE)
+      : join(process.env.LOCALAPPDATA || app.getPath('userData'), ...(process.env.LOCALAPPDATA ? ['entropy-nexus'] : []), VOICE_HANDSHAKE_FILE));
     // 播報用哪個角色的聲音:節點自己的角色;沒有角色的節點(以及不屬於節點的通知,例如每日預算)改用總管的角色
     // 英文播報時兩個都會試(節點的英文聲音 → 總管的英文聲音),見 speech.ts 的 speechCharacters
     initSpeechEngines(store, id => {

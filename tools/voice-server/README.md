@@ -119,3 +119,13 @@ venv/Scripts/python -m pip install opencc-python-reimplemented
   ```
 
   模型放在這個資料夾的 `mt/opus-mt-zh-en`,或用環境變數 `NEXUS_VOICE_MT_DIR` 指定。沒有模型時 `/translate` 回 503,主控台改念固定的英文句;`/health` 的 `mt.status` 會顯示 off、idle(語音服務啟動時在背景載入,約 2 秒)、ready 或 error。暖機後一句約 50 毫秒(RTX 4060 Ti 那台的 CPU 實測)。翻譯前先拿掉表情符號、依句尾標點切成一句一句再一起翻(整段多句一起翻時模型常漏掉內容或把名字翻掉),三句約 0.16 秒。翻譯結果主控台會再做一次防呆(否定詞、數字、怪字元、1.5 秒上限)。
+
+## 給同一台電腦的其他程式共用(交握檔)
+
+語音服務就緒時,主控台會寫出 `%LOCALAPPDATA%\entropy-nexus\voice-server.json`,讓同一個使用者的其他程式(例如 project hoshimi 的桌面角色)共用這份服務,不必另開一份佔顯示卡記憶體的服務。實作見 `src/main/voice-handshake.ts`。
+
+- 內容:`version`(1)、`host`(127.0.0.1)、`port`、`token`、`baseUrl`、`pid`(語音服務的行程)、`consolePid`、`startedAt`、`endpoints`。
+- 存取清單只允許目前使用者(不繼承);先寫暫存檔再改名。服務停用、出錯、重新啟動或主控台關閉時刪除,重新啟動就緒後換新的連接埠與權杖重寫。
+- 讀的一方:每次連線前重新讀檔;確認 `pid` 的行程還在,並以 `GET /health` 為準(主控台當掉時檔案可能留著)。權杖錯誤時服務回 404。
+- 只從本機後端呼叫,不要從網頁直接呼叫(服務不處理 CORS 預檢,權杖也不該進到網頁)。
+- 顯示卡由主控台與共用的程式輪流使用;不要呼叫 `/tts/unload`、`/tts/load`(那是使用者在主控台手動釋放顯示卡記憶體用的)。
