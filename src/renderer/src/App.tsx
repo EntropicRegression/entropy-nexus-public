@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
+  BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
 } from '../../shared/types';
+
+/** 桌面助手職位狀態的說明(設定面板)。 */
+const COMPANION_STATE: Record<CompanionState, string> = {
+  off: '未允許連線', unassigned: '未指定節點', absent: '沒有偵測到 Hoshimi 桌面', companion_off: 'Hoshimi 的 AI 對話沒有開啟', actor_off: 'Hoshimi 的桌面角色沒有開啟', connected: '已連線',
+};
 import type { DashboardData } from '../../shared/dashboard';
 import type { FlowRunView } from '../../shared/flow';
 import { Dashboard, DashboardFull } from './Dashboard';
@@ -59,6 +64,8 @@ export function App() {
   /** 新增節點面板是不是從總管區塊的「+」打開的(新增後指定為總管,也可以直接指定現有節點)。 */
   const [addingChief, setAddingChief] = useState(false);
   const [chiefId, setChiefId] = useState<string | null>(null);
+  /** 桌面助手(只有桌面畫面的快照有;瀏覽器版是 null,不顯示設定)。 */
+  const [companion, setCompanion] = useState<CompanionView | null>(null);
   /** 主面板節點的排列順序(白板 #180)。 */
   const [nodeOrder, setNodeOrder] = useState<string[]>([]);
   const [call, setCall] = useState<CallView | null>(null);
@@ -154,6 +161,7 @@ export function App() {
       setQuotaResume(!!s.quotaResume);
       if (s.idleSleep) setIdleSleep(s.idleSleep);
       setChiefId(s.chiefId ?? null);
+      setCompanion(s.companion ?? null);
       setNodeOrder(s.nodeOrder ?? []);
       setCall(s.call ?? null);
       setLinks(s.links ?? []);
@@ -198,6 +206,7 @@ export function App() {
       if (u.dispatches) setDispatches(u.dispatches);
       if (u.autopilot !== undefined) setAutopilot(u.autopilot);
       if (u.chiefId !== undefined) setChiefId(u.chiefId);
+      if (u.companion) setCompanion(u.companion);
       if (u.nodeOrder) setNodeOrder(u.nodeOrder);
       if (u.call !== undefined) setCall(u.call);
       if (u.observed) {
@@ -411,6 +420,27 @@ ${c.note}` : ''}`}>
             <input type="checkbox" className="quota-resume-on" checked={quotaResume} onChange={e => void window.nexus.setQuotaResume(e.target.checked)} />
             <span>額度恢復後自動繼續</span>
           </label>
+          {companion && window.nexus.setCompanionAllowed && window.nexus.setDesktopAssistant && <>
+            <div className="remote-sub">桌面助手({COMPANION_STATE[companion.state]})</div>
+            <p className="remote-note">讓 Hoshimi 的桌面角色跟你指定的一個節點對話:桌面上打字或按住說話,節點的回覆顯示在桌面角色的對話視窗並由它念出來。預設關閉。</p>
+            <ul className="help-list">
+              <li>要同時符合:這裡允許連線、指定了節點、Hoshimi 桌面正在執行而且開著 AI 對話與桌面角色。偵測不到 Hoshimi 桌面要連續 30 秒才停用。</li>
+              <li>桌面助手不能同時是總管;節點刪除時自動解除。桌面上不能核准授權,需要核准時請到主控台處理(提示音照常)。</li>
+              <li>啟用時主控台寫出只有你的帳號能讀的連線檔(本機資料夾的 companion.json),停用時刪除;每次啟用都換新的權杖。</li>
+            </ul>
+            <label className="limit companion-allow" title="允許 Hoshimi 的桌面角色連到主控台的桌面助手。預設關閉。">
+              <input type="checkbox" className="companion-allowed" checked={companion.allowed} onChange={e => void window.nexus.setCompanionAllowed?.(e.target.checked)?.catch(err => console.error('桌面助手設定失敗', err))} />
+              <span>允許桌面角色連線</span>
+            </label>
+            <label className="limit companion-node" title="桌面上說的話送給這個節點;總管不能當桌面助手。">
+              <span>桌面助手</span>
+              <select className="companion-node-pick" value={companion.nodeId ?? ''} onChange={e => void window.nexus.setDesktopAssistant?.(e.target.value || null)?.catch(err => console.error('指定桌面助手失敗', err))}>
+                <option value="">(未指定)</option>
+                {list.filter(a => !a.parentId && a.id !== chiefId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+            {companion.allowed && !companion.serviceReady && <p className="remote-note warn">節點互相呼叫的工具服務沒有在聆聽,桌面助手無法啟用。</p>}
+          </>}
           {scheduleAvailable && <>
             <div className="remote-sub">排程喚醒({sched.nodesAllowed ? '節點可以自行設定' : '只有你能設定'})</div>
             <p className="remote-note">在頂部的「排程」、節點對話視窗或白板項目詳情設定時間,到時主控台把提示送進節點的佇列(休眠的先喚醒)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。</p>
@@ -454,7 +484,7 @@ ${c.note}` : ''}`}>
         <Board agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} selectedId={selectedId} avatars={avatarsOn} chiefId={chiefId} order={nodeOrder} canReorder={fullAccess} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onHover={setHover} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />
         {boardAvailable && boardFull && <BoardFull ctl={board} agents={list} onClose={() => setBoardFull(false)} onOpenAgent={openAgent} />}
         {hover && agents[hover.id] && <HoverCard agent={agents[hover.id]} usage={usage[agents[hover.id].backend]} x={hover.x} y={hover.y} />}
-        {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} call={call && call.agentId === selected.id ? call : null} />}
+        {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} desktop={companion && companion.allowed && companion.nodeId === selected.id ? { active: companion.active } : null} call={call && call.agentId === selected.id ? call : null} />}
         {room && !selected && <MeetingDialog key={room.id} meeting={room} agents={agents} ended={roomEnded?.id === room.id} onClose={closeRoom} />}
         {reviewTask && <Review key={reviewTask.id} task={reviewTask} agents={list} onClose={() => setReviewId(null)} />}
         {showOld && <OldSessions onOpened={id => { setShowOld(false); setSelectedId(id); }} onClose={() => setShowOld(false)} />}

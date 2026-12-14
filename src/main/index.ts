@@ -22,7 +22,9 @@ import { DraftService } from './memory-draft';
 import { CASE_DAILY_CAP, detectCandidate, suggestedReasons } from '../shared/case-candidates';
 import { attachArchive, findArchive } from './memory-archive';
 import { flushHeat } from './vault-sidecar';
-import { VOICE_HANDSHAKE_FILE } from './voice-handshake';
+import { removeSecureJson, VOICE_HANDSHAKE_FILE, writeSecureJson } from './voice-handshake';
+import { COMPANION_EVENTS_FILE, COMPANION_FILE, CompanionService, PRESENCE_FILE, processAlive, processInfo, readPresenceFile, watchPresence } from './companion';
+import { QUOTA_PAUSE_PREFIX } from './quota-resume';
 import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
 import { atomicWriteJson, buildVaultStats, StatsWriter, STATS_FILE } from './vault-stats';
 import { findWakeUrl, parseWakeUrl, WAKE_PROTOCOL } from './wake';
@@ -38,7 +40,7 @@ import { boardTool } from './board-tools';
 import { ScheduleService } from './schedule';
 import { scheduleTool } from './schedule-tools';
 import { needsUser, BOARD_STATUS_LABEL, type BoardProjectSettings, type BoardStatus } from '../shared/board';
-import { CallRing, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
+import { CallRing, inDnd, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
 // 資料固定放在 %APPDATA%\entropy-nexus,開發模式與安裝版共用同一份;測試時可用 NEXUS_DATA_DIR 指到別處
@@ -78,6 +80,8 @@ const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') 
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
+let companionStop: (() => void) | null = null;
+let companionSvc: CompanionService | null = null;
 let statsWriter: StatsWriter | null = null;
 /** 桌面狀態檔(白板 #77):給本機桌面小工具讀的計數與狀態,見 desktop-status.ts。 */
 let desktopStatusWriter: DesktopStatusWriter | null = null;
@@ -204,9 +208,12 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     scheduleCancel: (id: string) => sched().cancel(String(id ?? ''), userActor),
     scheduleFire: (id: string) => sched().fireNow(String(id ?? '')),
     scheduleNodes: (on: boolean) => { store?.setSetting('schedule:nodes', on === false ? '0' : '1'); win?.webContents.send('nexus:update', { scheduleNodes: on !== false }); },
+    // 桌面助手(docs/桌面助手規格.md):只有主控台那台電腦的桌面畫面能設定
+    desktopAssistant: (id: string | null) => c.setDesktopAssistant(typeof id === 'string' && id ? id : null),
+    companionAllowed: (on: boolean) => c.setCompanionAllowed(on === true),
     } : {}),
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
-    snapshot: () => ({ ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }),
+    snapshot: () => { const s = { ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }; if (source !== 'desktop') delete s.companion; return s; },
     history: (id: string) => c.history(id),
     create: (input: CreateAgentInput) => c.createAgent(input),
     remove: (id: string) => c.removeAgent(id),
@@ -539,7 +546,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好
     const interop = new Interop(dir);
     interopRef = interop;
-    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); desktopStatusWriter?.request(); } });
+    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); desktopStatusWriter?.request(); } else if (u.companion || u.task?.from?.companion) desktopStatusWriter?.request(); });
     core.setMemoryVault(vault);
     core.callDeviceName = id => remoteDeviceName(id);
     // 通話掛斷後:通話期間累積的白板通知合併補送
@@ -556,6 +563,46 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
     if (interop.error) console.error(interop.error);
+    // 桌面助手(docs/桌面助手規格.md):偵測 Hoshimi 桌面,啟用時寫出只給目前使用者讀寫的 companion.json
+    {
+      const c = core;
+      const localDir = process.env.NEXUS_DATA_DIR || !process.env.LOCALAPPDATA ? app.getPath('userData') : join(process.env.LOCALAPPDATA, 'entropy-nexus');
+      const companionFile = join(localDir, COMPANION_FILE);
+      const presenceFile = process.env.NEXUS_HOSHIMI_PRESENCE || join(process.env.LOCALAPPDATA || app.getPath('userData'), 'hoshimi', PRESENCE_FILE);
+      // 上次沒正常結束留下的檔案:權杖已經失效
+      const eventsFile = join(localDir, COMPANION_EVENTS_FILE);
+      const cleared = Promise.all([removeSecureJson(companionFile), removeSecureJson(eventsFile)]);
+      const svc = new CompanionService({
+        readPresence: () => readPresenceFile(presenceFile),
+        processAlive,
+        processInfo,
+        writeHandshake: async d => { await cleared; return writeSecureJson(companionFile, d); },
+        removeHandshake: () => removeSecureJson(companionFile),
+        port: () => interop.listeningPort(),
+        consolePid: process.pid,
+        node: id => c.agentById(id),
+        enqueue: (id, text, from) => c.enqueue(id, text, [], 'companion', from),
+        cancelQueued: (id, q) => c.cancelQueued(id, q),
+        interrupt: id => c.interruptForCompanion(id),
+        currentTask: id => c.currentTaskId(id) ?? null,
+        sending: id => c.isSending(id),
+        task: id => c.taskById(id),
+        replyOf: (id, taskId) => c.companionReply(id, taskId),
+        wake: id => c.wakeForCompanion(id),
+        isQuotaPause: r => r.startsWith(QUOTA_PAUSE_PREFIX),
+        onChange: (view, active) => c.companionChanged(view, active),
+        writeEvents: async d => { await cleared; return writeSecureJson(eventsFile, d); },
+        removeEvents: () => removeSecureJson(eventsFile),
+        inDnd: () => inDnd(ringSettings().dnd, new Date()),
+        statusChanged: () => desktopStatusWriter?.request(),
+      });
+      companionSvc = svc;
+      interop.companion = svc;
+      interop.desktopSay = (callerId, args) => svc.desktopSay(callerId, args);
+      c.setCompanion(svc);
+      const unwatch = watchPresence(presenceFile, svc);
+      companionStop = () => { unwatch(); svc.stop(); };
+    }
     // 判例庫:困難任務完成時請承辦節點寫判例(客觀欄位由主控台填),節點用 case_submit 提交
     const c = core, v = vault, s = store;
     cases = new CaseService({
@@ -632,7 +679,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     {
       const bs = boardSvc;
       // 第一次寫在 core.init() 之後(節點載入時不廣播,這裡先寫會是 0 個節點)
-      desktopStatusWriter = new DesktopStatusWriter(join(app.getPath('userData'), DESKTOP_STATUS_FILE), { agents: () => c.agentList(), items: () => bs.list() });
+      desktopStatusWriter = new DesktopStatusWriter(join(app.getPath('userData'), DESKTOP_STATUS_FILE), { agents: () => c.agentList(), items: () => bs.list(), companion: () => companionSvc?.status() ?? null });
     }
     // 白板的系統通知(總管回報使用者、通知暫停):白板一律不念,只用系統通知
     const boardNotify = (title: string, body: string) => {
@@ -890,6 +937,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     desktopStatusWriter?.close();
     stopObserver();
     interopRef?.stop();
+    companionStop?.();
     // 協作流程先關(之後節點停下來的事件不再推進流程):中止核實並等子程序結束(最多 10 秒)再寫回狀態、清掉核實的臨時資料夾
     const flowsDone = flows?.shutdown();
     flushHeat();

@@ -38,6 +38,8 @@ import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
 import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } from './memoir';
 import type { Store } from './store';
 import { CallHolds } from './call-hold';
+import { companionRules, type CompanionService } from './companion';
+import type { CompanionView } from '../shared/types';
 import type { CallVoice } from './call-voice';
 
 /** 手機通話送給總管的文字前面加的說明(白板 #29:回覆用角色的英文聲音念,claude 只有 voice.en.wav)。 */
@@ -108,9 +110,16 @@ export class Core {
   private interop: ((agentId: string) => StartOptions['interop']) | null = null;
   private sessions = new Map<string, AdapterSession>();
   /** 還沒告訴 agent 的變更(改名、換角色或角色卡被編輯),在下一則指令前面一起通知。 */
-  private notices = new Map<string, Set<'name' | 'persona'>>();
+  private notices = new Map<string, Set<'name' | 'persona' | 'desktop'>>();
   /** 總管節點(主控語音模式);存在設定的 chief。 */
   private chiefId: string | null = null;
+  /** 桌面助手(docs/桌面助手規格.md):指定的節點(設定 desktopAssistant)、是否允許桌面角色連線(設定 companionAllowed)。 */
+  private desktopId: string | null = null;
+  private companionAllowed = false;
+  private companionSvc: CompanionService | null = null;
+  /** 桌面角色要求的中斷:回到待命時不暫停佇列。 */
+  private softInterrupt = new Set<string>();
+  private companionView: CompanionView = { allowed: false, nodeId: null, state: 'off', active: false, actorName: '', serviceReady: false };
   /** 遠端裝置 id → 名稱(由 index.ts 接上 remote.ts);通話卡片顯示用。 */
   callDeviceName: ((deviceId: string) => string) | null = null;
   /** 通話掛斷、總管釋放時呼叫(由 index.ts 接上白板通知的補送)。 */
@@ -282,6 +291,12 @@ export class Core {
     const chief = this.store.getSetting('chief');
     if (chief && this.agents.has(chief)) this.chiefId = chief;
     this.recordChief();
+    const desk = this.store.getSetting('desktopAssistant');
+    if (desk && desk !== this.chiefId && this.agents.get(desk) && !this.agents.get(desk)!.parentId) this.desktopId = desk;
+    this.companionAllowed = this.store.getSetting('companionAllowed') === '1';
+    this.companionView = { ...this.companionView, allowed: this.companionAllowed, nodeId: this.desktopId, state: !this.companionAllowed ? 'off' : this.desktopId ? 'absent' : 'unassigned' };
+    // 桌面助手服務在 init 之前就接上了(index.ts),那時設定還沒讀進來:讀完再設定一次
+    if (this.companionSvc) this.configureCompanion();
     try { this.agyAllow = normalizeAgyAllow(JSON.parse(this.store.getSetting('agyAllow') ?? '[]')).rules; } catch { /* 設定壞了就當作沒有 */ }
     const stop = Number(this.store.getSetting('quotaStop'));
     if (Number.isInteger(stop) && stop >= 0 && stop <= 100) this.quotaStop = stop;
@@ -350,6 +365,7 @@ export class Core {
       characters: listCharacters(),
       portraitsDir: portraitsDir(),
       chiefId: this.chiefId,
+      companion: this.companionView,
       call: this.calls.view(),
       dashboard: this.dashboard(),
       links: this.links,
@@ -481,6 +497,7 @@ export class Core {
     const next = id && this.agents.get(id) && !this.agents.get(id)!.parentId ? id : null;
     if (id && !next) throw new Error('找不到這個節點(子代理不能當總管)');
     if (next === this.chiefId) return;
+    if (next && next === this.desktopId) throw new Error('這個節點是桌面助手,總管和桌面助手不能是同一個節點;請先解除桌面助手');
     const prev = this.chiefId;
     this.chiefId = next;
     this.store.setSetting('chief', next ?? '');
@@ -1068,6 +1085,7 @@ export class Core {
     this.agents.delete(id);
     try { this.board?.agentRemoved(id); } catch (e) { console.error('白板更新失敗', e); }
     if (this.chiefId === id) { this.chiefId = null; this.store.setSetting('chief', ''); this.recordChief(); this.broadcast({ chiefId: null }); }
+    if (this.desktopId === id) { this.desktopId = null; this.store.setSetting('desktopAssistant', ''); this.configureCompanion(); }
     this.broadcast({ removedId: id });
     this.schedulePump();
     return savepoint;
@@ -1189,7 +1207,7 @@ export class Core {
   private persona(agent: AgentInfo): string {
     const name = `你在 Entropy Nexus 主控台中的名字是「${agent.name}」。使用者會用這個名字稱呼你;被問到你的名字或你是誰時,以這個名字回答。使用者之後可能替你改名,屆時會以「主控台通知」開頭的訊息告訴你,請以最新通知的名字為準。`;
     const card = this.personaCard(agent);
-    const parts = [name, this.chiefRules(agent), card].filter(Boolean);
+    const parts = [name, this.chiefRules(agent), this.desktopRules(agent), card].filter(Boolean);
     return parts.join('\n\n');
   }
 
@@ -1226,7 +1244,7 @@ ${text}
 
   /** 取出並清掉這個節點待通知的變更,組成指令前面的「主控台通知」。 */
   private takeNotice(agent: AgentInfo): string {
-    const kinds = this.notices.get(agent.id) ?? new Set<'name' | 'persona'>();
+    const kinds = this.notices.get(agent.id) ?? new Set<'name' | 'persona' | 'desktop'>();
     const moved = this.cwdNotices.get(agent.id);
     if (!kinds.size && !moved) return '';
     this.notices.delete(agent.id);
@@ -1240,10 +1258,76 @@ ${text}
       const rules = this.chiefRules(agent);
       parts.push(rules ? `(主控台通知:你已被指定為總管節點,以下守則取代先前的總管設定。)\n${rules}` : '(主控台通知:如果你先前是總管節點,現在已經解除,不再套用總管守則。)');
     }
+    if (kinds.has('desktop')) {
+      const rules = this.desktopRules(agent);
+      parts.push(rules ? `(主控台通知:你現在是桌面助手,已經和桌面角色連線,以下守則取代先前的桌面助手設定。)\n${rules}` : '(主控台通知:桌面助手的連線已經停用,不再套用桌面助手守則;之後的訊息不會再顯示在桌面角色上。)');
+    }
     return `${parts.join('\n\n')}\n\n`;
   }
 
-  private addNotice(id: string, kind: 'name' | 'persona'): void {
+  /** 桌面助手守則:只給通道啟用中的桌面助手節點;其他節點回傳空字串。 */
+  private desktopRules(agent: AgentInfo): string {
+    if (!this.companionSvc || this.companionSvc.activeNodeId() !== agent.id) return '';
+    return companionRules(this.companionView.actorName);
+  }
+
+  /** 由 index.ts 接上桌面助手服務(companion.ts),接上後依目前的設定開始偵測。 */
+  setCompanion(svc: CompanionService): void {
+    this.companionSvc = svc;
+    this.configureCompanion();
+  }
+
+  private configureCompanion(): void {
+    this.companionView = { ...this.companionView, allowed: this.companionAllowed, nodeId: this.desktopId };
+    this.broadcast({ companion: this.companionView });
+    void this.companionSvc?.configure({ allowed: this.companionAllowed, nodeId: this.desktopId }).catch(e => console.error('桌面助手設定失敗', e));
+  }
+
+  /** 桌面助手服務回報狀態有變;通道啟用或停用時,新舊節點在下一則指令前收到主控台通知。 */
+  companionChanged(view: CompanionView, active: { from: string | null; to: string | null } | null): void {
+    this.companionView = view;
+    if (active) for (const a of [active.from, active.to]) if (a && this.agents.has(a)) {
+      this.addNotice(a, 'desktop');
+      this.note(a, a === active.to ? '桌面助手已和桌面角色連線:桌面上說的話會送給這個節點。' : '桌面助手已和桌面角色中斷連線。');
+    }
+    this.broadcast({ companion: view });
+  }
+
+  /** 允許桌面角色連線(預設關閉)。 */
+  setCompanionAllowed(on: boolean): void {
+    if (typeof on !== 'boolean' || on === this.companionAllowed) return;
+    this.companionAllowed = on;
+    this.store.setSetting('companionAllowed', on ? '1' : '0');
+    this.configureCompanion();
+  }
+
+  /** 指定桌面助手(null 表示解除);只能是最上層節點,不能是總管。 */
+  setDesktopAssistant(id: string | null): void {
+    const next = id && this.agents.get(id) && !this.agents.get(id)!.parentId ? id : null;
+    if (id && !next) throw new Error('找不到這個節點(子代理不能當桌面助手)');
+    if (next && next === this.chiefId) throw new Error('這個節點是總管,總管和桌面助手不能是同一個節點;請先解除總管');
+    if (next === this.desktopId) return;
+    this.desktopId = next;
+    this.store.setSetting('desktopAssistant', next ?? '');
+    this.configureCompanion();
+  }
+
+  /** 桌面助手的回覆用:這個任務回合裡節點最後一則回覆。 */
+  companionReply(id: string, taskId: string): string { return this.replyOf(id, taskId); }
+
+  /** 節點正在送出(從佇列取出、準備開任務)。 */
+  isSending(id: string): boolean { return this.starting.has(id); }
+
+  /** 桌面說話時自動喚醒休眠的桌面助手;轉移、終止中或使用者鎖定休眠時不喚醒。 */
+  wakeForCompanion(id: string): boolean {
+    const agent = this.agents.get(id);
+    if (!agent || agent.state !== 'sleeping' || agent.sleepLock || this.wakeBlocker(id)) return false;
+    this.onAdapterEvent(id, { type: 'note', text: '桌面角色傳來一句話,主控台自動喚醒這個節點。' });
+    void this.wake(id).catch(() => {});
+    return true;
+  }
+
+  private addNotice(id: string, kind: 'name' | 'persona' | 'desktop'): void {
     const set = this.notices.get(id) ?? new Set();
     set.add(kind);
     this.notices.set(id, set);
@@ -1315,6 +1399,13 @@ ${text}
 
   answerQuestion(id: string, requestId: string, answers: Record<string, string[]> | null): void {
     this.sessions.get(id)?.answerQuestion(requestId, answers);
+  }
+
+  /** 桌面角色中斷自己的回合:和使用者按中斷一樣,但不暫停節點的佇列(後面排著的話照常送出)。 */
+  interruptForCompanion(id: string): void {
+    if (!this.current.has(id)) return;
+    this.softInterrupt.add(id);
+    this.interrupt(id);
   }
 
   interrupt(id: string): void {
@@ -1590,7 +1681,7 @@ ${text}
     const interopOnly = this.capabilities.get(agent.backend)?.approvals === false;
     const restart = modelChanged || (modeChanged && !interopOnly);
     if (restart && (BUSY.has(agent.state) || agent.terminal)) throw new Error(`節點還在執行或在終端機模式,等它停下來再換${modelChanged ? '模型' : '權限模式'}。`);
-    if (patch.name !== undefined && patch.name.trim() && patch.name.trim() !== agent.name) { agent.name = patch.name.trim(); this.addNotice(id, 'name'); }
+    if (patch.name !== undefined && patch.name.trim() && patch.name.trim() !== agent.name) { agent.name = patch.name.trim(); this.addNotice(id, 'name'); this.companionSvc?.nodeRenamed(id); }
     if (patch.character !== undefined && patch.character !== agent.character) {
       // 新舊角色都沒有角色卡時只是換立繪,不必通知 agent
       const had = this.personaCard(agent);
@@ -1858,7 +1949,8 @@ ${text}
 
   /** 節點狀態改變時決定佇列要暫停還是繼續。這時還在處理事件,說明與送出都排到之後才做,避免重入。 */
   private queueOnState(agent: AgentInfo, state: AgentState): void {
-    const reason = state === 'idle' && this.interrupted.has(agent.id) ? '回合被中斷' : state === 'error' ? '回合出錯' : state === 'lost' ? '節點失聯' : '';
+    const soft = !BUSY.has(state) && this.softInterrupt.delete(agent.id);
+    const reason = state === 'idle' && this.interrupted.has(agent.id) && !soft ? '回合被中斷' : state === 'error' ? '回合出錯' : state === 'lost' ? '節點失聯' : '';
     if (reason && this.pauseQueue(agent, reason)) {
       const n = agent.queued.length;
       queueMicrotask(() => { if (this.agents.has(agent.id)) this.onAdapterEvent(agent.id, { type: 'note', text: `${reason},佇列已暫停(還有 ${n} 筆)。手動送出下一句或按佇列的「繼續」後恢復。` }); });
@@ -2356,6 +2448,7 @@ ${text}
     this.current.set(agent.id, task.id);
     this.pushTask(task);
     if (task.from?.board) { try { this.board?.taskStarted(task); } catch (e) { console.error('白板更新失敗', e); } }
+    if (task.from?.companion) { try { this.companionSvc?.taskStarted(task); } catch (e) { console.error('桌面助手更新失敗', e); } }
     return task;
   }
 
@@ -2425,6 +2518,7 @@ ${text}
     this.interrupted.delete(agentId);
     this.pushTask(task);
     if (task.from?.call) { try { this.calls.taskEnded(task.id); } catch (e) { console.error('通話更新失敗', e); } }
+    if (task.from?.companion) { try { this.companionSvc?.taskEnded(task); } catch (e) { console.error('桌面助手更新失敗', e); } }
     if (task.from?.board) { try { this.board?.taskEnded(task, summarizeForSpeech(this.turnText.get(agentId) ?? [])); } catch (e) { console.error('白板更新失敗', e); } }
     // 判例請求的回合結束:節點沒有提交(判斷不值得記)時清掉待撰寫的記號
     if (task.source === 'case') { try { this.cases?.requestEnded?.(task); } catch (e) { console.error('判例請求收尾失敗', e); } }

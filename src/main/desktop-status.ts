@@ -2,6 +2,7 @@ import { unlinkSync } from 'node:fs';
 import type { AgentInfo } from '../shared/types';
 import type { BoardItem } from '../shared/board';
 import { atomicWriteJson, StatsWriter } from './vault-stats.ts';
+import type { CompanionStatus } from './companion.ts';
 
 /**
  * 桌面狀態檔(白板 #77,評估見 docs/研究/桌面唯讀端點評估.md 方案 B;格式照 project hoshimi 的〈nexus-唯讀端點規格〉第 4 節):
@@ -29,10 +30,15 @@ export interface DesktopStatus {
   nodes: { total: number; busy: number; awaiting: number; error: number; states: string[] };
   board: { review: number; stuck: number; proposal: number; suggestion: number };
   attention: number;
+  /** 桌面助手的狀態代碼(選用,docs/桌面助手規格.md 第六節);通道沒啟用時沒有這個區塊。schema 不變。 */
+  companion?: CompanionStatus;
 }
 
+const COMPANION_STATES = new Set(['idle', 'working', 'awaiting', 'sleeping', 'error']);
+const COMPANION_TURNS = new Set(['none', 'queued', 'working', 'awaiting_approval']);
+
 /** 由節點與白板項目組出狀態(純函式)。只算頂層節點;白板只算沒刪除的項目。 */
-export function desktopStatus(agents: AgentInfo[], items: BoardItem[], now: number): DesktopStatus {
+export function desktopStatus(agents: AgentInfo[], items: BoardItem[], now: number, companion: CompanionStatus | null = null): DesktopStatus {
   const top = agents.filter(a => !a.parentId).sort((a, b) => a.createdAt - b.createdAt);
   const count = (f: (a: AgentInfo) => boolean) => top.filter(f).length;
   const live = items.filter(i => !i.deleted);
@@ -52,12 +58,17 @@ export function desktopStatus(agents: AgentInfo[], items: BoardItem[], now: numb
     proposal: n(i => !!i.proposal),
     suggestion: n(i => !!i.suggestion && i.status === 'todo'),
   };
-  return { schema: DESKTOP_STATUS_SCHEMA, ts: now, nodes, board, attention: nodes.awaiting + board.review + board.stuck + board.proposal + board.suggestion };
+  const out: DesktopStatus = { schema: DESKTOP_STATUS_SCHEMA, ts: now, nodes, board, attention: nodes.awaiting + board.review + board.stuck + board.proposal + board.suggestion };
+  // 只放白名單裡的狀態代碼(不放文字或節點名稱)
+  if (companion && COMPANION_STATES.has(companion.state) && COMPANION_TURNS.has(companion.turn)) out.companion = { state: companion.state, turn: companion.turn };
+  return out;
 }
 
 export interface DesktopStatusDeps {
   agents(): AgentInfo[];
   items(): BoardItem[];
+  /** 桌面助手的狀態代碼;通道沒啟用時回傳 null。 */
+  companion?(): CompanionStatus | null;
   now?(): number;
   /** 寫檔(預設 atomicWriteJson:先寫 .tmp 再改名);測試用。 */
   write?(file: string, data: unknown): Promise<boolean>;
@@ -81,11 +92,11 @@ export class DesktopStatusWriter {
     this.d = d;
     const write = d.write ?? ((f: string, data: unknown) => atomicWriteJson(f, data));
     this.w = new StatsWriter(
-      () => desktopStatus(this.d.agents(), this.d.items(), this.d.now?.() ?? Date.now()),
+      () => desktopStatus(this.d.agents(), this.d.items(), this.d.now?.() ?? Date.now(), this.d.companion?.() ?? null),
       async data => {
         if (this.closed) return true;
         const s = data as DesktopStatus;
-        const key = JSON.stringify({ nodes: s.nodes, board: s.board });
+        const key = JSON.stringify({ nodes: s.nodes, board: s.board, companion: s.companion ?? null });
         // 內容沒變就不寫,但超過心跳間隔要重寫一次(更新 ts)
         if (key === this.lastKey && s.ts - this.lastWriteAt < this.heartbeatMs) return true;
         const ok = await write(this.file, s);

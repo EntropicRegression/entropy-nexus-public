@@ -52,6 +52,7 @@ const SUITES = [
   { name: 'interop-ask-async', group: 'unit', min: 0.1, ...node('tests/interop-ask-async.test.mjs') },
   { name: 'call-voice', group: 'unit', min: 0.1, ...node('tests/call-voice.test.mjs') },
   { name: 'voice-handshake', group: 'unit', min: 0.1, ...node('tests/voice-handshake.test.mjs') },
+  { name: 'companion', group: 'unit', min: 0.1, ...node('tests/companion.test.mjs') },
   { name: 'window-size', group: 'unit', min: 0.1, ...node('tests/window-size.test.mjs') },
   { name: 'review-prompt', group: 'unit', min: 0.1, ...node('tests/review-prompt.test.mjs') },
   { name: 'dashboard-unit', group: 'unit', min: 0.1, ...node('tests/dashboard.test.mjs') },

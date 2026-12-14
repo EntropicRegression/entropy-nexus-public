@@ -197,7 +197,8 @@ export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Pa
  * 終端機輸出與外部觀察節點只給完整角色。
  */
 export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: string) => string | null): Update | null {
-  if (access.role === 'full') return u;
+  // 桌面助手只在主控台那台電腦設定,不推給遠端
+  if (access.role === 'full') { if (u.companion === undefined) return u; const { companion: _c, ...rest } = u; return Object.keys(rest).length ? rest : null; }
   const see = (id: string) => visible(access, rootOf(id));
   const out: Update = {};
   if (u.agent && visible(access, u.agent.parentId ? rootOf(u.agent.id) : u.agent.id)) out.agent = u.agent;

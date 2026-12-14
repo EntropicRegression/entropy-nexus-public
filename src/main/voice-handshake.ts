@@ -85,13 +85,13 @@ const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /**
- * 寫出交握檔;權限設不起來或寫入失敗時回傳 false,不留下暫存檔。
+ * 寫出只給目前使用者讀寫的 JSON(交握檔);權限設不起來或寫入失敗時回傳 false,不留下暫存檔。
  * 先建空的暫存檔並設好權限,再寫入權杖、改名(同一個資料夾,權限跟著檔案走)。
  * 寫入權杖用 r+ 開啟:暫存檔在設權限期間被刪掉(服務停了)時直接失敗,不會用資料夾的一般權限重建一份帶權杖的檔案。
  * 注意:權限設好之前已經開著空暫存檔的程式仍讀得到之後寫入的內容,所以資料夾本身要是只有這個使用者能進的
  * (%LOCALAPPDATA% 是;NEXUS_DATA_DIR 只用在測試與獨立資料夾)。
  */
-export async function writeVoiceHandshake(file: string, data: VoiceHandshake, io: HandshakeIo = {}): Promise<boolean> {
+export async function writeSecureJson(file: string, data: unknown, io: HandshakeIo = {}): Promise<boolean> {
   const restrict = io.restrict ?? restrictToCurrentUser;
   const tmp = `${file}.tmp`;
   try {
@@ -115,17 +115,26 @@ export async function writeVoiceHandshake(file: string, data: VoiceHandshake, io
   return false;
 }
 
-/** 刪除交握檔(與暫存檔);本來就不在也沒關係。讀的一方剛好開著檔案時刪不掉,在背景稍等重試幾次。 */
-export function removeVoiceHandshake(file: string): void {
+/**
+ * 刪除交握檔(與暫存檔);本來就不在也沒關係。讀的一方剛好開著檔案時刪不掉,在背景稍等重試幾次。
+ * 回傳的 promise 在重試都結束後才完成:接著要重寫同一個檔案的呼叫端要等它,免得晚到的重試把新檔刪掉。
+ */
+export function removeSecureJson(file: string): Promise<void> {
+  const retries: Promise<void>[] = [];
   for (const f of [file, `${file}.tmp`]) {
     try { unlinkSync(f); } catch (e) {
       if (!RETRY_CODES.has((e as NodeJS.ErrnoException)?.code ?? '')) continue;
-      void (async () => {
+      retries.push((async () => {
         for (let k = 1; k <= 5; k++) {
           await sleep(100 * k);
           try { unlinkSync(f); return; } catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return; }
         }
-      })();
+      })());
     }
   }
+  return Promise.all(retries).then(() => {});
 }
+
+/** 語音服務的交握檔(寫法與桌面助手的 companion.json 共用,見 companion.ts)。 */
+export const writeVoiceHandshake = (file: string, data: VoiceHandshake, io: HandshakeIo = {}): Promise<boolean> => writeSecureJson(file, data, io);
+export const removeVoiceHandshake = removeSecureJson;

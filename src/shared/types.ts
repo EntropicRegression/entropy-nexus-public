@@ -111,7 +111,7 @@ export interface AgentInfo {
  * 指令是從哪裡送出的(語音播報用):desktop 是桌面畫面、remote 是手機或瀏覽器版、interop 是節點互相呼叫或會議、
  * autopilot 是假資料的自動運作。只有 desktop 發起的回合完成時會念出摘要。
  */
-export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call' | 'schedule';
+export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call' | 'schedule' | 'companion';
 
 /** Nexus 通話的階段:waking 喚醒總管中、ready 可以說話(或已回覆)、talking 總管回覆中、ending 掛斷中(等回合停下)。 */
 export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending' | 'ended';
@@ -136,7 +136,14 @@ export interface TaskFrom {
   resume?: boolean;
   /** 排程喚醒觸發的回合(白板 #179,id 是 schedule):不帶 board,不會改動白板項目的狀態。 */
   schedule?: { id: string };
+  /** 桌面助手(Hoshimi 桌面角色)送來的一句話(id 是 companion;docs/桌面助手規格.md)。 */
+  companion?: { turnId: string };
 }
+
+/** 桌面助手職位的狀態:off 沒有允許連線、unassigned 沒有指定節點、absent 偵測不到 Hoshimi 桌面、companion_off/actor_off Hoshimi 關了 AI 對話或桌面角色、connected 已連線。 */
+export type CompanionState = 'off' | 'unassigned' | 'absent' | 'companion_off' | 'actor_off' | 'connected';
+/** 桌面助手的設定與狀態(給畫面顯示)。active 是通道已啟用(companion.json 已寫出);serviceReady 是節點互相呼叫服務有在聆聽。 */
+export interface CompanionView { allowed: boolean; nodeId: string | null; state: CompanionState; active: boolean; actorName: string; serviceReady: boolean }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
 export interface UsageWindow {
@@ -349,6 +356,8 @@ export interface Snapshot {
   access?: RemoteAccess;
   /** 總管節點(主控語音模式):使用者對它說的話由它分派給其他節點;null 表示沒有指定。 */
   chiefId: string | null;
+  /** 桌面助手(只有桌面畫面的快照才附上)。 */
+  companion?: CompanionView;
   /** 主面板節點的排列順序(最上層節點的 id;白板 #180,src/shared/node-order.ts)。沒列到的依建立時間接在後面。 */
   nodeOrder?: string[];
   /** 目前的通話(Nexus 通話);沒有就是 null。 */
@@ -487,6 +496,8 @@ export interface Update {
   observedRemovedId?: string;
   /** 總管節點換了(null 表示解除)。 */
   chiefId?: string | null;
+  /** 桌面助手的設定或狀態有變。 */
+  companion?: CompanionView;
   /** 通話開始、階段改變或掛斷(null)。 */
   call?: CallView | null;
   /** 總覽儀表的資料有變(花費、預算用量、任務統計、換日)。 */
@@ -828,6 +839,9 @@ export interface NexusApi {
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
   /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
   setQuotaResume(on: boolean): Promise<void>;
+  /** 桌面助手(只有桌面畫面能用):指定節點(null 表示解除;不能是總管)、允許桌面角色連線。 */
+  setDesktopAssistant?(id: string | null): Promise<void>;
+  setCompanionAllowed?(on: boolean): Promise<void>;
   /** 排程喚醒(白板 #179,只在主控台那台電腦的桌面畫面提供):nodesAllowed 是「允許節點自行設定排程喚醒」。 */
   scheduleState?(): Promise<{ schedules: ScheduleItem[]; nodesAllowed: boolean }>;
   /** at 是毫秒。 */

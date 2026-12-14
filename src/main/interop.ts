@@ -56,7 +56,7 @@ const MAX_DEPTH = 3;
 const MAX_PROMPT = 20000;
 const MAX_REPLY = 30000;
 export const INTEROP_SERVER = 'nexus';
-export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user', 'schedule_act'];
+export const INTEROP_TOOLS = ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user', 'schedule_act', 'desktop_say'];
 
 /** 轉接器啟動 CLI 時用來掛上工具的資訊。 */
 export interface InteropOptions {
@@ -413,6 +413,19 @@ const TOOL_DEFS = [
     },
   },
   {
+    name: 'desktop_say',
+    description: '只有桌面助手可以用:主動對使用者電腦桌面上的桌面角色(project hoshimi)說一句話,由桌面角色念出來。適合簡短提醒或回報(例如背景工作做完了)。限制:最多 200 字、口語簡短;兩次至少間隔 60 秒(被擋下時會告訴你還要等幾秒);勿擾時段不說;桌面角色沒有連線時不能用。其他節點要讓桌面角色說話,請用 ask_node 交給桌面助手。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '要說的話(200 字內,不要用 Markdown)。' },
+        expr: { type: 'string', description: '選填:表情,例如 smile、sad、angry、surprised、shy、sleepy。' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'call_user',
     description: '只有總管可以用:打電話給使用者的手機(手機要前景開著 App 才會響,否則改成桌面通知)。只能在兩種情況使用:有白板項目需要使用者處理(待驗收、卡住、提議、總管建議),或有節點在等授權;擇一指定 item 或 node。使用者要先在主控台開啟「允許總管來電」;勿擾時段、每小時上限、同一件事 30 分鐘內只響一次。不符條件時會回錯誤,請改用 board_act 的 notify_user。',
     inputSchema: {
@@ -448,6 +461,8 @@ export class Interop {
   scheduleTool: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
   /** 總管打給使用者的手機(call_user,白板 #83);由 index.ts 接上 src/main/call-ring.ts。 */
   callUser: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
+  /** 桌面助手主動說話(desktop_say,docs/桌面助手規格.md 第六節);由 index.ts 接上 companion.ts。 */
+  desktopSay: ((callerId: string, args: Record<string, unknown>) => Promise<string>) | null = null;
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'interop');
@@ -466,6 +481,14 @@ export class Interop {
     server.on('error', err => { this.error = `節點互相呼叫的工具服務無法在 127.0.0.1:${PORT} 聆聽:${err.message}`; this.server = null; });
     server.listen(PORT, '127.0.0.1');
     this.server = server;
+  }
+
+  /** 桌面助手服務(companion.ts);/companion/* 的請求交給它。 */
+  companion: { handle(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): Promise<void> } | null = null;
+
+  /** 服務有在聆聽時的連接埠;沒有時是 null(桌面助手不啟用)。 */
+  listeningPort(): number | null {
+    return this.server?.listening && !this.error ? PORT : null;
   }
 
   stop(): void {
@@ -632,6 +655,13 @@ export class Interop {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // 只接受以本機位址為主機名稱的請求,避免其他網站透過瀏覽器轉送請求進來
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+    const path = (req.url ?? '').split('?')[0];
+    // 桌面助手的通道(docs/桌面助手規格.md):和 /mcp 分開,權杖不同,任何錯誤一律 404
+    if (path.startsWith('/companion/')) {
+      if ((host !== '127.0.0.1' && host !== 'localhost') || !this.companion) { res.writeHead(404).end(); return; }
+      await this.companion.handle(req, res, path, new URLSearchParams((req.url ?? '').split('?')[1] ?? ''));
+      return;
+    }
     const m = /^\/mcp\/([0-9a-f]{48})$/.exec((req.url ?? '').split('?')[0]);
     const callerId = m ? this.tokens.get(m[1]) : undefined;
     if ((host !== '127.0.0.1' && host !== 'localhost') || !callerId) { res.writeHead(404).end(); return; }
@@ -701,6 +731,10 @@ export class Interop {
         if (params?.name === 'board_view' || params?.name === 'board_act' || params?.name === 'node_power') {
           if (!this.boardTool) throw new Error('白板功能沒有啟用。');
           return text(await this.boardTool(callerId, params.name, args));
+        }
+        if (params?.name === 'desktop_say') {
+          if (!this.desktopSay) throw new Error('桌面角色沒有連線。');
+          return text(await this.desktopSay(callerId, args));
         }
         if (params?.name === 'schedule_act') {
           if (!this.scheduleTool) throw new Error('排程喚醒功能沒有啟用。');

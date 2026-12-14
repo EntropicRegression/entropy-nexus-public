@@ -93,7 +93,7 @@ function saveDraft(id: string, d: Draft): void {
 }
 
 /** 對話視窗:左側立繪,右側對話紀錄、工具活動、授權選項與輸入欄。 */
-export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onClose, onOpen, isChief = false, call = null }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean; call?: CallView | null }) {
+export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onClose, onOpen, isChief = false, desktop = null, call = null }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean; desktop?: { active: boolean } | null; call?: CallView | null }) {
   const [hanging, setHanging] = useState(false);
   const forceHangup = async (): Promise<void> => {
     if (!call || hanging) return;
@@ -323,6 +323,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
         <header className="dlg-id">
           <b>{a.name}</b>
           {isChief && <span className="tag-chief" title="總管節點:你交代的事由它判斷交給哪個節點(對它用語音說話就等於全域語音)">總管</span>}
+          {desktop && <span className={`tag-desktop ${desktop.active ? 'on' : ''}`} title={desktop.active ? '桌面助手:已和 Hoshimi 的桌面角色連線,桌面上說的話會送給這個節點' : '桌面助手:目前沒有連線(要允許連線、Hoshimi 桌面正在執行並開著 AI 對話與桌面角色)'}>{desktop.active ? '桌面助手' : '桌面助手・未連線'}</span>}
           {call && <span className="tag-call" title="手機正在和總管通話;通話期間其他指令會先排隊,掛斷後送出">{call.phase === 'waking' ? '來電・喚醒中' : call.phase === 'ending' ? '掛斷中' : '通話中'}({call.deviceName})</span>}
           {call && <button className="ghost need-full" disabled={hanging || call.phase === 'ending'} onClick={() => void forceHangup()} title="結束這通電話:總管的回合還在跑會先中斷(最多等 30 秒),之後排隊的指令繼續送出">{hanging || call.phase === 'ending' ? '掛斷中…' : '強制掛斷'}</button>}
           <span className="muted">{isSub ? `子代理 · 由 ${parentName || '上層節點'} 呼叫` : `${BACKEND_LABEL[a.backend]}${a.simulated ? ' · 模擬' : ''}`}</span>
