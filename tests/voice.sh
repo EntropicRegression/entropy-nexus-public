@@ -64,7 +64,7 @@ if [ -f "$T/hs-1.json" ]; then
   hs_check "$R" '用檔案裡的權杖查得到 /health,不帶權杖被拒絕(回 404)' "$R"
   SID=$(MSYS_NO_PATHCONV=1 /c/Windows/System32/whoami.exe /user /fo csv /nh | grep -oE 'S-1-[0-9-]+')
   ACL=$(iconv -f UTF-16LE -t UTF-8 "$T/hs-acl.txt" 2>/dev/null | tr -d '\r\n')
-  echo "$ACL" | grep -q "D:PAI(A;;FA;;;$SID)\$" && R=ok || R="$ACL"
+  { echo "$ACL" | grep -q "D:PAI(A;;FA;;;$SID)$" || { case "$SID" in *-500) echo "$ACL" | grep -q "D:PAI(A;;FA;;;LA)$";; *) false;; esac; }; } && R=ok || R="$ACL"
   hs_check "$R" '存取清單只有目前使用者(不繼承)' "$R"
 else hs_check no '就緒時寫出' '沒有看到交握檔'; fi
 TL=$(cat "$T/hs-timeline.txt" 2>/dev/null)

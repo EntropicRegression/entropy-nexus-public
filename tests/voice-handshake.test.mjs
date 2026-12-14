@@ -43,7 +43,9 @@ test('權限:只有目前使用者(Windows 拿掉繼承,只授權目前使用者
     const sddl = readFileSync(tmpAcl, 'utf16le');
     assert.ok(/D:P/.test(sddl), `拿掉繼承:${sddl}`);
     const aces = [...sddl.matchAll(/\(A;[^)]*;([^;)]+)\)/g)].map(m => m[1]);
-    assert.deepEqual(aces, [sid], `只授權目前使用者:${sddl}`);
+    // 內建的 Administrator 帳號(RID 500,例如 CI 的執行環境)在 SDDL 裡會寫成別名 LA
+    assert.equal(aces.length, 1, `只有一筆允許:${sddl}`);
+    assert.ok(aces[0] === sid || (aces[0] === 'LA' && sid.endsWith('-500')), `只授權目前使用者:${sddl}`);
   } else {
     const { statSync } = await import('node:fs');
     assert.equal(statSync(file).mode & 0o777, 0o600);
