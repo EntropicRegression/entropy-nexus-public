@@ -218,3 +218,10 @@ export function sortItems(items: readonly BoardItem[]): BoardItem[] {
   const pr: Record<BoardPriority, number> = { high: 0, mid: 1, low: 2 };
   return [...items].sort((a, b) => (a.status === 'stuck' ? -1 : 0) - (b.status === 'stuck' ? -1 : 0) || pr[a.priority] - pr[b.priority] || b.updatedAt - a.updatedAt);
 }
+
+/** 截斷顯示的文字(白板 #219):超過時在結尾標明已截斷與看全文的方法,免得讀的人以為那就是全部。 */
+export function clipReport(text: string, max: number, seq?: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max)}…(已截斷,共 ${t.length} 字${seq ? `;全文用 board_view 的 item: "#${seq}" 查看` : ''})`;
+}

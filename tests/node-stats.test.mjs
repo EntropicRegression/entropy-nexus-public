@@ -2,7 +2,7 @@
 // 以及總管守則「各節點近況」段落的排序與字數截斷。
 // 用法:node --no-warnings tests/node-stats.test.mjs
 import assert from 'node:assert/strict';
-import { chiefStatsSection, computeNodeStats, computeProjectStats, emptyStats, formatDuration, isWorkTask, statsLine } from '../src/shared/node-stats.ts';
+import { chiefStatsSection, computeNodeStats, computeProjectStats, emptyStats, formatDuration, isWorkTask, rosterDiff, statsLine } from '../src/shared/node-stats.ts';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
@@ -131,6 +131,17 @@ test('主控台自己的請求(寫工作總結、寫判例)不算進節點統計
   ];
   const st = computeNodeStats(tasks, isWorkTask).get('a');
   assert.equal(st.tasks, 1); assert.equal(st.done, 1); assert.equal(st.failed, 0);
+});
+
+test('rosterDiff:只有新增、移除、改名、換模型、特長更新才算名單有變(白板 #219)', () => {
+  const A = { id: 'a', name: 'Imare', backendLabel: 'Claude', model: 'opus', strengths: '繪圖' };
+  const B2 = { id: 'b', name: 'Orin', backendLabel: 'Codex', model: '', strengths: '' };
+  assert.equal(rosterDiff([A, B2], [B2, A]), '', '順序不同不算');
+  const d = rosterDiff([A, B2], [{ ...A, name: 'Imara', model: 'sonnet', strengths: '繪圖、動畫' }, { id: 'c', name: 'Cleo', backendLabel: 'Gemini', model: 'pro', strengths: '翻譯' }]);
+  assert.ok(d.includes('「Imare」改名為「Imara」'), d);
+  assert.ok(d.includes('sonnet') && d.includes('繪圖、動畫'), d);
+  assert.ok(d.includes('新增 Cleo') && d.includes('翻譯'), d);
+  assert.ok(d.includes('移除 Orin'), d);
 });
 
 console.log(`通過(${passed} 項)`);

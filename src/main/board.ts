@@ -42,6 +42,11 @@ export interface BoardDeps {
   notifyUser?(title: string, body: string): void;
   /** 等回報多久才通知(毫秒),預設 REPORT_WAIT_MS;測試用。 */
   reportWaitMs?: number;
+  /**
+   * 項目其實還有工作在進行、不算太久沒回報(白板 #219):承辦節點還有執行中的子節點(背景子代理),
+   * 或項目掛著待觸發的排程喚醒(#179)。回傳 true 就跳過這次檢查,之後再看。
+   */
+  stillWorking?(item: BoardItem): boolean;
   now?(): number;
 }
 
@@ -52,6 +57,8 @@ const AUTO: BoardActor = { kind: 'system', name: '白板自動派出' };
 const WATCH: BoardActor = { kind: 'system', name: '白板' };
 /** 承辦節點正在跑回合(這時候不算「沒回報」,等它跑完再看)。 */
 const RUNNING = new Set(['planning', 'working', 'awaiting']);
+/** 還有子節點或排程在進行時,等回報的通知最多延後到門檻的幾倍(白板 #219;門檻 30 分鐘時是 4 小時)。 */
+export const STILL_WORKING_MAX = 8;
 /** 節點傳了預定承辦節點或自動派出時的錯誤(設定它們等於派工,節點不能派工)。 */
 const NODE_NO_AUTO = '一般節點不能設定預定承辦節點(planned_node)或解鎖後自動派出(auto_dispatch):這等於派工,請由使用者或總管設定';
 const hasAutoFields = (x: Record<string, unknown>) => x.plannedAssigneeId !== undefined || x.autoDispatch !== undefined;
@@ -464,6 +471,10 @@ export class BoardService {
       if (this.settingsOf(i.projectId).paused) continue;
       const a = i.assigneeId ? agents.get(i.assigneeId) : undefined;
       if (a && RUNNING.has(a.state)) continue;
+      // 還有工作在進行最多延後到門檻的 STILL_WORKING_MAX 倍(子節點卡住、沒收到結束通知時不會永遠不通知)
+      if (now - i.awaitingReport < wait * STILL_WORKING_MAX) {
+        try { if (this.d.stillWorking?.(i)) continue; } catch { /* 查不到就照常檢查 */ }
+      }
       const mins = Math.round((now - i.awaitingReport) / 60000);
       const who = i.assigneeName || '承辦節點';
       const text = `${who}的回合結束已經 ${mins} 分鐘,還沒回報完成或進度(可能還有背景工作在跑)。可以去問它,或確認做完後手動標成待驗收。`;

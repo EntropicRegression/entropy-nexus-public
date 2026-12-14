@@ -602,6 +602,8 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       autoWake: (agentId, actor) => c.autoWakeForBoard(agentId, { byChief: actor.kind !== 'user', chiefPower: s.getSetting('board:chiefPower') !== '0' }),
       // 回合結束後太久沒回報(白板 #178):使用者管理的專案發系統通知(boardNotify 在下面定義,呼叫時已經有了)
       notifyUser: (title, body) => boardNotify(title, body),
+      // 承辦節點還有子節點在跑、或項目掛著待觸發的排程,不算太久沒回報(白板 #219;scheduleSvc 在下面建立,呼叫時已經有了)
+      stillWorking: item => (!!item.assigneeId && c.hasRunningSubs(item.assigneeId)) || (!!item.assigneeId && !!scheduleSvc?.hasPendingFor(item.id, item.assigneeId)),
       ...(Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) > 0 ? { reportWaitMs: Number(process.env.NEXUS_BOARD_REPORT_WAIT_MS) } : {}),
     });
     core.attachBoard(boardSvc);

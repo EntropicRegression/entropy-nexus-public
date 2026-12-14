@@ -48,6 +48,10 @@ export class ScheduleService {
 
   list(): ScheduleItem[] { return [...this.items.values()].sort((a, b) => a.at - b.at); }
   get(id: string): ScheduleItem | undefined { return this.items.get(id); }
+  /** 承辦節點替這個白板項目排了待觸發的喚醒(白板 #219:等回報的逾時檢查跳過)。別的節點掛同一個項目的排程不算。 */
+  hasPendingFor(itemId: string, agentId: string): boolean {
+    return [...this.items.values()].some(s => s.itemId === itemId && s.agentId === agentId && s.status === 'pending');
+  }
 
   private put(s: ScheduleItem): void {
     this.items.set(s.id, s);

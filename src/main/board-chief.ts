@@ -1,5 +1,8 @@
 import type { AgentInfo } from '../shared/types';
-import { BOARD_STATUS_LABEL, type BoardItem, type BoardProjectSettings } from '../shared/board';
+import { BOARD_STATUS_LABEL, clipReport, type BoardItem, type BoardProjectSettings } from '../shared/board';
+
+/** 通知裡的回報最多幾個字(白板 #219:原本 120 字常把關鍵資訊切掉);更長的標明已截斷,全文用 board_view 的 item 查看。 */
+export const NOTICE_REPORT_MAX = 400;
 
 /**
  * 白板變化 → 通知總管(docs/總任務白板規劃.md「流程」第 4 步)。
@@ -171,10 +174,10 @@ function describe(prev: BoardItem | undefined, next: BoardItem, logText: string,
   if ((prev.status === 'assigned' && next.status === 'doing') || (prev.status === 'todo' && next.status === 'assigned')) return '';
   // 回合結束後太久沒回報(白板 #178)
   if (next.status === 'doing' && next.reportOverdue && !prev.reportOverdue) return `承辦節點回合結束後太久沒回報完成或進度(可能還有背景工作在跑)。可以問承辦節點;確認做完的話,共同管理的專案可以用 board_act update status=review 標成待驗收`;
-  if (prev.status !== next.status) return `${BOARD_STATUS_LABEL[prev.status]} → ${BOARD_STATUS_LABEL[next.status]}${next.lastReport && (next.status === 'review' || next.status === 'stuck') ? `(${next.lastReport.slice(0, 120)})` : ''}`;
+  if (prev.status !== next.status) return `${BOARD_STATUS_LABEL[prev.status]} → ${BOARD_STATUS_LABEL[next.status]}${next.lastReport && (next.status === 'review' || next.status === 'stuck') ? `(${clipReport(next.lastReport, NOTICE_REPORT_MAX, next.seq)})` : ''}`;
   // 精簡通知:狀態沒變的純進度回報不叫醒總管(最新回報留在項目上,board_view 看得到)
   if (quiet) return '';
-  if (next.log.length > prev.log.length && next.log[next.log.length - 1].kind === 'reported') return `承辦節點回報:${logText.slice(0, 120)}`;
+  if (next.log.length > prev.log.length && next.log[next.log.length - 1].kind === 'reported') return `承辦節點回報:${clipReport(logText, NOTICE_REPORT_MAX, next.seq)}`;
   return '';
 }
 

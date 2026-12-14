@@ -1,5 +1,5 @@
 import type { AgentInfo } from '../shared/types';
-import { BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, BOARD_STATUSES, sortItems, type BoardActor, type BoardItem, type BoardProject } from '../shared/board';
+import { BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, BOARD_STATUSES, clipReport, sortItems, type BoardActor, type BoardItem, type BoardProject } from '../shared/board';
 import type { BoardService } from './board';
 
 /**
@@ -37,7 +37,11 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
   if (!caller) throw new Error('呼叫者不是面板上的節點。');
   const chief = d.isChief(callerId);
   const actor: BoardActor = { kind: chief ? 'chief' : 'node', id: caller.id, name: caller.name };
-  if (name === 'board_view') return view(d, caller, chief, str(args, 'project', 'project_id', 'project_name'));
+  if (name === 'board_view') {
+    const itemKey = str(args, 'item', 'item_id');
+    if (itemKey) return viewItem(d, caller, chief, itemKey);
+    return view(d, caller, chief, str(args, 'project', 'project_id', 'project_name'));
+  }
   if (name === 'node_power') return power(d, caller, chief, str(args, 'action'), str(args, 'node', 'node_id', 'name', 'target'));
   if (name !== 'board_act') throw new Error(`沒有這個工具:${name}`);
 
@@ -158,13 +162,40 @@ async function view(d: BoardToolDeps, caller: AgentInfo, chief: boolean, project
     for (const st of BOARD_STATUSES) {
       for (const i of mine.filter(x => x.status === st)) {
         const flags = [i.proposal ? '提議中' : '', i.suggestion ? `總管建議給 ${i.suggestion.agentName}` : '', d.board.autoDispatchOf(i) ? `解鎖後自動派給 ${i.plannedAssigneeName || '?'}` : ''].filter(Boolean).join(',');
-        out.push(`- #${i.seq} [${BOARD_STATUS_LABEL[i.status]}${flags ? `|${flags}` : ''}] ${i.title}(優先度${BOARD_PRIORITY_LABEL[i.priority]}${i.assigneeName ? `,承辦 ${i.assigneeName}` : ''}${i.dependsOn.length ? `,前置 ${i.dependsOn.map(id => `#${items.find(x => x.id === id)?.seq ?? '?'}`).join(' ')}` : ''})${i.lastReport ? `:${i.lastReport.slice(0, 150)}` : ''}`);
+        out.push(`- #${i.seq} [${BOARD_STATUS_LABEL[i.status]}${flags ? `|${flags}` : ''}] ${i.title}(優先度${BOARD_PRIORITY_LABEL[i.priority]}${i.assigneeName ? `,承辦 ${i.assigneeName}` : ''}${i.dependsOn.length ? `,前置 ${i.dependsOn.map(id => `#${items.find(x => x.id === id)?.seq ?? '?'}`).join(' ')}` : ''})${i.lastReport ? `:${clipReport(i.lastReport, 150, i.seq)}` : ''}`);
       }
     }
     if (done) out.push(`(另有 ${done} 項已完成)`);
   }
   return out.join('\n');
 }
+
+/** 單一項目的詳情(白板 #219):完整的說明、最新回報與最近的紀錄;只看得到自己所屬專案的項目(總管看全部)。 */
+async function viewItem(d: BoardToolDeps, caller: AgentInfo, chief: boolean, key: string): Promise<string> {
+  const k = key.replace(/^#/, '').trim();
+  const list = d.board.list();
+  const i = /^\d+$/.test(k) ? list.find(x => x.seq === Number(k)) : list.find(x => x.id === k);
+  if (!i || i.deleted) throw new Error(`找不到白板項目 ${key}。`);
+  if (!chief && i.assigneeId !== caller.id) {
+    const p = (await d.board.projects()).find(x => x.id === i.projectId);
+    if (!p?.members.some(m => m.id === caller.id)) throw new Error('你不屬於這個項目的專案,看不到它。');
+  }
+  const out = [
+    `#${i.seq} [${BOARD_STATUS_LABEL[i.status]}] ${i.title}(專案 ${i.projectName},優先度${BOARD_PRIORITY_LABEL[i.priority]}${i.assigneeName ? `,承辦 ${i.assigneeName}` : ''})`,
+    i.body ? `說明:\n${clipReport(i.body, ITEM_TEXT_MAX)}` : '說明:(沒有)',
+    `最新回報:\n${i.lastReport ? clipReport(i.lastReport, ITEM_TEXT_MAX) : '(沒有)'}`,
+    '最近紀錄(新的在前):',
+    ...[...i.log].reverse().slice(0, ITEM_LOG_MAX).map(l => `- ${new Date(l.ts).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} ${l.actor.name || l.actor.kind}:${clipReport(l.text, ITEM_LOG_TEXT_MAX)}`),
+  ];
+  if (i.log.length > ITEM_LOG_MAX) out.push(`(另有 ${i.log.length - ITEM_LOG_MAX} 筆較舊的紀錄)`);
+  return out.join('\n');
+}
+
+/** board_view 單一項目時最多列幾筆紀錄。 */
+const ITEM_LOG_MAX = 15;
+/** 單一項目的說明、回報與每筆紀錄的上限(工具結果不要無限長)。 */
+const ITEM_TEXT_MAX = 6000;
+const ITEM_LOG_TEXT_MAX = 500;
 
 async function power(d: BoardToolDeps, caller: AgentInfo, chief: boolean, action: string, key: string): Promise<string> {
   if (!chief) throw new Error('只有總管可以喚醒或休眠節點。');
