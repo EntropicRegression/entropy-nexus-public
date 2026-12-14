@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { ItemScheduleTag, ScheduleButton } from './Schedule';
 import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
 import {
   BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, needsUser, sortItems,
@@ -235,6 +236,7 @@ function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = fal
         <span className="bd-seq">#{item.seq}</span>
         {blocked.length > 0 && <span className="bd-lock" title={`要先完成:${blocked.map(b => `#${b.seq} ${b.title}`).join('、')}`}>🔒 等 {blocked.map(b => `#${b.seq}`).join(' ')}</span>}
         {tag && <span className="bd-chief-tag" title={tag === '總管派' ? '這次是總管派出的' : '這次是總管驗收的(可以在詳情裡退回重做)'}>{tag}</span>}
+        <ItemScheduleTag itemId={item.id} />
         <span className="bd-time">{ago(item.updatedAt, now)}</span>
       </div>
       <div className="bd-title">{item.title}</div>
@@ -720,6 +722,7 @@ function Detail({ ctl, item, state, agents, onOpenAgent }: { ctl: BoardCtl; item
           ? <button className="ghost bd-del" onClick={() => void run(async () => { await window.nexus.boardRemove(item.id); ctl.setDrawer(null); })}>再按一次確認刪除</button>
           : <button className="ghost bd-del" disabled={doing} onClick={() => setConfirmDel(true)} title={doing ? '進行中的項目要先在節點的對話中斷' : '刪除(紀錄保留)'}>刪除</button>}
         <span className="spacer" />
+        {item.assigneeId && item.status !== 'done' && !item.proposal && <ScheduleButton opts={{ agentId: item.assigneeId, itemId: item.id, itemSeq: item.seq }} label="排程喚醒" />}
         {(item.status === 'doing' || item.status === 'stuck') && item.assigneeId && !item.proposal && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'review'))} title={MARK_REVIEW_HINT}>標成待驗收</button>}
         {item.status !== 'done' && item.status !== 'review' && !item.proposal && <button onClick={() => void run(() => window.nexus.boardSetStatus(item.id, 'done'))} title="不經驗收,直接標成完成">標成完成</button>}
         {item.status === 'review' && <button className="bd-ok" onClick={() => void run(() => window.nexus.boardAccept(item.id))}>✓ 驗收</button>}

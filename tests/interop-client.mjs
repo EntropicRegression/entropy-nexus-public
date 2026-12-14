@@ -33,7 +33,7 @@ try {
   check('通知回 202', (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).status === 202);
   const tools = (await rpc(url, 'tools/list', {})).body.result.tools.map(t => t.name);
   // 只比對有哪些工具,不比對順序(工具是幾個功能各自加進清單的)
-  check('十五個工具(含協作流程的 step_report、白板的 board_view、board_act、node_power 與來電的 call_user)', [...tools].sort().join() === ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user'].sort().join(), tools.join());
+  check('十六個工具(含協作流程的 step_report、白板的 board_view、board_act、node_power、來電的 call_user 與排程的 schedule_act)', [...tools].sort().join() === ['list_nodes', 'ask_node', 'wait_reply', 'start_meeting', 'meeting_say', 'memory_search', 'memory_read', 'memory_write', 'case_submit', 'memory_draft', 'step_report', 'board_view', 'board_act', 'node_power', 'call_user', 'schedule_act'].sort().join(), tools.join());
   check('權杖不對是 404', (await rpc(url.replace(/[0-9a-f]{48}$/, 'f'.repeat(48)), 'tools/list', {})).status === 404);
   check('GET 不接受', (await fetch(url)).status === 405);
 

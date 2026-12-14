@@ -3,6 +3,7 @@
 import type { DashboardData } from './dashboard';
 import type { DecisionChoice, FlowRunView, FlowStartInput, FlowTemplateInfo, ProjectFlowConfig } from './flow';
 import type { BoardItem, BoardProject, BoardProjectSettings, BoardState, BoardStatus } from './board';
+import type { ScheduleItem } from './schedule';
 
 export type Backend = 'claude' | 'codex' | 'antigravity';
 
@@ -110,7 +111,7 @@ export interface AgentInfo {
  * 指令是從哪裡送出的(語音播報用):desktop 是桌面畫面、remote 是手機或瀏覽器版、interop 是節點互相呼叫或會議、
  * autopilot 是假資料的自動運作。只有 desktop 發起的回合完成時會念出摘要。
  */
-export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call';
+export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call' | 'schedule';
 
 /** Nexus 通話的階段:waking 喚醒總管中、ready 可以說話(或已回覆)、talking 總管回覆中、ending 掛斷中(等回合停下)。 */
 export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending' | 'ended';
@@ -133,6 +134,8 @@ export interface TaskFrom {
   call?: { callId: string };
   /** 額度恢復後主控台自動送出的接續回合(白板 #218):這個回合又因額度中斷就不再自動重試。 */
   resume?: boolean;
+  /** 排程喚醒觸發的回合(白板 #179,id 是 schedule):不帶 board,不會改動白板項目的狀態。 */
+  schedule?: { id: string };
 }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
@@ -465,6 +468,9 @@ export interface Update {
   idleSleep?: { on: boolean; minutes: number };
   quotaStop?: number;
   quotaResume?: boolean;
+  /** 排程喚醒的清單或設定改了(白板 #179;只推給桌面畫面)。 */
+  schedules?: ScheduleItem[];
+  scheduleNodes?: boolean;
   /** 主面板節點的排列順序改了(白板 #180)。 */
   nodeOrder?: string[];
   usage?: BackendUsage;
@@ -822,6 +828,15 @@ export interface NexusApi {
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
   /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
   setQuotaResume(on: boolean): Promise<void>;
+  /** 排程喚醒(白板 #179,只在主控台那台電腦的桌面畫面提供):nodesAllowed 是「允許節點自行設定排程喚醒」。 */
+  scheduleState?(): Promise<{ schedules: ScheduleItem[]; nodesAllowed: boolean }>;
+  /** at 是毫秒。 */
+  scheduleCreate(input: { agentId: string; at: number; prompt: string; itemId?: string }): Promise<ScheduleItem>;
+  scheduleUpdate(id: string, patch: { at?: number; prompt?: string }): Promise<ScheduleItem>;
+  scheduleCancel(id: string): Promise<ScheduleItem>;
+  /** 補觸發:未觸發、錯過或待觸發的立刻觸發一次。 */
+  scheduleFire(id: string): Promise<ScheduleItem>;
+  setScheduleNodes(on: boolean): Promise<void>;
   openPortraitsFolder(): Promise<void>;
   /** 角色的 Q 版頭像(data URL;立繪資料夾\<角色>\avatar.png 或 chibi_avatar.png),沒有就是 null。 */
   getAvatar(character: string): Promise<string | null>;
