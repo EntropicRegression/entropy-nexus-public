@@ -142,17 +142,21 @@ export async function boardTool(d: BoardToolDeps, callerId: string, name: string
 }
 
 async function view(d: BoardToolDeps, caller: AgentInfo, chief: boolean, projectKey: string): Promise<string> {
-  const projects = (await d.board.projects()).filter(p => chief || p.members.some(m => m.id === caller.id));
+  const all = (await d.board.projects()).filter(p => chief || p.members.some(m => m.id === caller.id));
+  // 已關閉的專案(白板 #265)不列出,也不算「可以發布的專案」;總管另外看得到名稱
+  const projects = all.filter(p => !p.closed);
+  const closedLine = chief && all.some(p => p.closed) ? `已關閉的專案(不能發布,要使用者從白板叫回):${all.filter(p => p.closed).map(p => p.name).join('、')}` : '';
   const items = d.board.list();
   // 沒指定專案時只列出有任務的專案(和畫面一致);沒有任務的專案另外列名稱,可以用 board_act create 發布第一件
   const withItems = projects.filter(p => items.some(i => i.projectId === p.id));
   const shown = projectKey ? projects.filter(p => p.id.toLowerCase() === projectKey.toLowerCase() || p.name.toLowerCase() === projectKey.toLowerCase()) : withItems;
   const idle = projectKey ? [] : projects.filter(p => !withItems.includes(p));
   const idleLine = idle.length ? `還沒有任務、可以發布的專案:${idle.map(p => p.name).join('、')}` : '';
-  if (!projects.length) return chief ? '白板上還沒有專案。' : '你不屬於白板上的任何專案。';
-  if (!shown.length) return projectKey ? '沒有這個專案(或你不屬於它)。' : `白板上還沒有任務。${idleLine}`;
+  if (!projects.length) return chief ? `白板上還沒有專案。${closedLine}` : '你不屬於白板上的任何專案。';
+  if (!shown.length) return projectKey ? `沒有這個專案(或你不屬於它${all.some(p => p.closed) ? '、或它已經關閉' : ''})。` : [`白板上還沒有任務。${idleLine}`, closedLine].filter(Boolean).join('\n');
   const out: string[] = [chief ? '(你是總管:看得到所有專案。)' : `(你是 ${caller.name}:只看得到自己所屬的專案;可以發布待辦,也可以修改自己發布或自己承辦的項目。)`];
   if (idleLine) out.push(idleLine);
+  if (closedLine) out.push(closedLine);
   for (const p of shown) {
     const mine = sortItems(items.filter(i => i.projectId === p.id && i.status !== 'done'));
     const done = items.filter(i => i.projectId === p.id && i.status === 'done').length;

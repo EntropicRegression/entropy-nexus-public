@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentInfo, TaskFrom, TaskInfo, Update } from '../shared/types';
 import {
-  AUTO_DISPATCH_DEFAULT_KEY, AUTO_DISPATCH_MIGRATED_KEY, BOARD_STATUS_LABEL, DEFAULT_PROJECT, REPORT_WAIT_MS, autoDispatchOn, blockedBy, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
+  AUTO_DISPATCH_DEFAULT_KEY, AUTO_DISPATCH_MIGRATED_KEY, BOARD_STATUS_LABEL, DEFAULT_PROJECT, REPORT_WAIT_MS, autoDispatchOn, blockedBy, closeBlockers, isActive, dispatchPrompt, normalizeCreate, normalizePriority, normalizeProject, onTaskEnd, onTaskStart, withLog,
   BODY_MAX, TITLE_MAX,
   type BoardActor, type BoardItem, type BoardMember, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../shared/board';
@@ -210,7 +210,16 @@ export class BoardService {
   async setProject(projectId: string, patch: Partial<BoardProjectSettings>): Promise<BoardProject[]> {
     if (!projectId) throw new Error('沒有指定專案');
     const before = this.settingsOf(projectId);
-    const next = normalizeProject({ ...before, ...(patch ?? {}) });
+    // 關閉與叫回(白板 #265):closedAt 由這裡填,不收畫面傳來的值
+    const { closedAt: _ignored, ...rest } = (patch ?? {}) as Partial<BoardProjectSettings>;
+    void _ignored;
+    const next = normalizeProject({ ...before, ...rest });
+    if (next.closed && !before.closed) {
+      const open = closeBlockers(projectId, this.list());
+      if (open.length) throw new Error(`還有 ${open.length} 項沒完成,不能關閉:${open.slice(0, 5).map(i => `#${i.seq} ${i.title}(${i.proposal ? '提議' : BOARD_STATUS_LABEL[i.status]})`).join('、')}${open.length > 5 ? ' 等' : ''}。請先完成、擱置,提議可以婉拒。`);
+      next.closedAt = this.now();
+    } else if (!next.closed) next.closedAt = 0;
+    else next.closedAt = before.closedAt;
     this.d.setSetting(`board:project:${projectId}`, JSON.stringify(next));
     // 恢復運作:重新開始算總管重派的次數(否則同一筆一碰就又暫停)
     if (before.paused && !next.paused) this.d.setSetting(`board:resumed:${projectId}`, String(this.now()));
@@ -231,6 +240,7 @@ export class BoardService {
     const projectId = typeof x.projectId === 'string' ? x.projectId : '';
     const project = (await this.projects()).find(p => p.id === projectId);
     if (!project) throw new Error('請選擇白板上的專案');
+    if (project.closed) throw new Error(`「${project.name}」已經關閉,請先從白板的「已關閉的專案」叫回`);
     const v = normalizeCreate(input);
     const assigneeId = typeof x.assigneeId === 'string' ? x.assigneeId : '';
     // 要同時分派時先檢查,免得項目建好了才分派失敗(使用者重試會建出重複的項目)
@@ -527,6 +537,7 @@ export class BoardService {
   /** 專案暫停時拒絕總管的操作。 */
   private ensureOpen(projectId: string): BoardProjectSettings {
     const s = this.settingsOf(projectId);
+    if (s.closed) throw new Error('這個專案已經關閉,要等使用者從白板的「已關閉的專案」叫回');
     if (s.paused) throw new Error(`這個專案的白板已暫停${s.pauseReason ? `(${s.pauseReason})` : ''},要等使用者恢復`);
     return s;
   }

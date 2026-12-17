@@ -387,6 +387,27 @@ test('board_view 的 item:看單一項目的完整說明、回報與紀錄;非�
   assert.ok(sent[0].includes('回報'.repeat(200)) && !sent[0].includes(long) && sent[0].includes('共 600 字'), sent[0]);
 });
 
+test('工具:關閉的專案不列在 board_view、不算可以發布的專案,也不能用 board_act create(白板 #265)', async () => {
+  const r = rig();
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: 'anima 的事' });
+  r.svc.setStatus(a.id, 'done');
+  await r.svc.setProject('c:/other', { closed: true });
+  let v = await r.tool('chief', 'board_view', {});
+  assert.ok(/可以發布的專案:[^\n]*agent lobby/.test(v));
+  assert.ok(!/可以發布的專案:[^\n]*other/.test(v), '關閉的專案不算可以發布');
+  assert.ok(/已關閉的專案[^\n]*other/.test(v), '總管看得到關閉的名稱');
+  await r.svc.setProject('c:/p/anima', { closed: true });
+  v = await r.tool('chief', 'board_view', {});
+  assert.ok(!v.includes('anima 的事'), '關閉專案的項目不列出');
+  assert.ok(/已關閉的專案[^\n]*anima/.test(v));
+  assert.ok(!(await r.tool('a1', 'board_view', {})).includes('已關閉的專案'), '只有總管看得到關閉清單');
+  await assert.rejects(r.tool('chief', 'board_act', { action: 'create', project: 'anima', title: '新的' }), /已經關閉/);
+  await r.svc.setProject('c:/p/anima', { closed: false });
+  v = await r.tool('chief', 'board_view', {});
+  assert.ok(v.includes('anima') && !/已關閉的專案[^\n]*anima/.test(v), '叫回後恢復');
+  assert.ok((await r.tool('chief', 'board_act', { action: 'create', project: 'anima', title: '叫回後的新項目' })).length > 0);
+});
+
 test('工具:board_view 總管看全部、其他節點只看自己的專案;board_act 的權限', async () => {
   const r = rig();
   await r.svc.create({ projectId: 'c:/p/anima', title: 'anima 的事' });

@@ -719,5 +719,48 @@ test('升級遷移:既有項目設了預定承辦卻沒開自動派出,定為明
   assert.equal(r2.svc.get('y1').autoDispatch, undefined);
 });
 
+test('關閉專案:有未完成項目就拒絕;空專案、全部完成或擱置可以關;資料保留、可以叫回(白板 #265)', async () => {
+  const r = rig();
+  // 空專案可以關,closedAt 由服務填、畫面傳來的值不收
+  let ps = await r.svc.setProject('c:/lobby', { closed: true, closedAt: 5 });
+  const lobby = ps.find(p => p.id === 'c:/lobby');
+  assert.equal(lobby.closed, true); assert.ok(lobby.closedAt > 5);
+  await assert.rejects(r.svc.create({ projectId: 'c:/lobby', title: 'x' }), /已經關閉/);
+  ps = await r.svc.setProject('c:/lobby', { closed: false });
+  assert.equal(ps.find(p => p.id === 'c:/lobby').closedAt, 0, '叫回後清掉關閉時間');
+  await r.svc.create({ projectId: 'c:/lobby', title: '叫回後可以新增' });
+  // 有待辦、提議就拒絕,錯誤列出項目
+  const a = await r.svc.create({ projectId: 'c:/p/anima', title: '還沒做' });
+  const p = await r.svc.create({ projectId: 'c:/p/anima', title: '總管提議' }, { kind: 'chief', id: 'c0', name: 'Hestia' }, { proposal: true });
+  await assert.rejects(r.svc.setProject('c:/p/anima', { closed: true }), /還有 2 項沒完成.*#\d+ 還沒做.*提議/);
+  assert.equal(r.svc.settingsOf('c:/p/anima').closed, false);
+  r.svc.setStatus(a.id, 'done');
+  await assert.rejects(r.svc.setProject('c:/p/anima', { closed: true }), /還有 1 項/);
+  r.svc.declineProposal(p.id);
+  const b = await r.svc.create({ projectId: 'c:/p/anima', title: '擱置的' });
+  r.svc.setStatus(b.id, 'shelved');
+  ps = await r.svc.setProject('c:/p/anima', { closed: true });
+  assert.equal(ps.find(x => x.id === 'c:/p/anima').closed, true);
+  assert.equal(r.svc.get(a.id).status, 'done', '項目資料保留');
+  assert.equal(r.svc.get(b.id).status, 'shelved');
+  // 關閉期間其他設定照改、關閉時間不變
+  const at = r.svc.settingsOf('c:/p/anima').closedAt;
+  await r.svc.setProject('c:/p/anima', { limit: 2 });
+  assert.equal(r.svc.settingsOf('c:/p/anima').closedAt, at);
+  await assert.rejects(r.svc.create({ projectId: 'c:/p/anima', title: 'y' }), /已經關閉/);
+  await r.svc.setProject('c:/p/anima', { closed: false });
+  assert.equal(r.svc.list().filter(i => i.projectId === 'c:/p/anima' && !i.deleted).length, 2, '叫回後項目都在');
+});
+
+test('closeBlockers 與 normalizeProject 的關閉欄位(白板 #265)', () => {
+  const it = (status, over = {}) => ({ projectId: 'p', status, deleted: false, ...over });
+  const list = [it('todo'), it('done'), it('shelved'), it('review'), it('todo', { deleted: true }), it('todo', { projectId: 'q' })];
+  assert.deepEqual(B.closeBlockers('p', list).map(i => i.status), ['todo', 'review']);
+  assert.deepEqual([B.normalizeProject({}).closed, B.normalizeProject({}).closedAt], [false, 0]);
+  assert.equal(B.normalizeProject({ closed: 'yes', closedAt: 9 }).closed, false, '只收 true');
+  assert.equal(B.normalizeProject({ closed: false, closedAt: 9 }).closedAt, 0);
+  assert.equal(B.normalizeProject({ closed: true, closedAt: 9 }).closedAt, 9);
+});
+
 for (const [name, fn] of tests) { await fn(); passed++; console.log('[ok]', name); }
 console.log(`\n${passed} 項通過`);

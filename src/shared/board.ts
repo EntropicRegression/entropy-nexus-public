@@ -86,8 +86,20 @@ export interface BoardProjectSettings {
   addMembers: string[];
   /** 手動移出的成員(自動算進來、但使用者不要的)。 */
   removeMembers: string[];
+  /**
+   * 已關閉(白板 #265):不顯示在白板、總管的 board_view 不列出,也不能再新增或分派;項目資料都還在,從白板的「已關閉的專案」叫回就恢復。
+   * 只有沒有未完成項目(全部已完成、擱置或刪除)的專案才能關閉。
+   */
+  closed: boolean;
+  /** 關閉的時間(毫秒);沒關閉是 0。 */
+  closedAt: number;
 }
-export const DEFAULT_PROJECT: BoardProjectSettings = { mode: 'user', paused: false, pauseReason: '', limit: 4, addMembers: [], removeMembers: [] };
+export const DEFAULT_PROJECT: BoardProjectSettings = { mode: 'user', paused: false, pauseReason: '', limit: 4, addMembers: [], removeMembers: [], closed: false, closedAt: 0 };
+
+/** 擋住關閉專案的項目:還沒完成的(已完成、擱置、刪除以外的都算,包括提議與待驗收)。 */
+export function closeBlockers(projectId: string, items: readonly BoardItem[]): BoardItem[] {
+  return items.filter(i => i.projectId === projectId && !i.deleted && i.status !== 'done' && i.status !== 'shelved');
+}
 
 export interface BoardMember { id: string; name: string; backend: string; state: string; character: string; source: 'auto' | 'manual' }
 export interface BoardProject extends BoardProjectSettings { id: string; name: string; members: BoardMember[] }
@@ -136,6 +148,8 @@ export function normalizeProject(v: unknown): BoardProjectSettings {
     limit: Number.isInteger(limit) && limit >= 1 && limit <= 20 ? limit : DEFAULT_PROJECT.limit,
     addMembers: ids(x.addMembers),
     removeMembers: ids(x.removeMembers),
+    closed: x.closed === true,
+    closedAt: x.closed === true && Number.isFinite(Number(x.closedAt)) && Number(x.closedAt) > 0 ? Number(x.closedAt) : 0,
   };
 }
 
