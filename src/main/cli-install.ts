@@ -21,8 +21,11 @@ export interface CliSpec {
   docs: string;
   /** 畫面上顯示的完整安裝指令(和實際執行的相同)。 */
   command: string;
-  /** 登入指令(在新視窗裡由使用者自己完成)。 */
+  /** 登入指令(畫面顯示用;在新視窗裡由使用者自己完成)。會直接開瀏覽器登入,不經過 CLI 的互動介面。 */
   login: string;
+  /** 執行檔名稱與登入參數(實際執行時用找到的完整路徑,不靠 PATH:剛裝好時 PATH 可能還沒生效)。 */
+  exe: string;
+  loginArgs: string[];
   /** 安裝後的預設位置(%LOCALAPPDATA%、%USERPROFILE% 由 env 展開);PATH 還沒更新時用來確認裝好了。 */
   paths: (env: NodeJS.ProcessEnv) => string[];
   /** 安裝後要注意的事。 */
@@ -39,9 +42,11 @@ export const CLI_SPECS: Record<Backend, CliSpec> = {
     script: 'https://claude.ai/install.ps1',
     docs: 'https://code.claude.com/docs/en/setup',
     command: 'irm https://claude.ai/install.ps1 | iex',
-    login: 'claude',
+    login: 'claude auth login',
+    exe: 'claude',
+    loginArgs: ['auth', 'login'],
     paths: env => [join(home(env), '.local', 'bin', 'claude.exe')],
-    note: '官方原生安裝會在背景自動更新。登入:在開出來的視窗裡依提示用瀏覽器登入。',
+    note: '官方原生安裝會在背景自動更新。登入:按下面的按鈕會開一個視窗並打開瀏覽器,在瀏覽器裡登入。',
   },
   codex: {
     backend: 'codex',
@@ -49,9 +54,11 @@ export const CLI_SPECS: Record<Backend, CliSpec> = {
     script: 'https://chatgpt.com/codex/install.ps1',
     docs: 'https://github.com/openai/codex',
     command: 'irm https://chatgpt.com/codex/install.ps1 | iex',
-    login: 'codex',
+    login: 'codex login',
+    exe: 'codex',
+    loginArgs: ['login'],
     paths: env => [join(local(env), 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')],
-    note: '重新執行同一個安裝指令就是更新。登入:在開出來的視窗裡選 Sign in with ChatGPT。',
+    note: '重新執行同一個安裝指令就是更新。登入:按下面的按鈕會開一個視窗並打開瀏覽器,用 ChatGPT 帳號登入。',
   },
   antigravity: {
     backend: 'antigravity',
@@ -60,8 +67,10 @@ export const CLI_SPECS: Record<Backend, CliSpec> = {
     docs: 'https://antigravity.google/docs/cli/install',
     command: 'irm https://antigravity.google/cli/install.ps1 | iex',
     login: 'agy login',
+    exe: 'agy',
+    loginArgs: ['login'],
     paths: env => [join(local(env), 'agy', 'bin', 'agy.exe'), join(home(env), '.gemini', 'bin', 'agy.exe')],
-    note: '會在背景自動更新。登入:在開出來的視窗裡依提示用瀏覽器登入。',
+    note: '會在背景自動更新。登入:按下面的按鈕會開一個視窗並打開瀏覽器,在瀏覽器裡登入。',
   },
 };
 
@@ -144,12 +153,23 @@ export function runInstall(b: Backend, onLine?: (line: string) => void): Promise
   });
 }
 
-/** 開一個新的 PowerShell 視窗帶出登入指令,登入由使用者在那個視窗裡自己完成(主控台不讀輸出、不碰憑證)。 */
-export function openLoginWindow(b: Backend): void {
+/** PowerShell 單引號字串(內容裡的單引號要寫兩次)。 */
+const psQuote = (t: string): string => `'${t.split("'").join("''")}'`;
+
+/**
+ * 登入視窗執行的 PowerShell 指令:先說明,再用執行檔的完整路徑(找得到時)執行登入指令。
+ * 剛裝好時 PATH 可能還沒生效,所以不只靠指令名稱(白板 #263)。
+ */
+export function loginScript(b: Backend, exePath: string | null): string {
   const spec = CLI_SPECS[b];
   if (!spec) throw new Error('不支援的後台');
-  const msg = `請在這個視窗完成 ${spec.label} 的登入;完成後可以關掉視窗,回到主控台按「重新檢查」。`;
+  const msg = `正在開啟 ${spec.label} 的登入:瀏覽器會自動打開,請在瀏覽器裡登入。沒有自動打開時,把視窗裡顯示的網址貼到瀏覽器。完成後可以關掉這個視窗,回到主控台按「重新檢查」。`;
+  return `Write-Host ${psQuote(msg)}; & ${psQuote(exePath ?? spec.exe)} ${spec.loginArgs.join(' ')}`;
+}
+
+/** 開一個新的 PowerShell 視窗執行登入指令,登入由使用者在瀏覽器裡自己完成(主控台不讀輸出、不碰憑證)。exePath 是找到的執行檔完整路徑。 */
+export function openLoginWindow(b: Backend, exePath: string | null = installedPath(b)): void {
   // Windows 上 detached 的主控台程式會開自己的新視窗
-  const child = spawn('powershell.exe', ['-NoExit', '-NoProfile', '-Command', `Write-Host '${msg}'; ${spec.login}`], { detached: true, stdio: 'ignore', windowsHide: false, env: process.env });
+  const child = spawn('powershell.exe', ['-NoExit', '-NoProfile', '-Command', loginScript(b, exePath)], { detached: true, stdio: 'ignore', windowsHide: false, env: process.env });
   child.unref();
 }
