@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type Backend, type DispatchEntry, type MeetingView, type Update } from '../shared/types';
+import { backendLabel, STATE_LABEL, type AgentInfo, type Backend, type DispatchEntry, type MeetingView, type Update } from '../shared/types';
 import type { Core } from './core';
 import { memoryRead, memorySearch, memoryWrite } from './memory-tools';
 import { buildLinks, dispatchTitle } from '../shared/collab';
@@ -766,7 +766,7 @@ export class Interop {
   }
 
   private describe(a: AgentInfo): string {
-    return `${a.name}(${BACKEND_LABEL[a.backend]}${a.model ? ` · ${a.model}` : ''})`;
+    return `${a.name}(${backendLabel(a.backend)}${a.model ? ` · ${a.model}` : ''})`;
   }
 
   private async listNodes(callerId: string): Promise<string> {
@@ -776,7 +776,7 @@ export class Interop {
     const lines = peers.map((a, i) => {
       const ready = (a.state === 'idle' || a.state === 'error') && !a.terminal;
       const p = projects[i];
-      return `- 名稱:${a.name} | id:${a.id} | 後台:${BACKEND_LABEL[a.backend]}${a.model ? ` | 模型:${a.model}` : ''} | 狀態:${a.terminal ? '終端機模式' : STATE_LABEL[a.state]}${ready ? '(可以呼叫)' : '(現在不能呼叫)'} | 工作目錄:${a.cwd}${p ? ` | 專案:${p.name}${p.isGit === false ? '(共用資料夾)' : ''}` : ''}`;
+      return `- 名稱:${a.name} | id:${a.id} | 後台:${backendLabel(a.backend)}${a.model ? ` | 模型:${a.model}` : ''} | 狀態:${a.terminal ? '終端機模式' : STATE_LABEL[a.state]}${ready ? '(可以呼叫)' : '(現在不能呼叫)'} | 工作目錄:${a.cwd}${p ? ` | 專案:${p.name}${p.isGit === false ? '(共用資料夾)' : ''}` : ''}`;
     });
     return `面板上的其他節點(只有「待命」的可以用 ask_node 呼叫):\n${lines.join('\n')}`;
   }
@@ -843,7 +843,7 @@ export class Interop {
     core.recordDispatch(this.dispatchOf(p, 'running'));
     this.publish();
     // 讓被呼叫的 agent 自己也知道是誰找它、答覆會交給誰(這一行會送進 CLI,對話裡也看得到)
-    const header = `(主控台:這則指令來自節點「${caller.name}」(${BACKEND_LABEL[caller.backend]}${caller.model ? ` · ${caller.model}` : ''}),不是使用者直接下的;你這個回合的答覆會交還給它。)`;
+    const header = `(主控台:這則指令來自節點「${caller.name}」(${backendLabel(caller.backend)}${caller.model ? ` · ${caller.model}` : ''}),不是使用者直接下的;你這個回合的答覆會交還給它。)`;
     try {
       await core.send(target.id, `${header}
 
@@ -939,7 +939,7 @@ ${prompt}`, [], 'user', 'interop', { id: caller.id, name: caller.name, ...(proje
     this.meetings.set(m.id, m);
     this.publish();
     core.note(callerId, `會議開始(${m.id}):參與者 ${who};最多 ${total} 輪${hostTurns ? ',每輪之間輪到主持人發言' : ''}。中斷這個節點就會散會。`);
-    void this.runMeeting(m, `${caller.name}(${BACKEND_LABEL[caller.backend]}${caller.model ? ` · ${caller.model}` : ''})`).catch(err => this.endMeeting(m, 'failed', String((err as Error)?.message ?? err)));
+    void this.runMeeting(m, `${caller.name}(${backendLabel(caller.backend)}${caller.model ? ` · ${caller.model}` : ''})`).catch(err => this.endMeeting(m, 'failed', String((err as Error)?.message ?? err)));
     return this.awaitMeeting(m, since);
   }
 

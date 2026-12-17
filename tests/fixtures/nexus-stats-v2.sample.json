@@ -215,5 +215,23 @@
  "總管任期": [],
  "節點別名": {
   "node-old00000": "node-aaaa1111"
+ },
+ "後台表": {
+  "claude": {
+   "名稱": "Claude Code",
+   "外框顏色": "#b48cff"
+  },
+  "codex": {
+   "名稱": "Codex",
+   "外框顏色": "#5ce0a0"
+  },
+  "antigravity": {
+   "名稱": "Antigravity",
+   "外框顏色": "#5cb8ff"
+  },
+  "gemini-acp": {
+   "名稱": "Gemini CLI",
+   "外框顏色": "#ff8fc8"
+  }
  }
 }

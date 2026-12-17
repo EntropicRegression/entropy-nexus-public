@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { buildVaultStats, STATS_FORMAT_VERSION } from '../src/main/vault-stats.ts';
 import { Store } from '../src/main/store.ts';
+import { backendInfos } from '../src/shared/backends.ts';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
@@ -47,6 +48,8 @@ const savepoints = {
 };
 const input = () => ({
   now: NOW, portraitsDir: 'D:/vault-sample/portraits',
+  // 後台表(白板 #249):內建三家加一個使用者新增的 ACP 後台
+  backends: [...backendInfos().filter(b => b.builtin), { id: 'gemini-acp', label: 'Gemini CLI', color: '#ff8fc8', builtin: false }],
   live: [{ id: 'node-aaaa1111', name: '甲', character: '', backend: 'claude', sessionId: 'sess-a3', cwd: 'D:/work/beta', state: 'idle' }],
   removed: [{ id: 'node-bbbb2222', name: '乙', character: '', backend: 'codex', sessionId: 'sess-b2', cwd: 'D:/work/alpha' }],
   // 只剩封存檔的舊節點:已經用別名併進「甲」

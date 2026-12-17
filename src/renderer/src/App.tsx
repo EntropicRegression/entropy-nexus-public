@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
+  backendLabel, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
 } from '../../shared/types';
 import { AliasPanel } from './Alias';
+import { BackendsPanel } from './Backends';
 import { CliSetup } from './CliSetup';
 
 /** 桌面助手職位狀態的說明(設定面板)。 */
@@ -27,7 +28,7 @@ import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard }
 import { ScheduleContext, SchedulePanel, scheduleAvailable, useSchedules } from './Schedule';
 import { BoardScene, type BoardMore } from './board';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
-import { BACKEND_COLOR, ZONE_TITLE, hex } from './theme';
+import { backendColorNum, registerCaps, ZONE_TITLE, hex } from './theme';
 import appIcon from './assets/icon-64.png';
 
 const MAX_EVENTS = 80;
@@ -166,6 +167,7 @@ export function App() {
       setAgents(Object.fromEntries(s.agents.map(a => [a.id, a])));
       eventsRef.current = s.events.slice(-MAX_EVENTS);
       if (logOnRef.current) setEvents(eventsRef.current);
+      registerCaps(s.capabilities);
       setCaps(s.capabilities);
       setAutopilot(s.autopilot);
       setMaxActive(s.maxActive);
@@ -218,7 +220,7 @@ export function App() {
       if (u.dispatches) setDispatches(u.dispatches);
       if (u.autopilot !== undefined) setAutopilot(u.autopilot);
       if (u.chiefId !== undefined) setChiefId(u.chiefId);
-      if (u.capabilities) setCaps(u.capabilities);
+      if (u.capabilities) { registerCaps(u.capabilities); setCaps(u.capabilities); }
       if (u.companion) setCompanion(u.companion);
       if (u.nodeOrder) setNodeOrder(u.nodeOrder);
       if (u.call !== undefined) setCall(u.call);
@@ -336,10 +338,10 @@ export function App() {
             const status = c.simulated ? '模擬' : c.available ? c.version ?? '已連線' : '未安裝';
             // 視窗窄的時候標籤縮成圓點,名稱與狀態改從提示文字看
             return (
-              <span key={c.backend} className={`chip ${c.simulated || c.available ? '' : 'off'}`} title={`${BACKEND_LABEL[c.backend]}:${status}${c.note ? `
+              <span key={c.backend} className={`chip ${c.simulated || c.available ? '' : 'off'}`} title={`${backendLabel(c.backend)}:${status}${c.note ? `
 ${c.note}` : ''}`}>
-                <i style={{ background: hex(BACKEND_COLOR[c.backend]) }} />
-                <span className="chip-text">{BACKEND_LABEL[c.backend]}</span>
+                <i style={{ background: hex(backendColorNum(c.backend)) }} />
+                <span className="chip-text">{backendLabel(c.backend)}</span>
                 <em>{status}</em>
               </span>
             );
@@ -463,6 +465,7 @@ ${c.note}` : ''}`}>
             <div className="remote-sub">AI CLI 的安裝與登入</div>
             <p className="remote-note">檢查三家 CLI 有沒有裝好;沒裝的可以一鍵執行官方安裝腳本,再開視窗自己登入。<button className="ghost cli-open" onClick={() => setCliOpen(true)}>開啟安裝精靈</button></p>
           </>}
+          {typeof window.nexus.backendList === 'function' && <BackendsPanel />}
           <AliasPanel />
           {scheduleAvailable && <>
             <div className="remote-sub">排程喚醒({sched.nodesAllowed ? '節點可以自行設定' : '只有你能設定'})</div>
@@ -657,7 +660,7 @@ function Board({ agents, selectedId, avatars, chiefId, order, canReorder, links,
             {more.ids.map(id => agents.find(a => a.id === id)).filter((a): a is AgentInfo => !!a).map(a => (
               <div key={a.id} className="bm-item">
                 <button className={`bm-row s-${a.state}`} onClick={() => { scene.current?.closeMore(); onSelect(a.id); }} title={`打開「${a.name}」的對話視窗`}>
-                  <i style={{ background: hex(BACKEND_COLOR[a.backend]) }} />
+                  <i style={{ background: hex(backendColorNum(a.backend)) }} />
                   <span className="bm-name">{a.parentId ? '↳ ' : ''}{a.name}</span>
                   <span className="bm-state">{a.detail || STATE_LABEL[a.state]}</span>
                 </button>
@@ -745,7 +748,7 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
         <p className="note">預設建議:Claude Code 搭配 sonnet 模型。實測(tests/chief-real)它是反應最快、回覆最精簡的組合,適合只負責判斷與分派的總管;已為你預選,可以自行更換。</p>
         {candidates.length > 0 && <div className="chief-pick">
           <span className="note">直接指定現有節點:</span>
-          {candidates.map(a => <button key={a.id} onClick={() => void pickChief(a.id)} title={`${BACKEND_LABEL[a.backend]}${a.model ? ` · ${a.model}` : ''}`}>{a.name}</button>)}
+          {candidates.map(a => <button key={a.id} onClick={() => void pickChief(a.id)} title={`${backendLabel(a.backend)}${a.model ? ` · ${a.model}` : ''}`}>{a.name}</button>)}
         </div>}
         <div className="note">或新增一個節點當總管:</div>
       </>}
@@ -764,7 +767,7 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
       {prevNodes.length > 0 && <div className="addform-continue">
         <span className="note">之前有叫「{prevNodes[0].name}」的節點，已終止。要延續它，還是開一個新角色?</span>
         {prevNodes.map(p => <label key={p.id} className="check" title={`節點 ID ${p.id}`}>
-          <span><input type="radio" name="addform-continue" checked={continueId === p.id} onChange={() => setContinueId(p.id)} /> 延續這個角色({BACKEND_LABEL[p.backend]},{new Date(p.removedAt).toLocaleDateString()} 終止):沿用原本的節點 ID,統計、側寫與經歷接著累計;對話是新的一段</span>
+          <span><input type="radio" name="addform-continue" checked={continueId === p.id} onChange={() => setContinueId(p.id)} /> 延續這個角色({backendLabel(p.backend)},{new Date(p.removedAt).toLocaleDateString()} 終止):沿用原本的節點 ID,統計、側寫與經歷接著累計;對話是新的一段</span>
         </label>)}
         <label className="check">
           <span><input type="radio" name="addform-continue" checked={!continueId} onChange={() => setContinueId('')} /> 開新角色：新的節點 ID</span>
@@ -778,7 +781,7 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
         <select value={backend} onChange={e => { setBackend(e.target.value as Backend); setModel(''); }}>
           {caps.map(c => (
             <option key={c.backend} value={c.backend} disabled={!c.available}>
-              {BACKEND_LABEL[c.backend]}{c.simulated ? '(模擬)' : c.available ? '' : '(無法使用)'}
+              {backendLabel(c.backend)}{c.simulated ? '(模擬)' : c.available ? '' : '(無法使用)'}
             </option>
           ))}
         </select>

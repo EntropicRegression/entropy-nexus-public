@@ -1,5 +1,5 @@
-import { BACKEND_LABEL, STATE_LABEL, usageWindowsFor, type AgentInfo, type BackendUsage } from '../../shared/types';
-import { BACKEND_COLOR, hex } from './theme';
+import { backendLabel, STATE_LABEL, usageWindowsFor, type AgentInfo, type BackendUsage } from '../../shared/types';
+import { backendColorNum, hex } from './theme';
 
 const SEGMENTS = 20;
 
@@ -49,17 +49,17 @@ export function HoverCard({ agent: a, usage, x, y }: { agent: AgentInfo; usage?:
   return (
     <div className="hovercard right" style={{ left: x, top: y, transform }}>
       <div className="hc-head">
-        <i style={{ background: hex(BACKEND_COLOR[a.backend]) }} />
+        <i style={{ background: hex(backendColorNum(a.backend)) }} />
         <b>{a.name}</b>
         <span>{STATE_LABEL[a.state]}</span>
       </div>
-      <div className="hc-sub">{a.parentId ? '子代理' : BACKEND_LABEL[a.backend]}{a.model ? ` · ${a.model}` : ''}</div>
+      <div className="hc-sub">{a.parentId ? '子代理' : backendLabel(a.backend)}{a.model ? ` · ${a.model}` : ''}</div>
       {windows.length > 0 && windows.every(w => w.group) && <div className="hc-group">{windows[0].group}</div>}
       {windows.length > 0
         ? windows.map(w => (
           <HpBar key={w.label} label={`${w.label}額度`} remaining={1 - w.used} note={w.resetsAt ? `${when(w.resetsAt)} 重置` : ''} />
         ))
-        : <div className="hc-none">{usage?.unsupported ? `${BACKEND_LABEL[a.backend]} 不提供剩餘額度` : '尚未取得剩餘額度,這個後台的節點執行一次後會更新'}</div>}
+        : <div className="hc-none">{usage?.unsupported ? `${backendLabel(a.backend)} 不提供剩餘額度` : '尚未取得剩餘額度,這個後台的節點執行一次後會更新'}</div>}
       {ctx && ctx.max > 0 && <HpBar kind="mp" label="記憶空間" remaining={1 - ctx.used / ctx.max} note={`已用 ${Math.round(ctx.used / 1000)}k / ${Math.round(ctx.max / 1000)}k`} />}
       {a.spent.tokens > 0 && <div className="hc-spent">這個節點累計 {a.spent.tokens >= 1000 ? `${(a.spent.tokens / 1000).toFixed(1)}k` : a.spent.tokens} tokens{a.spent.usd > 0 ? ` · 約 $${a.spent.usd.toFixed(a.spent.usd < 0.1 ? 3 : 2)}` : ''}</div>}
       {usage && usage.windows.length > 0 && <div className="hc-foot">帳號共用 · {ago(usage.updatedAt)}更新</div>}

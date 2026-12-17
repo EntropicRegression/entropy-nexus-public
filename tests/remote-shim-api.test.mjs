@@ -16,7 +16,7 @@ const have = new Set([...mapped, ...extra]);
 
 // 只在桌面畫面提供:協作流程(App.tsx 依 window.nexus.flowStart 是否存在決定顯示)、總任務白板(依 window.nexus.boardState 是否存在)、
 // 排程喚醒(白板 #179,依 window.nexus.scheduleState 是否存在)、CLI 安裝精靈(白板 #245,要在主控台那台電腦上安裝)
-const DESKTOP_ONLY = /^(flow|board|schedule|cli|git)[A-Z]|^set(ScheduleNodes|DesktopAssistant|CompanionAllowed)$/;
+const DESKTOP_ONLY = /^(flow|board|schedule|cli|git|backend)[A-Z]|^set(ScheduleNodes|DesktopAssistant|CompanionAllowed)$/;
 assert.ok(preNames.length > 50, `preload 的方法讀不到(${preNames.length})`);
 const missing = preNames.filter(n => !have.has(n) && !DESKTOP_ONLY.test(n));
 assert.deepEqual(missing, [], `瀏覽器版缺少這些方法:${missing.join(', ')}`);

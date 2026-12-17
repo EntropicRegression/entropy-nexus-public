@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { STATE_LABEL, type ObservedSession, type ObserveStatus } from '../../shared/types';
-import { BACKEND_COLOR, STATE_COLOR, hex } from './theme';
+import { backendColorNum, STATE_COLOR, hex } from './theme';
 
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const folder = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -76,7 +76,7 @@ export function ObservedRows({ list, onOpened }: { list: ObservedSession[]; onOp
       <div className="observed-title">外部 <em>{list.length}</em></div>
       {list.map(o => (
         <div key={o.sessionId} className={`row observed-row s-${o.state}`} title={`${o.cwd}\nsession ${o.sessionId}\n\n${o.recent.map(r => `${new Date(r.ts).toLocaleTimeString('zh-TW', { hour12: false })} ${r.text}`).join('\n')}`}>
-          <span className="dot ext" style={{ borderColor: hex(BACKEND_COLOR[o.backend]), background: hex(STATE_COLOR[o.state]) }} />
+          <span className="dot ext" style={{ borderColor: hex(backendColorNum(o.backend)), background: hex(STATE_COLOR[o.state]) }} />
           <span className="row-main">
             <span className="row-name">{folder(o.cwd) || '(未知資料夾)'}</span>
             <span className="row-sub">外部 · {o.detail || STATE_LABEL[o.state]} · {elapsed(o.lastAt)}前</span>

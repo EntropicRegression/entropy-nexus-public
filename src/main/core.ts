@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { BACKEND_LABEL, NEEDS_KEEP_PROFILES, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
+import { backendLabel, NEEDS_KEEP_PROFILES, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
 import { summarizeForSpeech } from '../shared/speech-summary';
 import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData, type SpendRow } from '../shared/dashboard';
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
@@ -14,6 +14,8 @@ import { AntigravityAdapter } from './adapters/antigravity';
 import { ClaudeAdapter } from './adapters/claude';
 import { CodexAdapter } from './adapters/codex';
 import { FakeAdapter } from './adapters/fake';
+import { AcpAdapter } from './adapters/acp';
+import { backendColor, isBuiltinBackend, registerBackends, type CustomBackend } from '../shared/backends';
 import { caseFileCount } from '../shared/case-candidates';
 import { changesFromEvents, commitChanges, diffTrees, revertChanges, snapshotTree, summarizeTrees } from './changes';
 import { closeAllTerminals, closeTerminal, hasTerminal, openTerminal, resizeTerminal, terminalBuffer, writeTerminal } from './terminal';
@@ -248,10 +250,56 @@ export class Core {
     antigravity: new AntigravityAdapter(),
   };
 
+  /** 使用者新增的後台(白板 #249,設定型插件);customCfg 記每一家目前的設定,沒變的不重建、不重新探測。 */
+  private customIds = new Set<string>();
+  private customCfg = new Map<string, string>();
+
   constructor(private store: Store, private broadcast: (u: Update) => void) {
     if (process.env.NEXUS_FAKE === '1') {
       this.adapters = { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), antigravity: new FakeAdapter('antigravity') };
     }
+  }
+
+  /** 探測結果附上顯示名稱與外框顏色,畫面靠它登記自訂後台。 */
+  private withInfo(cap: Capability): Capability {
+    return { ...cap, label: backendLabel(cap.backend), color: backendColor(cap.backend), custom: !isBuiltinBackend(cap.backend) };
+  }
+
+  /**
+   * 載入或更新使用者新增的後台(白板 #249):每一家用通用 ACP 轉接器啟動。
+   * 啟動時在 init() 之前呼叫(probe 傳 false,init 會探測);之後呼叫會重新探測這幾家並把能力推給畫面。
+   * 移除的後台:轉接器與能力一起拿掉;還在用它的節點之後送指令會出錯(呼叫端應先擋下)。
+   */
+  async setCustomBackends(list: CustomBackend[], probe = true): Promise<Capability[]> {
+    registerBackends(list);
+    for (const id of this.customIds) {
+      if (list.some(b => b.id === id)) continue;
+      delete this.adapters[id];
+      this.capabilities.delete(id);
+      this.customCfg.delete(id);
+    }
+    this.customIds = new Set(list.map(b => b.id));
+    // 只重建、重新探測有變動的那幾家;探測回來前先放「探測中」的能力(不可用),不擋住啟動或其他後台
+    const changed: string[] = [];
+    for (const b of list) {
+      const key = JSON.stringify(b);
+      if (this.customCfg.get(b.id) === key && this.adapters[b.id]) continue;
+      this.customCfg.set(b.id, key);
+      this.adapters[b.id] = process.env.NEXUS_FAKE === '1' ? new FakeAdapter(b.id) : new AcpAdapter({
+        backend: b.id, label: b.label, bin: b.bin, args: b.args, env: b.env, procKind: 'acp',
+        modes: b.modes, defaultModel: b.defaultModel || undefined,
+      });
+      this.capabilities.set(b.id, this.withInfo(this.probingCap(b.id)));
+      changed.push(b.id);
+    }
+    // 統計檔的後台表跟著更新
+    this.onStatsDirty?.();
+    if (!probe) return [];
+    return this.reprobe(changed);
+  }
+
+  private probingCap(backend: string): Capability {
+    return { backend, available: false, simulated: process.env.NEXUS_FAKE === '1', version: null, approvals: false, interrupt: false, resume: false, fork: false, note: '正在確認能不能啟動…', models: [], attachments: [], interject: false };
   }
 
   /** 重新探測一家後台(剛安裝好 CLI 時,白板 #245),推送給畫面。 */
@@ -259,8 +307,14 @@ export class Core {
     for (const b of backends) {
       const adapter = this.adapters[b];
       if (!adapter) continue;
-      try { this.capabilities.set(b, await adapter.probe()); } catch (e) { console.error('重新探測失敗', b, e); }
+      try {
+        const cap = await adapter.probe();
+        // 探測期間設定又改了(換了新的轉接器):舊設定的結果不要蓋掉新的
+        if (this.adapters[b] === adapter) this.capabilities.set(b, this.withInfo(cap));
+      } catch (e) { console.error('重新探測失敗', b, e); }
     }
+    // 探測期間被移除的後台不留下
+    for (const b of [...this.capabilities.keys()]) if (!this.adapters[b]) this.capabilities.delete(b);
     const caps = [...this.capabilities.values()];
     this.broadcast({ capabilities: caps });
     return caps;
@@ -269,8 +323,11 @@ export class Core {
 
   async init(): Promise<void> {
     for (const adapter of Object.values(this.adapters)) {
-      this.capabilities.set(adapter.backend, await adapter.probe());
+      // 自訂後台在背景探測(使用者填的程式可能卡住,最多 15 秒),不擋住啟動
+      if (this.customIds.has(adapter.backend)) continue;
+      this.capabilities.set(adapter.backend, this.withInfo(await adapter.probe()));
     }
+    if (this.customIds.size) void this.reprobe([...this.customIds]).catch(e => console.error('探測自訂後台失敗', e));
     // 重開後行程都不在了:還原成休眠,由使用者喚醒續接
     for (const a of this.store.loadAgents()) {
       a.state = 'sleeping';
@@ -504,7 +561,7 @@ export class Core {
     const next = nextBaseline(this.store.latestBaseline(u.backend), u.backend, { date: localDate(now), used: bw.window.used, resetsAt: bw.window.resetsAt });
     if (!next.warned && budgetStatus(u.backend, u, next, this.budgets.get(u.backend) ?? null, next.date, now).level === 'over') {
       next.warned = true;
-      this.speak({ kind: 'failed', reason: 'budget', agentId: `budget:${u.backend}`, agentName: BACKEND_LABEL[u.backend], ts: now, queuePaused: false });
+      this.speak({ kind: 'failed', reason: 'budget', agentId: `budget:${u.backend}`, agentName: backendLabel(u.backend), ts: now, queuePaused: false });
     }
     this.store.saveBaseline(next);
     this.scheduleDashboard();
@@ -631,7 +688,7 @@ export class Core {
     const lists = await Promise.all((Object.keys(this.adapters) as Backend[]).map(async backend => {
       const cap = this.capabilities.get(backend);
       if (!cap?.available || cap.simulated) return { backend, sessions: [] };
-      try { return { backend, sessions: await this.adapters[backend].listSessions?.() ?? [] }; } catch { return { backend, sessions: [] }; }
+      try { return { backend, sessions: await this.adapters[backend]?.listSessions?.() ?? [] }; } catch { return { backend, sessions: [] }; }
     }));
     for (const { backend, sessions } of lists) {
       for (const s of sessions) {
@@ -678,15 +735,16 @@ export class Core {
       // 先判斷對話檔:已被工具清掉時,有這段對話的存點就先問再還原(第一次回 NEEDS_RESTORE,使用者同意後帶 restoreFromSavepoint 重試);
       // 沒有存點就直接說明接不回。都放在改變工作目錄之前,接不回或使用者取消時不會留下重建的工作區或改過的工作目錄
       let restoreFrom: string | null = null;
-      if (!cap.simulated && !sessionMainExists(a.backend, input.sessionId, this.sessionRoots)) {
+      // 自訂後台(白板 #249)不知道對話檔在哪裡:不檢查、也沒有存點,直接交給 CLI 續接(續接不了時 ACP 轉接器會改開新對話並說明)
+      if (!cap.simulated && isBuiltinBackend(a.backend) && !sessionMainExists(a.backend, input.sessionId, this.sessionRoots)) {
         const vault = this.vault;
         // 統計檔的「還原對象」(vault-stats.ts)照這裡的挑法標示:新到舊第一份沒損壞的(白板 #244:最新的壞了就改用較舊的)
         const pick = vault ? await this.pickSavepoint(vault.dir, a.id, a.backend, input.sessionId) : null;
         const sp = pick?.sp;
         if (pick?.locked) throw new Error('這段對話的最新存點暫時讀不到(可能被同步或防毒軟體鎖住);為了不誤用較舊的存點,請稍後再試。');
-        if (!vault || !sp) throw new Error(`這段對話已經被 ${BACKEND_LABEL[a.backend]} 清除了,${pick?.damaged ? `存點也都損壞了(${pick.damaged} 份,檢查碼不符)` : '也沒有可以還原的存點'},無法接回。`);
+        if (!vault || !sp) throw new Error(`這段對話已經被 ${backendLabel(a.backend)} 清除了,${pick?.damaged ? `存點也都損壞了(${pick.damaged} 份,檢查碼不符)` : '也沒有可以還原的存點'},無法接回。`);
         const agreed = input.restoreFromSavepoint;
-        if (!agreed || (typeof agreed === 'string' && agreed !== sp.path)) throw new Error(`${NEEDS_RESTORE}${JSON.stringify({ 時間: sp.time, 大小: sp.size, 後台: BACKEND_LABEL[a.backend], 存點: sp.path, ...(pick.damaged ? { 跳過損壞: pick.damaged } : {}) })}`);
+        if (!agreed || (typeof agreed === 'string' && agreed !== sp.path)) throw new Error(`${NEEDS_RESTORE}${JSON.stringify({ 時間: sp.time, 大小: sp.size, 後台: backendLabel(a.backend), 存點: sp.path, ...(pick.damaged ? { 跳過損壞: pick.damaged } : {}) })}`);
         restoreFrom = sp.path;
       }
       // 工作目錄已不在(docs/工作區轉移規劃.md W2):先問再做。獨立工作區在原位置重建;其他節點改在使用者選的新資料夾接回
@@ -762,11 +820,11 @@ export class Core {
       const removed = src.agentId ? this.store.loadRemovedAgents().find(r => r.agent.id === src.agentId && r.agent.sessionId === src.sessionId)?.agent : undefined;
       from = removed
         ? { backend: removed.backend, sessionId: src.sessionId, cwd: src.cwd, copyFrom: removed.id, label: `已終止的節點「${removed.name}」`, model: removed.model, character: removed.character, permissionMode: removed.permissionMode }
-        : { backend: src.backend, sessionId: src.sessionId, cwd: src.cwd, copyFrom: null, label: `${BACKEND_LABEL[src.backend]} 的舊對話`, model: '', character: '', permissionMode: 'ask' };
+        : { backend: src.backend, sessionId: src.sessionId, cwd: src.cwd, copyFrom: null, label: `${backendLabel(src.backend)} 的舊對話`, model: '', character: '', permissionMode: 'ask' };
     }
     const cap = this.capabilities.get(from.backend);
     if (!cap?.available) throw new Error(cap?.note ?? '這個後台目前無法使用');
-    if (!cap.fork) throw new Error(`${BACKEND_LABEL[from.backend]} 不支援分支對話。`);
+    if (!cap.fork) throw new Error(`${backendLabel(from.backend)} 不支援分支對話。`);
     const note = `從${from.label}的對話分支(來源 session ${from.sessionId})。`
       + (from.copyFrom ? '上面是分支當下為止的對話紀錄。' : '之前的對話內容保存在 CLI 的 session 裡,這裡不顯示。')
       + busyNote;
@@ -975,7 +1033,7 @@ export class Core {
         const summary = await this.askForSummary(id, HANDOFF_PROMPT, timeout);
         if (!summary) throw new Error('節點沒有在時限內寫出交接摘要，沒有換新對話。可以再試一次，或取消勾選「交接摘要」直接換。');
         rel = writeHandoff(this.vault!.dir, {
-          node: { id, name: a.name, backend: a.backend, backendLabel: BACKEND_LABEL[a.backend], model: a.model },
+          node: { id, name: a.name, backend: a.backend, backendLabel: backendLabel(a.backend), model: a.model },
           sessionId: a.sessionId, summary, now: new Date(),
         });
         this.vault!.rescan();
@@ -1032,7 +1090,7 @@ export class Core {
     if (!a || a.parentId) throw new Error('找不到這個節點。');
     const simulated = this.capabilities.get(a.backend)?.simulated !== false;
     const cwdExists = existsSync(a.cwd);
-    const fileOk = a.sessionId && !simulated ? sessionMainExists(a.backend, a.sessionId, this.sessionRoots) : null;
+    const fileOk = a.sessionId && !simulated && isBuiltinBackend(a.backend) ? sessionMainExists(a.backend, a.sessionId, this.sessionRoots) : null;
     let restorable = false, damaged = 0, savepointLocked = false;
     if (fileOk === false && this.vault && a.sessionId) {
       const p = await this.pickSavepoint(this.vault.dir, a.id, a.backend, a.sessionId);
@@ -1291,7 +1349,7 @@ export class Core {
     }
     const cases = vault.list().filter(e => e.kind === 'case' && e.nodeId === agent.id).map(caseNumber);
     const r = writeArchive(vault.dir, {
-      node: { id: agent.id, name: agent.name, backend: agent.backend, backendLabel: BACKEND_LABEL[agent.backend], model: agent.model, character: agent.character, createdAt: agent.createdAt, sessionId: agent.sessionId, cwd: agent.cwd },
+      node: { id: agent.id, name: agent.name, backend: agent.backend, backendLabel: backendLabel(agent.backend), model: agent.model, character: agent.character, createdAt: agent.createdAt, sessionId: agent.sessionId, cwd: agent.cwd },
       stats, tasks, traits: readLiveTraits(vault.dir, agent), summary, summarySource: source, noSummaryReason: reason, cases, review, now: new Date(),
       images: agent.character ? characterImages(portraitsDir(), agent.character) : undefined,
     });
@@ -1330,8 +1388,9 @@ export class Core {
     // 對話存點:session 已停下,工具的檔案都寫完了。失敗不擋刪除,原因寫在結果裡
     const target = this.agents.get(id);
     let savepoint: SavepointResult | null = null;
-    if (target && this.vault && target.sessionId && !target.simulated) {
-      savepoint = await createSavepoint(this.vault.dir, { id: target.id, name: target.name, backend: target.backend, backendLabel: BACKEND_LABEL[target.backend], sessionId: target.sessionId, cwd: target.cwd }, this.sessionRoots)
+    // 自訂後台(白板 #249)沒有說明對話檔的位置,不做存點
+    if (target && this.vault && target.sessionId && !target.simulated && isBuiltinBackend(target.backend)) {
+      savepoint = await createSavepoint(this.vault.dir, { id: target.id, name: target.name, backend: target.backend, backendLabel: backendLabel(target.backend), sessionId: target.sessionId, cwd: target.cwd }, this.sessionRoots)
         .catch(e => ({ ok: false as const, reason: String((e as Error)?.message ?? e) }));
       if (!savepoint.ok) console.error('建立對話存點失敗', savepoint.reason);
       // 統計檔的存點清單要馬上看到這一份(markRemoved 之後會觸發重寫)
@@ -1393,7 +1452,7 @@ export class Core {
     // 通話的文字只送進待命中的總管:不排隊、不插話(否則手機以為沒送出,掛斷後卻又被執行)
     if (from?.call && (BUSY.has(agent.state) || starting)) throw new Error('總管正在忙,這段話沒有送出,請稍後再說');
     if (BUSY.has(agent.state) || starting) {
-      const why = starting ? '上一句指令正在送出' : this.interrupted.has(id) ? '這個回合正在中斷' : !this.capabilities.get(agent.backend)?.interject ? `${BACKEND_LABEL[agent.backend]} 不支援回合中插話` : '';
+      const why = starting ? '上一句指令正在送出' : this.interrupted.has(id) ? '這個回合正在中斷' : !this.capabilities.get(agent.backend)?.interject ? `${backendLabel(agent.backend)} 不支援回合中插話` : '';
       if (why) {
         if (fromQueue) { this.requeue(agent, fromQueue); return true; }
         if (origin === 'autopilot') return;
@@ -1826,7 +1885,7 @@ ${text}
     const now = Date.now();
     const worst = this.quotaWindows(agent).reduce<UsageWindow | null>((m, w) => (!m || liveUsed(w, now) > liveUsed(m, now) ? w : m), null);
     if (!worst || liveUsed(worst, now) * 100 < this.quotaStop) return null;
-    return `${BACKEND_LABEL[agent.backend]} 的${worst.group ? `「${worst.group}」` : ''}${worst.label}額度已用 ${Math.round(worst.used * 100)}%,達到你設定的上限 ${this.quotaStop}%`;
+    return `${backendLabel(agent.backend)} 的${worst.group ? `「${worst.group}」` : ''}${worst.label}額度已用 ${Math.round(worst.used * 100)}%,達到你設定的上限 ${this.quotaStop}%`;
   }
 
   /** 和這個節點(依模型)有關的額度視窗。 */
@@ -1991,7 +2050,7 @@ ${text}
     if (!agent || agent.parentId) throw new Error('找不到這個節點');
     if (agent.terminal) return;
     if (BUSY.has(agent.state)) throw new Error('節點還在執行,等它停下來再切換到終端機模式。');
-    const command = this.adapters[agent.backend].terminalCommand?.(agent.sessionId, agent.model);
+    const command = this.adapters[agent.backend]?.terminalCommand?.(agent.sessionId, agent.model);
     if (!command || agent.simulated) throw new Error('這個後台不支援終端機模式。');
     if (!agent.sessionId && this.forks.has(id)) throw new Error('分支的 session 還沒建立,先在對話模式送出一句指令,再切換到終端機模式。');
     this.dropSubsOf(id);
@@ -2115,7 +2174,12 @@ ${text}
 
   private startSession(agent: AgentInfo): void {
     if (this.terminating.has(agent.id) || this.moving.has(agent.id)) return;
-    const session = this.adapters[agent.backend].start(
+    const adapter = this.adapters[agent.backend];
+    if (!adapter) {
+      this.onAdapterEvent(agent.id, { type: 'error', message: `找不到後台「${backendLabel(agent.backend)}」(可能已經從設定移除),無法啟動這個節點。` });
+      return;
+    }
+    const session = adapter.start(
       { agentId: agent.id, cwd: agent.cwd, permissionMode: agent.permissionMode, model: agent.model, sessionId: agent.sessionId, forkFrom: agent.sessionId ? null : this.forks.get(agent.id) ?? null, interop: agent.parentId ? null : this.interop?.(agent.id) ?? null, persona: this.persona(agent), ...(agent.backend === 'antigravity' ? { agyAllow: [...this.agyAllow] } : {}) },
       (e, subId) => this.onAdapterEvent(agent.id, e, subId),
     );
@@ -2444,7 +2508,7 @@ ${text}
           await Promise.all((Object.keys(this.adapters) as Backend[]).map(async b => {
             const cap = this.capabilities.get(b);
             if (!cap?.available || cap.simulated) return;
-            try { for (const s of await this.adapters[b].listSessions?.() ?? []) keys.add(`${b}:${s.sessionId}`); } catch { /* 這家查不到就當作沒有 */ }
+            try { for (const s of await this.adapters[b]?.listSessions?.() ?? []) keys.add(`${b}:${s.sessionId}`); } catch { /* 這家查不到就當作沒有 */ }
           }));
           this.cliSessions = keys;
         } finally {
@@ -2713,7 +2777,7 @@ ${text}
    */
   private sessionIdx = new Map<Backend, { at: number; ids: Set<string> }>();
   private sessionFileOk(backend: Backend, sessionId: string): boolean {
-    if (this.capabilities.get(backend)?.simulated !== false) return true;
+    if (this.capabilities.get(backend)?.simulated !== false || !isBuiltinBackend(backend)) return true;
     let hit = this.sessionIdx.get(backend);
     if (!hit || Date.now() - hit.at >= 60_000) {
       hit = { at: Date.now(), ids: sessionIndex(backend, this.sessionRoots) };
@@ -2730,7 +2794,7 @@ ${text}
     const vault = this.vault;
     return wakeTargetOf(id, [...this.agents.values()], this.store.loadRemovedAgents().map(r => r.agent), p => existsSync(p),
       // 使用者主動觸發、只查一筆:即時查檔案(統計檔的索引最多 60 秒前,剛建立的對話可能還不在索引裡)
-      (b, sid) => this.capabilities.get(b)?.simulated !== false || sessionMainExists(b, sid, this.sessionRoots),
+      (b, sid) => this.capabilities.get(b)?.simulated !== false || !isBuiltinBackend(b) || sessionMainExists(b, sid, this.sessionRoots),
       nodeId => {
         const removed = this.store.loadRemovedAgents().find(r => r.agent.id === nodeId)?.agent;
         return !!vault && !!removed?.sessionId && this.savepointList(vault.dir, nodeId).some(s => s.sessionId === removed.sessionId && !s.damaged);
@@ -2802,7 +2866,7 @@ ${text}
       vaultDir: vault.dir,
       list: () => vault.list(),
       rescan: () => { vault.rescan(); },
-      nodes: () => [...this.agents.values()].filter(a => !a.parentId).map(a => ({ id: a.id, name: a.name, backendLabel: BACKEND_LABEL[a.backend], model: a.model, character: a.character })),
+      nodes: () => [...this.agents.values()].filter(a => !a.parentId).map(a => ({ id: a.id, name: a.name, backendLabel: backendLabel(a.backend), model: a.model, character: a.character })),
       project: cwd => projectOf(cwd),
       head: gitHead,
       commitsAhead: gitCommitsAhead,
@@ -2822,7 +2886,7 @@ ${text}
   /** 總管看的節點(不含總管自己)與各自的特長(取自節點側寫)。 */
   private chiefNodes(): { nodes: StatsNode[]; strengths: Map<string, string> } {
     const nodes: StatsNode[] = [...this.agents.values()].filter(a => !a.parentId && a.id !== this.chiefId)
-      .map(a => ({ id: a.id, name: a.name, backendLabel: BACKEND_LABEL[a.backend], model: a.model }));
+      .map(a => ({ id: a.id, name: a.name, backendLabel: backendLabel(a.backend), model: a.model }));
     const strengths = new Map<string, string>();
     if (this.vault) for (const n of nodes) { const t = readNodeStrengths(this.vault.dir, n); if (t) strengths.set(n.id, t); }
     return { nodes, strengths };
@@ -2869,7 +2933,7 @@ ${text}
     const author = this.agents.get(task.agentId);
     const prompt = formatReviewPrompt({
       title: task.title,
-      author: { name: task.agentName, backend: BACKEND_LABEL[task.backend], model: task.model },
+      author: { name: task.agentName, backend: backendLabel(task.backend), model: task.model },
       changeCwd: this.taskCwd.get(task.id) ?? author?.cwd ?? '',
       reviewerCwd: reviewer.cwd,
       set,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type Backend, type BackendUsage, type Capability, type DispatchEntry, type ObservedSession, type TaskInfo, type UsageWindow } from '../../shared/types';
+import { backendLabel, STATE_LABEL, type AgentInfo, type Backend, type BackendUsage, type Capability, type DispatchEntry, type ObservedSession, type TaskInfo, type UsageWindow } from '../../shared/types';
 import {
   dashWarnings, defaultDailyBudget, formatTokens, formatUsd, percentText, quotaWarnPercent, statusGroups, sumSpend, totalTasks, warningText,
   type BudgetStatus, type Cost, type DashboardData, type DashWarning,
@@ -7,9 +7,11 @@ import {
 import { dispatchRow, durationText } from '../../shared/collab';
 import { ago, when } from './Hover';
 import { ObservedRows } from './Observe';
-import { BACKEND_COLOR, STATE_COLOR, hex } from './theme';
+import { backendColorNum, STATE_COLOR, hex } from './theme';
+import { BUILTIN_BACKENDS } from '../../shared/backends';
 
-const BACKENDS: Backend[] = ['claude', 'codex', 'antigravity'];
+// 額度與預算只有內建三家有(自訂的 ACP 後台不回報額度,白板 #249);花費表照資料列出全部後台
+const BACKENDS: Backend[] = [...BUILTIN_BACKENDS];
 /** 瀏覽器版的遠端裝置可能不是完整權限;每日預算只有完整權限能改。 */
 const fullAccess = !window.nexus.access || window.nexus.access.role === 'full';
 
@@ -51,7 +53,7 @@ const byLength = (list: UsageWindow[]): UsageWindow[] => [...list].sort((a, b) =
 /** 額度條像血量:沒用過是滿的,用光是空的(剩餘百分比 = 100 − 已用,和節點資訊卡的血量條一致)。 */
 const leftPct = (w: UsageWindow) => 100 - Math.round(Math.max(0, Math.min(1, w.used)) * 100);
 
-const winTitle = (backend: Backend, w: UsageWindow) => `${BACKEND_LABEL[backend]} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度:剩餘 ${leftPct(w)}%(已用 ${Math.round(w.used * 100)}%)${w.resetsAt ? `,${when(w.resetsAt)} 重置` : ''}`;
+const winTitle = (backend: Backend, w: UsageWindow) => `${backendLabel(backend)} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度:剩餘 ${leftPct(w)}%(已用 ${Math.round(w.used * 100)}%)${w.resetsAt ? `,${when(w.resetsAt)} 重置` : ''}`;
 
 function Bar({ value, level }: { value: number; level: string }) {
   return <span className={`dash-bar ${level}`}><span style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></span>;
@@ -141,8 +143,8 @@ export function Dashboard({ agents, caps, usage, data, quotaStop, observed, sele
           return (
             <div key={b} className="dq" data-backend={b}>
               <div className="dq-head">
-                <i style={{ background: hex(BACKEND_COLOR[b]) }} />
-                <span className="dq-name">{BACKEND_LABEL[b]}</span>
+                <i style={{ background: hex(backendColorNum(b)) }} />
+                <span className="dq-name">{backendLabel(b)}</span>
                 {budget && budget.window && budget.used !== null && budget.budget > 0 && (
                   <span className={`dq-budget b-${budget.level}`} title={`今天已用每週額度的 ${percentText(budget.used)};每日預算 ${percentText(budget.budget)}(超過只提醒,不擋指令)`}>今天 {percentText(budget.used)} / {percentText(budget.budget)}</span>
                 )}
@@ -178,7 +180,7 @@ export function Dashboard({ agents, caps, usage, data, quotaStop, observed, sele
         <div className="dash-pick" ref={pickRef} role="dialog" aria-label={`${STATUS.find(s => s.kind === pick)?.label}的節點`}>
           {picked.map(a => (
             <button key={a.id} className={`dash-pick-row s-${a.state} ${a.id === selectedId ? 'on' : ''}`} onClick={() => { setPick(null); onSelect(a.id); }} title={`打開「${a.name}」的對話視窗`}>
-              <span className="dot" style={{ borderColor: hex(BACKEND_COLOR[a.backend]), background: hex(STATE_COLOR[a.state]) }} />
+              <span className="dot" style={{ borderColor: hex(backendColorNum(a.backend)), background: hex(STATE_COLOR[a.state]) }} />
               <span className="dp-name">{a.parentId ? '↳ ' : ''}{a.name}</span>
               <span className="dp-state">{pick === 'queued' ? `排隊 ${a.queued.length} 筆${a.queuePaused ? '(已暫停)' : ''}` : a.detail || STATE_LABEL[a.state]}</span>
             </button>
@@ -186,8 +188,8 @@ export function Dashboard({ agents, caps, usage, data, quotaStop, observed, sele
         </div>
       )}
       {top && (
-        <button className={`dash-warn ${severe ? 'bad' : ''}`} onClick={onToggle} title={`${warnings.map(w => warningText(w, BACKEND_LABEL)).join('\n')}\n\n點一下看完整內容`}>
-          <span className="dw-text">{warningText(top, BACKEND_LABEL)}</span>
+        <button className={`dash-warn ${severe ? 'bad' : ''}`} onClick={onToggle} title={`${warnings.map(w => warningText(w, backendLabel)).join('\n')}\n\n點一下看完整內容`}>
+          <span className="dw-text">{warningText(top, backendLabel)}</span>
           {warnings.length > 1 && <em>另外 {warnings.length - 1} 則</em>}
         </button>
       )}
@@ -210,7 +212,7 @@ function BudgetInput({ status }: { status: BudgetStatus }) {
     if (Math.round(n * 10) / 10 !== status.budget) void window.nexus.setDailyBudget(status.backend, n);
   };
   return (
-    <input className="df-budget-input" type="number" min={0} max={100} step={0.1} value={draft} aria-label={`${BACKEND_LABEL[status.backend]} 的每日預算(%)`}
+    <input className="df-budget-input" type="number" min={0} max={100} step={0.1} value={draft} aria-label={`${backendLabel(status.backend)} 的每日預算(%)`}
       onChange={e => setDraft(e.target.value)} onBlur={e => commit(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(e.currentTarget.value); } }} />
   );
 }
@@ -270,8 +272,8 @@ export function DashboardFull({ agents, caps, usage, data, quotaStop, observed, 
         <div className="df-warns">
           {warnings.map((w, i) => (
             w.kind === 'fault'
-              ? <button key={i} className="df-warn bad" onClick={() => onSelect(w.agentId)} title="打開這個節點的對話視窗">{warningText(w, BACKEND_LABEL)}</button>
-              : <div key={i} className={`df-warn ${w.kind === 'budget' && w.level === 'near' ? '' : 'bad'}`}>{warningText(w, BACKEND_LABEL)}</div>
+              ? <button key={i} className="df-warn bad" onClick={() => onSelect(w.agentId)} title="打開這個節點的對話視窗">{warningText(w, backendLabel)}</button>
+              : <div key={i} className={`df-warn ${w.kind === 'budget' && w.level === 'near' ? '' : 'bad'}`}>{warningText(w, backendLabel)}</div>
           ))}
         </div>
       )}
@@ -282,7 +284,7 @@ export function DashboardFull({ agents, caps, usage, data, quotaStop, observed, 
         const budget = data?.budgets.find(x => x.backend === b);
         return (
           <div key={b} className="df-backend" data-backend={b}>
-            <div className="df-bhead"><i style={{ background: hex(BACKEND_COLOR[b]) }} /><b>{BACKEND_LABEL[b]}</b>{u && u.windows.length > 0 && u.updatedAt > 0 && <span>{ago(u.updatedAt)}更新</span>}</div>
+            <div className="df-bhead"><i style={{ background: hex(backendColorNum(b)) }} /><b>{backendLabel(b)}</b>{u && u.windows.length > 0 && u.updatedAt > 0 && <span>{ago(u.updatedAt)}更新</span>}</div>
             {u && u.windows.length > 0 ? byLength(u.windows).map(w => (
               <div key={`${w.group ?? ''}:${w.label}`} className={`df-win ${usedLevel(w.used, warnAt)}`} title={winTitle(b, w)}>
                 <span className="df-label">{w.group && !w.label.includes(w.group) ? `${w.group} · ` : ''}{w.label}</span>
@@ -313,14 +315,14 @@ export function DashboardFull({ agents, caps, usage, data, quotaStop, observed, 
           <tbody>
             <tr className="df-total" data-row="total"><th>合計</th><CostCells c={today.total} /><CostCells c={week.total} /></tr>
             {week.byBackend.map(r => (
-              <tr key={r.backend} data-row={`backend:${r.backend}`}><th><i style={{ background: hex(BACKEND_COLOR[r.backend]) }} />{BACKEND_LABEL[r.backend]}</th><CostCells c={today.byBackend.find(x => x.backend === r.backend)} /><CostCells c={r} /></tr>
+              <tr key={r.backend} data-row={`backend:${r.backend}`}><th><i style={{ background: hex(backendColorNum(r.backend)) }} />{backendLabel(r.backend)}</th><CostCells c={today.byBackend.find(x => x.backend === r.backend)} /><CostCells c={r} /></tr>
             ))}
             <tr className="df-sep"><th colSpan={5}>依節點</th></tr>
             {week.byAgent.map(r => {
               const alive = names.has(r.agentId);
               return (
                 <tr key={r.agentId} data-row={`agent:${r.agentId}`} className={alive ? 'df-agent' : 'df-agent gone'} onClick={() => { if (alive) onSelect(r.agentId); }} title={alive ? '打開這個節點的對話視窗' : '節點已不在面板上'}>
-                  <th><i style={{ background: hex(BACKEND_COLOR[r.backend]) }} />{names.get(r.agentId) ?? r.agentName}{alive ? '' : '(已移除)'}</th><CostCells c={today.byAgent.find(x => x.agentId === r.agentId)} /><CostCells c={r} />
+                  <th><i style={{ background: hex(backendColorNum(r.backend)) }} />{names.get(r.agentId) ?? r.agentName}{alive ? '' : '(已移除)'}</th><CostCells c={today.byAgent.find(x => x.agentId === r.agentId)} /><CostCells c={r} />
                 </tr>
               );
             })}

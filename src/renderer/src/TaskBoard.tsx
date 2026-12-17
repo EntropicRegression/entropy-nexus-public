@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { ItemScheduleTag, ScheduleButton } from './Schedule';
-import { BACKEND_LABEL, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
+import { backendLabel, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
 import {
   BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, needsUser, sortItems,
   type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
 } from '../../shared/board';
-import { BACKEND_COLOR, hex } from './theme';
+import { backendColorNum, hex } from './theme';
 import './taskboard.css';
 
 /**
@@ -124,7 +124,7 @@ const canAssign = (i: BoardItem) => !i.proposal && (i.status === 'todo' || i.sta
 
 /** 六角形頭像:外框是後台色,右下角圓點是即時狀態。 */
 export function Hex({ name, backend, state, size = 22, title }: { name: string; backend?: string; state?: string; size?: number; title?: string }) {
-  const color = backend && backend in BACKEND_COLOR ? hex(BACKEND_COLOR[backend as keyof typeof BACKEND_COLOR]) : '#6f8f9c';
+  const color = backend ? hex(backendColorNum(backend)) : '#6f8f9c';
   return (
     <span className="bd-hex" style={{ width: size, height: size, ['--hc' as string]: color }} title={title ?? name}>
       <span className="bd-hex-in" style={{ fontSize: Math.round(size * 0.46) }}>{[...name.trim()][0] ?? '?'}</span>
@@ -384,7 +384,7 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
         <span className="bd-proj-members">
           {project.members.map(m => {
             const a = agents.find(x => x.id === m.id);
-            return <Hex key={m.id} name={m.name} backend={m.backend} state={a?.state ?? m.state} size={24} title={`${m.name}|${BACKEND_LABEL[m.backend as keyof typeof BACKEND_LABEL] ?? m.backend}|${STATE_LABEL[(a?.state ?? m.state) as keyof typeof STATE_LABEL] ?? m.state}|${m.source === 'auto' ? '工作目錄自動納入' : '手動加入'}`} />;
+            return <Hex key={m.id} name={m.name} backend={m.backend} state={a?.state ?? m.state} size={24} title={`${m.name}|${backendLabel(m.backend)}|${STATE_LABEL[(a?.state ?? m.state) as keyof typeof STATE_LABEL] ?? m.state}|${m.source === 'auto' ? '工作目錄自動納入' : '手動加入'}`} />;
           })}
           <button className={`bd-members-btn ${membersOpen ? 'on' : ''}`} onClick={() => setMembersOpen(v => !v)} title="管理專案成員(總管只會在成員裡挑人)" aria-expanded={membersOpen}>+</button>
         </span>

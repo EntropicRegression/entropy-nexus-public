@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type Backend, type Capability, type OldSession } from '../../shared/types';
+import { backendLabel, needsRelocateOf, needsRestoreOf, type Backend, type Capability, type OldSession } from '../../shared/types';
 import { ForkPanel } from './Fork';
-import { BACKEND_COLOR, hex } from './theme';
+import { backendColorNum, hex } from './theme';
 
 function ago(ms: number): string {
   if (!ms) return '';
@@ -94,7 +94,7 @@ export function OldSessions({ onOpened, onClose }: { onOpened: (agentId: string)
         <div className="os-filters">
           {(['all', 'claude', 'codex', 'antigravity'] as const).map(b => (
             <button key={b} className={`ghost ${filter === b ? 'on' : ''}`} onClick={() => setFilter(b)}>
-              {b === 'all' ? '全部' : BACKEND_LABEL[b]} <em>{counts[b] ?? 0}</em>
+              {b === 'all' ? '全部' : backendLabel(b)} <em>{counts[b] ?? 0}</em>
             </button>
           ))}
         </div>
@@ -116,14 +116,14 @@ export function OldSessions({ onOpened, onClose }: { onOpened: (agentId: string)
         {list !== null && shown.length === 0 && <div className="empty">沒有符合的舊 session。</div>}
         {shown.map(s => {
           const cap = caps.find(c => c.backend === s.backend);
-          const forkWhy = !s.cwdExists ? '原本的工作目錄已經不存在' : !cap?.fork ? `${BACKEND_LABEL[s.backend]} 不支援分支對話` : '';
+          const forkWhy = !s.cwdExists ? '原本的工作目錄已經不存在' : !cap?.fork ? `${backendLabel(s.backend)} 不支援分支對話` : '';
           return (<div key={key(s)}>
           <div className={`os-row ${s.cwdExists ? '' : 'missing'}`}>
-            <i className="os-dot" style={{ background: hex(BACKEND_COLOR[s.backend]) }} title={BACKEND_LABEL[s.backend]} />
+            <i className="os-dot" style={{ background: hex(backendColorNum(s.backend)) }} title={backendLabel(s.backend)} />
             <div className="os-main">
               <div className="os-title">{s.title}</div>
               <div className="os-meta">
-                <span>{BACKEND_LABEL[s.backend]}</span>
+                <span>{backendLabel(s.backend)}</span>
                 <span className={`os-src ${s.source}`}>{s.source === 'nexus' ? '主控台開過' : 'CLI 的對話'}</span>
                 {s.maybeActive && <span className="os-active" title="這個對話幾分鐘內還有更新,可能正被其他程式使用;同時在兩邊使用可能互相干擾">可能使用中</span>}
                 <span className="os-cwd" title={s.cwd}>{s.cwd}</span>

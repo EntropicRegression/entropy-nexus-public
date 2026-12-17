@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { BACKEND_LABEL, type AgentInfo, type ChangeSet, type ReviewComment, type RevertResult, type TaskInfo } from '../../shared/types';
+import { backendLabel, type AgentInfo, type ChangeSet, type ReviewComment, type RevertResult, type TaskInfo } from '../../shared/types';
 import { lineLabel, patchRows, rowAnchor } from '../../shared/review';
 
 const STATUS = { A: '新增', M: '修改', D: '刪除' } as const;
@@ -207,7 +207,7 @@ export function Review({ task, agents, onClose }: { task: TaskInfo; agents: Agen
           onChange={e => { if (e.target.value) void requestReview(e.target.value); }}>
           <option value="">{reviewBlock ? '送交其他節點審查(無法使用)' : '送交其他節點審查…'}</option>
           {reviewers.map(a => (
-            <option key={a.id} value={a.id}>{a.name} · {BACKEND_LABEL[a.backend]}{a.model ? ` · ${a.model}` : ''}{BUSY.has(a.state) ? '(忙碌中)' : ''}{a.simulated ? '(模擬)' : ''}</option>
+            <option key={a.id} value={a.id}>{a.name} · {backendLabel(a.backend)}{a.model ? ` · ${a.model}` : ''}{BUSY.has(a.state) ? '(忙碌中)' : ''}{a.simulated ? '(模擬)' : ''}</option>
           ))}
         </select>
       </footer>

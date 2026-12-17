@@ -6,6 +6,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import QRCode from 'qrcode';
 import type { ApprovalDecision, AuditEntry, Backend, RemoteAccess, RemoteRole, RemoteStatus, Update } from '../shared/types';
 import { needsRelocateOf, needsRestoreOf } from '../shared/types';
+import { isKnownBackend } from '../shared/backends';
 import { actionOf, auditDetail, denial, filterSnapshot, filterUpdate, FULL, httpRule, normalizeAccess, rpcRule, visible, type Rule } from './access';
 import { allowAttachments } from './attachments';
 import type { Core } from './core';
@@ -438,7 +439,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (req.method === 'GET' && path === '/api/meta') {
     const s = core.snapshot();
-    json(res, 200, { capabilities: s.capabilities.map(c => ({ backend: c.backend, available: c.available, simulated: c.simulated, approvals: c.approvals, models: c.models, note: c.note, attachments: c.attachments, interject: c.interject })), dirs: access.role === 'full' ? core.recentDirs() : [] });
+    json(res, 200, { capabilities: s.capabilities.map(c => ({ backend: c.backend, available: c.available, simulated: c.simulated, approvals: c.approvals, models: c.models, note: c.note, attachments: c.attachments, interject: c.interject, label: c.label, color: c.color, custom: c.custom })), dirs: access.role === 'full' ? core.recentDirs() : [] });
     return;
   }
   // 對話裡的圖片:與桌面版相同的路徑限制(節點工作目錄或主控台的媒體資料夾,只限圖片),手機以 fetch 帶通行碼讀取
@@ -670,7 +671,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       case '/api/remove': await core.removeAgent(id); break;
       case '/api/update': json(res, 200, await core.updateAgent(id, { name: typeof b.name === 'string' ? b.name : undefined, model: typeof b.model === 'string' ? b.model : undefined })); return;
       case '/api/create': {
-        if (!['claude', 'codex', 'antigravity'].includes(b.backend) || typeof b.cwd !== 'string' || !b.cwd.trim() || !existsSync(b.cwd)) { json(res, 400, { error: '後台或工作目錄不正確(資料夾必須存在)' }); return; }
+        if (typeof b.backend !== 'string' || !isKnownBackend(b.backend) || typeof b.cwd !== 'string' || !b.cwd.trim() || !existsSync(b.cwd)) { json(res, 400, { error: '後台或工作目錄不正確(資料夾必須存在)' }); return; }
         json(res, 200, await core.createAgent({ name: String(b.name || '手機新增').slice(0, 40), character: '', model: String(b.model ?? '').slice(0, 80), backend: b.backend as Backend, cwd: b.cwd.trim(), permissionMode: b.permissionMode === 'auto' ? 'auto' : 'ask', isolate: b.isolate === true }));
         return;
       }

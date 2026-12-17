@@ -1,7 +1,7 @@
 import 'pixi.js/unsafe-eval';
 import { Application, Circle, Container, Graphics, Matrix, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, STATE_ZONE, type AgentInfo, type AgentState, type LinkInfo, type MeetingView, type Zone } from '../../shared/types';
-import { BACKEND_COLOR, COLOR, MEETING_COLOR, STATE_COLOR, ZONE_COLOR, ZONE_TITLE } from './theme';
+import { backendColorNum, COLOR, MEETING_COLOR, STATE_COLOR, ZONE_COLOR, ZONE_TITLE } from './theme';
 import { HEADER_COMPACT, MIN_ZOOM, ZONES, centerOf, planBoard, slotAt, type BoardPlan, type Rect } from './board-layout';
 import { dropOrder, moveToFront, orderAgents, sameOrder, topOrder } from '../../shared/node-order';
 
@@ -124,11 +124,11 @@ class NodeView {
   get current(): AgentState { return this.state; }
 
   apply(a: AgentInfo, selected: boolean): void {
-    const key = `${a.name}|${a.backend}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}`;
+    const key = `${a.name}|${a.backend}|${backendColorNum(a.backend)}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}`;
     if (key === this.key) return;
     this.key = key;
     this.state = a.state;
-    const frame = BACKEND_COLOR[a.backend];
+    const frame = backendColorNum(a.backend);
     const core = STATE_COLOR[a.state];
     // 有頭像時六角形畫大一點,臉才看得清楚。圖片尺寸不正常(還沒載入完、已被釋放)就當成沒有頭像
     const tex = usable(this.tex);
@@ -602,8 +602,8 @@ export class BoardScene {
       const host = byId.get(m.hostId);
       view.setAvatar(host ? this.avatarOf(host.character) : null, host?.character || null);
       const members: RoomMember[] = [
-        { id: m.hostId, name: m.hostName, color: host ? BACKEND_COLOR[host.backend] : MEETING_COLOR.gold, host: true },
-        ...m.participants.map(p => { const a = byId.get(p.id); return { id: p.id, name: p.name, color: a ? BACKEND_COLOR[a.backend] : COLOR.dim, host: false }; }),
+        { id: m.hostId, name: m.hostName, color: host ? backendColorNum(host.backend) : MEETING_COLOR.gold, host: true },
+        ...m.participants.map(p => { const a = byId.get(p.id); return { id: p.id, name: p.name, color: a ? backendColorNum(a.backend) : COLOR.dim, host: false }; }),
       ];
       const speaker = m.speakerId ? members.find(x => x.id === m.speakerId)?.name ?? byId.get(m.speakerId)?.name ?? '' : '';
       view.apply(m, members, speaker, m.id === this.roomId);

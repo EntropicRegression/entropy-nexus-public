@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AgentState, Backend } from '../../shared/types';
-import { BACKEND_COLOR, STATE_COLOR, hex } from './theme';
+import { backendColorNum, STATE_COLOR, hex } from './theme';
 
 type Mood = 'neutral' | 'thinking' | 'busy' | 'asking' | 'troubled' | 'asleep';
 
@@ -24,7 +24,7 @@ export function Portrait({ backend, state, character }: { backend: Backend; stat
   useEffect(() => setBroken(false), [character]);
   if (character && !broken) {
     return (
-      <div className={`portrait-frame mood-${mood}`} style={{ borderColor: hex(BACKEND_COLOR[backend]) }}>
+      <div className={`portrait-frame mood-${mood}`} style={{ borderColor: hex(backendColorNum(backend)) }}>
         <img src={window.nexus.uploadFile ? `/api/portrait?c=${encodeURIComponent(character)}&mood=${mood}` : `nexus-portrait://c/${encodeURIComponent(character)}/${mood}`} alt={`${character} 的立繪`} onError={() => setBroken(true)} draggable={false} />
       </div>
     );
@@ -34,7 +34,7 @@ export function Portrait({ backend, state, character }: { backend: Backend; stat
 
 /** 沒有自訂立繪時的預設圖:[REDACTED] 字樣,上方保留隨狀態切換的指示(平常、思考、忙碌、詢問、困擾)。 */
 function Silhouette({ backend, state, mood }: { backend: Backend; state: AgentState; mood: Mood }) {
-  const frame = hex(BACKEND_COLOR[backend]);
+  const frame = hex(backendColorNum(backend));
   const core = hex(STATE_COLOR[state]);
   return (
     <svg className={`portrait mood-${mood}`} viewBox="0 0 160 220" role="img" aria-label={`尚未設定立繪([REDACTED]),${mood}`}>

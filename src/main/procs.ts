@@ -7,7 +7,8 @@ import { join } from 'node:path';
  * 正常情況下主控台結束時會自己停掉它們;即使被強制關閉,三家 CLI 也會在輸入管道關閉後自行結束(階段 5 實測)。
  * 這裡是最後一道保險:下次啟動時把名單上還活著、而且確實是我們啟動的那種行程清掉。
  */
-export type Kind = 'claude' | 'codex' | 'agy';
+/** acp:使用者新增的 ACP 後台(白板 #249)。執行檔是使用者自己指定的,下次啟動時不自動清掉(只清名稱確定的三家)。 */
+export type Kind = 'claude' | 'codex' | 'agy' | 'acp';
 interface Entry { pid: number; kind: Kind }
 
 let file: string | null = null;

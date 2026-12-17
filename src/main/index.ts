@@ -1,10 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, session, shell } from 'electron';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CliSetupView, type CreateAgentInput, type ForkAgentInput, type HealthFix, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
+import { backendLabel, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CliSetupView, type CreateAgentInput, type ForkAgentInput, type HealthFix, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
 import { allowAttachments, attachmentPreview, initAttachments, savePastedImage } from './attachments';
 import { Core } from './core';
 import { CLI_BACKENDS, CLI_SPECS, installedPath, openLoginWindow, refreshPath, runInstall } from './cli-install';
+import { backendsDir, BACKEND_FILE_MAX, descriptorOf, loadCustomBackends, parseDescriptor, removeCustomBackend, saveCustomBackend } from './backend-plugins';
+import { AcpAdapter } from './adapters/acp';
+import { BACKEND_PALETTE, isBuiltinBackend, parseCustomBackend, type CustomBackend } from '../shared/backends';
 import { CallVoice, fakeWav } from './call-voice';
 import { avatarDataUrl, handlePortraitRequests, initPortraits, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
 import { FILE_SCHEME, handleFileRequests, initMedia } from './media';
@@ -231,6 +234,59 @@ async function cliInstall(c: Core, backend: unknown): Promise<{ ok: boolean; log
   }
 }
 
+// ---- 後台插件(白板 #249):使用者新增的 ACP 後台,只給主控台那台電腦的桌面畫面 ----
+let customBackends: CustomBackend[] = [];
+const pluginDir = () => backendsDir(app.getPath('userData'));
+function backendView(): { items: CustomBackend[]; palette: string[] } {
+  return { items: customBackends, palette: BACKEND_PALETTE };
+}
+/** 新增或修改一個後台。ID 建立後不能改;修改時 original 是原本的 ID。 */
+async function backendSave(c: Core, raw: unknown, original: unknown): Promise<{ items: CustomBackend[]; palette: string[] }> {
+  const orig = typeof original === 'string' && original ? original : null;
+  if (orig && !customBackends.some(b => b.id === orig)) throw new Error('找不到要修改的後台。');
+  const b = parseCustomBackend(raw, customBackends.map(x => x.id).filter(id => id !== orig));
+  if (orig && b.id !== orig) throw new Error('後台ID 建立後不能改。');
+  saveCustomBackend(pluginDir(), b);
+  customBackends = orig ? customBackends.map(x => (x.id === orig ? b : x)) : [...customBackends, b];
+  await c.setCustomBackends(customBackends);
+  return backendView();
+}
+async function backendRemove(c: Core, id: unknown): Promise<{ items: CustomBackend[]; palette: string[] }> {
+  const key = String(id ?? '');
+  if (isBuiltinBackend(key)) throw new Error('內建的後台不能移除。');
+  const users = c.agentList().filter(a => a.backend === key);
+  if (users.length) throw new Error(`還有節點在用這個後台(${users.slice(0, 5).map(a => a.name).join('、')}${users.length > 5 ? ' 等' : ''}),請先終止這些節點。`);
+  removeCustomBackend(pluginDir(), key);
+  customBackends = customBackends.filter(b => b.id !== key);
+  await c.setCustomBackends(customBackends);
+  return backendView();
+}
+/** 不存檔,只用 ACP initialize 握手試一次(不建立對話、不花額度)。 */
+async function backendTest(raw: unknown): Promise<{ available: boolean; version: string | null; note: string }> {
+  const b = parseCustomBackend(raw);
+  if (process.env.NEXUS_FAKE === '1') return { available: true, version: null, note: '假資料模式不實際啟動。' };
+  const cap = await new AcpAdapter({ backend: b.id, label: b.label, bin: b.bin, args: b.args, env: b.env, procKind: 'acp', modes: b.modes }).probe();
+  return { available: cap.available, version: cap.version, note: cap.note };
+}
+/** 匯入描述檔:只讀出來交給畫面填進表單,使用者看過執行檔與參數、按儲存才算數。 */
+async function backendImport(): Promise<CustomBackend | null> {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, { title: '匯入後台描述檔', properties: ['openFile'], filters: [{ name: '後台描述檔', extensions: ['json'] }] });
+  const file = r.canceled ? null : r.filePaths[0];
+  if (!file) return null;
+  if (statSync(file).size > BACKEND_FILE_MAX) throw new Error('描述檔太大。');
+  return parseDescriptor(readFileSync(file, 'utf8'), customBackends.map(b => b.id));
+}
+async function backendExport(id: unknown): Promise<boolean> {
+  const b = customBackends.find(x => x.id === String(id ?? ''));
+  if (!b || !win) return false;
+  const r = await dialog.showSaveDialog(win, { title: '匯出後台描述檔', defaultPath: `${b.id}.json`, filters: [{ name: '後台描述檔', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  writeFileSync(r.filePath, `${JSON.stringify(descriptorOf(b, { envValues: false }), null, 2)}
+`, 'utf8');
+  return true;
+}
+
 /** source:這份方法表給誰用(桌面畫面或遠端),送出的指令記下來源,語音播報只念桌面發起的回合。 */
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
@@ -255,6 +311,12 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     gitHistory: (agentId: string, opts?: { ref?: unknown; skip?: unknown }) => c.gitHistory(String(agentId ?? ''), { ...(typeof opts?.ref === 'string' ? { ref: opts.ref } : {}), ...(Number.isFinite(Number(opts?.skip)) ? { skip: Math.max(0, Number(opts?.skip)) } : {}) }),
     gitCommit: (agentId: string, hash: string) => c.gitCommit(String(agentId ?? ''), String(hash ?? '')),
     cliSetupDone: () => { store?.setSetting('cliSetup:done', '1'); },
+    backendList: () => backendView(),
+    backendSave: (raw: unknown, original: unknown) => backendSave(c, raw, original),
+    backendRemove: (id: unknown) => backendRemove(c, id),
+    backendTest: (raw: unknown) => backendTest(raw),
+    backendImport: () => backendImport(),
+    backendExport: (id: unknown) => backendExport(id),
     companionAllowed: (on: boolean) => c.setCompanionAllowed(on === true),
     } : {}),
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
@@ -276,7 +338,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     attachMemoryArchive: (agentId: string, archivePath: string) => {
       const a = c.snapshot().agents.find(x => x.id === agentId);
       if (!a || !vault) throw new Error('找不到這個節點');
-      const r = attachArchive(vault.dir, String(archivePath), { id: a.id, name: a.name, backendLabel: BACKEND_LABEL[a.backend], model: a.model });
+      const r = attachArchive(vault.dir, String(archivePath), { id: a.id, name: a.name, backendLabel: backendLabel(a.backend), model: a.model });
       vault.rescan();
       return r ? r.path : null;
     },
@@ -693,7 +755,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       legacyTriggers: () => s.getSetting('case:legacyTriggers') === '1',
       write: writeMemory,
       safeName,
-      backendLabel: b => BACKEND_LABEL[b],
+      backendLabel: b => backendLabel(b),
       // 測試用:NEXUS_CASE_MIN_MINUTES 可把「耗時超過幾分鐘」縮短(可以是小數)
       ...(Number(process.env.NEXUS_CASE_MIN_MINUTES) > 0 ? { minMinutes: Number(process.env.NEXUS_CASE_MIN_MINUTES) } : {}),
       participants: t => c.caseParticipants(t),
@@ -887,7 +949,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       rescan: () => { v.rescan(); },
       write: writeMemory,
       safeName,
-      backendLabel: b => BACKEND_LABEL[b],
+      backendLabel: b => backendLabel(b),
       // 回憶錄請求是否還在進行:提示還在佇列,或節點正在跑回憶錄的回合
       memoirActive: id => c.memoirQueuedId(id) !== null || c.memoirRunning(id),
       // 記憶草稿請求是否還在進行:草稿提示還在佇列,或節點正在跑草稿的回合
@@ -938,6 +1000,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     const flowSvc = flows;
     interop.stepReport = (callerId, args) => flowSvc.submitReport(callerId, args);
     handleFileRequests(id => core?.agentCwd(id) ?? null);
+    // 使用者新增的後台(白板 #249):在 init 之前登記,節點載入時才找得到轉接器
+    const plugins = loadCustomBackends(pluginDir());
+    for (const e of plugins.errors) console.error('[後台插件] 略過', e);
+    customBackends = plugins.list;
+    await core.setCustomBackends(customBackends, false);
     await core.init();
     // 白板:上次關閉時還在進行或排隊的項目,依任務與佇列的實際狀態核對一次
     boardSvc?.reconcile();

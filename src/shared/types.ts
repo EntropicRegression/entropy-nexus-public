@@ -5,7 +5,11 @@ import type { DecisionChoice, FlowRunView, FlowStartInput, FlowTemplateInfo, Pro
 import type { BoardItem, BoardProject, BoardProjectSettings, BoardState, BoardStatus } from './board';
 import type { ScheduleItem } from './schedule';
 
-export type Backend = 'claude' | 'codex' | 'antigravity';
+/** 後台ID(白板 #249:內建三家之外,使用者可以新增 ACP 後台;規則見 shared/backends.ts)。 */
+export type Backend = string;
+export { backendLabel, type BuiltinBackend, type CustomBackend } from './backends';
+import type { CustomBackend } from './backends';
+export interface CustomBackendView { items: CustomBackend[]; palette: string[] }
 
 /** 統一的七種狀態;三家 CLI 的事件都由轉接器翻譯成這一組。 */
 export type AgentState = 'idle' | 'planning' | 'working' | 'awaiting' | 'error' | 'lost' | 'sleeping';
@@ -33,11 +37,6 @@ export const STATE_LABEL: Record<AgentState, string> = {
   sleeping: '休眠',
 };
 
-export const BACKEND_LABEL: Record<Backend, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
 
 export type PermissionMode = 'ask' | 'auto';
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
@@ -343,6 +342,11 @@ export interface Capability {
    * 2026-11-27 實測(tests/interject-real.sh):Claude Code、Codex 可以;Antigravity 有時忽略、有時等回合結束才處理,不開放。
    */
   interject: boolean;
+  /** 顯示名稱與外框顏色(#rrggbb),由主行程依後台登記表附上(白板 #249);畫面用來登記自訂後台。 */
+  label?: string;
+  color?: string;
+  /** 使用者新增的後台(設定型插件)。 */
+  custom?: boolean;
 }
 
 export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'video' | 'text' | 'other';
@@ -873,6 +877,15 @@ export interface NexusApi {
   /** git 歷史視窗(#247,只讀,只有桌面畫面能用):節點工作目錄所在版本庫的分支與提交;skip 用來載入下一頁。 */
   gitHistory(agentId: string, opts?: { ref?: string; skip?: number }): Promise<GitHistoryView>;
   gitCommit(agentId: string, hash: string): Promise<GitCommitDetail>;
+  /** 後台插件(#249,只有桌面畫面能用):使用者新增的 ACP 後台。original 是修改時原本的 ID(新增時不給);ID 建立後不能改。 */
+  backendList(): Promise<CustomBackendView>;
+  backendSave(raw: CustomBackend, original?: string): Promise<CustomBackendView>;
+  backendRemove(id: string): Promise<CustomBackendView>;
+  /** 只做 ACP 握手試啟動,不存檔、不建立對話。 */
+  backendTest(raw: CustomBackend): Promise<{ available: boolean; version: string | null; note: string }>;
+  /** 讀描述檔交給表單(不存檔);取消回傳 null。 */
+  backendImport(): Promise<CustomBackend | null>;
+  backendExport(id: string): Promise<boolean>;
   voicePackInstall(id: VoicePackComponentId, opts: { confirmed: true }): Promise<VoicePackView>;
   voicePackCancel(): Promise<VoicePackView>;
   /** 把語音設定全部改成語音套件的路徑(覆蓋自訂的設定)。 */

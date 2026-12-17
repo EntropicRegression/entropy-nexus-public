@@ -1,4 +1,5 @@
-import type { AgentState, Backend, Zone } from '../../shared/types';
+import type { AgentState, Backend, Capability, Zone } from '../../shared/types';
+import { backendColor, registerBackends } from '../../shared/backends';
 
 // 配色集中在這裡:主色青藍,琥珀與紅色只留給待授權與異常
 export const COLOR = {
@@ -12,11 +13,13 @@ export const COLOR = {
   chief: 0x3ee68a,
 };
 
-export const BACKEND_COLOR: Record<Backend, number> = {
-  claude: 0xb48cff,
-  codex: 0x5ce0a0,
-  antigravity: 0x5cb8ff,
-};
+/** 後台的外框顏色(白板 #249:查後台登記表,自訂後台用新增時選的顏色)。 */
+export const backendColorNum = (backend: Backend): number => parseInt(backendColor(backend).slice(1), 16);
+
+/** 收到後台能力時登記自訂後台的名稱與顏色(主行程附在 Capability 上)。要在 setState 之前呼叫,畫面重畫時才查得到。 */
+export function registerCaps(caps: Capability[]): void {
+  registerBackends(caps.filter(c => c.custom).map(c => ({ id: c.backend, label: c.label ?? c.backend, color: c.color ?? '' })));
+}
 
 export const ZONE_COLOR: Record<Zone, number> = {
   standby: COLOR.accent,

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
-import { ATTACHMENT_LABEL, attachmentKind, BACKEND_LABEL, STATE_LABEL, type AgentInfo, type ApprovalDecision, type CallView, type Capability, type MeetingView, type NexusEvent, type PermissionMode, type WorktreeStatus } from '../../shared/types';
+import { ATTACHMENT_LABEL, attachmentKind, backendLabel, STATE_LABEL, type AgentInfo, type ApprovalDecision, type CallView, type Capability, type MeetingView, type NexusEvent, type PermissionMode, type WorktreeStatus } from '../../shared/types';
 import { Markdown, MdImage } from './Markdown';
 import { PersonaEditor } from './PersonaEditor';
 import { Portrait } from './Portrait';
@@ -310,7 +310,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
     try { await window.nexus.removeAgentArchived(a.id, mode, memoir); }
     catch (e) { setRmNote(`終止失敗:${String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`); setRm('ask'); refreshDraft(); }
   };
-  const forkWhy = !cap?.fork ? `${BACKEND_LABEL[a.backend]} 不支援分支對話。` : !a.sessionId ? '這個節點還沒有 session(先對話一次),沒有可以分支的內容。' : '';
+  const forkWhy = !cap?.fork ? `${backendLabel(a.backend)} 不支援分支對話。` : !a.sessionId ? '這個節點還沒有 session(先對話一次),沒有可以分支的內容。' : '';
   const lastAgentSeq = items.findLast(i => i.kind === 'agent')?.seq ?? -1;
   const p = a.pendingApproval;
 
@@ -328,7 +328,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
           {desktop && <span className={`tag-desktop ${desktop.active ? 'on' : ''}`} title={desktop.active ? '桌面助手:已和 Hoshimi 的桌面角色連線,桌面上說的話會送給這個節點' : '桌面助手:目前沒有連線(要允許連線、Hoshimi 桌面正在執行並開著 AI 對話與桌面角色)'}>{desktop.active ? '桌面助手' : '桌面助手・未連線'}</span>}
           {call && <span className="tag-call" title="手機正在和總管通話;通話期間其他指令會先排隊,掛斷後送出">{call.phase === 'waking' ? '來電・喚醒中' : call.phase === 'ending' ? '掛斷中' : '通話中'}({call.deviceName})</span>}
           {call && <button className="ghost need-full" disabled={hanging || call.phase === 'ending'} onClick={() => void forceHangup()} title="結束這通電話:總管的回合還在跑會先中斷(最多等 30 秒),之後排隊的指令繼續送出">{hanging || call.phase === 'ending' ? '掛斷中…' : '強制掛斷'}</button>}
-          <span className="muted">{isSub ? `子代理 · 由 ${parentName || '上層節點'} 呼叫` : `${BACKEND_LABEL[a.backend]}${a.simulated ? ' · 模擬' : ''}`}</span>
+          <span className="muted">{isSub ? `子代理 · 由 ${parentName || '上層節點'} 呼叫` : `${backendLabel(a.backend)}${a.simulated ? ' · 模擬' : ''}`}</span>
           {!isSub && a.model && <span className="tag-model" title="這個節點指定的模型">{a.model}</span>}
           <span className="muted path" title={a.cwd}>{a.cwd}</span>
           {a.permissionMode === 'auto' && (cap?.approvals === false

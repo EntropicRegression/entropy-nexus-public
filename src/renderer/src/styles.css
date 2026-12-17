@@ -1106,6 +1106,20 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
 
 /* 節點別名(2.0 白板 #243) */
 .alias-panel { display: flex; flex-direction: column; gap: 6px; }
+/* 後台插件(白板 #249) */
+.backends-panel, .bk-form { display: flex; flex-direction: column; gap: 6px; }
+.backends-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.backends-list .muted { overflow-wrap: anywhere; }
+.bk-dot { display: inline-block; width: 10px; height: 10px; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
+.bk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bk-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bk-swatch { width: 20px; height: 20px; padding: 0; min-width: 0; border: 2px solid transparent; border-radius: 3px; cursor: pointer; }
+.bk-swatch.on { border-color: #d8f4f8; box-shadow: 0 0 0 1px #060a12 inset; }
+.bk-custom-color { width: 28px; height: 22px; padding: 0; border: none; background: none; cursor: pointer; }
+.bk-hex { font-family: monospace; font-size: 12px; padding: 1px 6px; border: 2px solid; border-radius: 3px; }
+.bk-multi textarea { width: 100%; font-family: monospace; resize: vertical; }
+.bk-more summary { cursor: pointer; color: #6f8f9c; }
+.bk-more[open] { display: flex; flex-direction: column; gap: 6px; }
 .alias-merge { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* 節點健康檢查(2.0 白板 #244) */

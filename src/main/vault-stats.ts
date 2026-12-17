@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Backend, DispatchEntry, MemoryEntry, TaskInfo } from '../shared/types';
-import { BACKEND_LABEL } from '../shared/types.ts';
+import { BACKEND_ID_RE, isBuiltinBackend, backendInfos, backendTable, type BackendInfo } from '../shared/backends.ts';
 import { computeNodeStats, isWorkTask } from '../shared/node-stats.ts';
 import { parseFrontMatter } from './memory-vault.ts';
 import type { CharacterImages } from './vault-images.ts';
@@ -66,6 +66,8 @@ export interface StatsInput {
   projectIdOf?(cwd: string): string | null;
   /** 節點別名:舊 ID → 現在的 ID(2.0 白板 #243 之後才會有);沒提供是空的。 */
   aliases?: Record<string, string>;
+  /** 後台表要列的後台(白板 #249);沒提供時用目前登記的全部後台。 */
+  backends?: BackendInfo[];
 }
 
 /** 經歷的一段(和 store.ts 的 NodeSegment 同形)。 */
@@ -133,7 +135,8 @@ export function buildVaultStats(i: StatsInput) {
     const sessionId = n.sessionId || a?.sessionId || null;
     const backend = n.backend ?? a?.backend ?? null;
     const dirOk = !!n.cwd && i.dirExists(n.cwd);
-    const cli = !sessionId || !backend ? false : i.cliSessions ? i.cliSessions.has(`${backend}:${sessionId}`) : null;
+    // 自訂後台(白板 #249)查不到 CLI 的紀錄,當作不知道(null)
+    const cli = !sessionId || !backend ? false : !isBuiltinBackend(backend) ? null : i.cliSessions ? i.cliSessions.has(`${backend}:${sessionId}`) : null;
     // 存點:可還原 = 已終止(在資料庫的已終止清單、不在面板上)、工作目錄還在、存點是這個節點目前那段對話的
     const rebuild = !onBoard && known && (i.rebuildable?.(n.id) ?? false);
     const resumable = !onBoard && canResume({ sessionId: n.sessionId, cwd: n.cwd }, known, p => i.dirExists(p) || rebuild);
@@ -274,6 +277,8 @@ export function buildVaultStats(i: StatsInput) {
     專案表: table,
     總管任期: terms.map(t => ({ 節點: t.id, 名稱: t.name, 開始: new Date(t.from).toISOString(), 結束: t.to === null ? null : new Date(t.to).toISOString() })),
     節點別名: aliases,
+    // 後台表(白板 #249,和寶庫對齊):每個後台的顯示名稱與外框顏色,寶庫用來畫沒有廠牌立繪的後台
+    後台表: backendTable(i.backends ?? backendInfos()),
   };
 }
 
@@ -291,7 +296,7 @@ const str = (v: unknown): string => (Array.isArray(v) ? v.join('、') : String(v
 /** 讀封存檔的屬性(只讀檔頭);圖像路徑解析成絕對路徑,檔案不在就是 null。 */
 export function readArchives(vaultDir: string, entries: MemoryEntry[]): ArchiveInfo[] {
   const out: ArchiveInfo[] = [];
-  const labelToId = new Map(Object.entries(BACKEND_LABEL).map(([id, label]) => [label, id as Backend]));
+  const labelToId = new Map(backendInfos().map(b => [b.label, b.id]));
   for (const e of entries) {
     if (e.kind !== 'node' || e.status !== '封存' || !e.nodeId || !ARCHIVE_RE.test(e.path)) continue;
     let meta;
@@ -304,7 +309,7 @@ export function readArchives(vaultDir: string, entries: MemoryEntry[]): ArchiveI
       return existsSync(p) ? p : null;
     };
     const idRaw = str(meta.get('後台ID'));
-    const backend = (idRaw in BACKEND_LABEL ? idRaw : labelToId.get(str(meta.get('後台')))) as Backend | undefined;
+    const backend: Backend | undefined = BACKEND_ID_RE.test(idRaw) ? idRaw : labelToId.get(str(meta.get('後台')));
     const rate = meta.get('完成率');
     const character = str(meta.get('角色'));
     out.push({
