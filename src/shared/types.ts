@@ -527,7 +527,15 @@ export interface CreateAgentInput {
   backend: Backend;
   cwd: string;
   permissionMode: PermissionMode;
+  /**
+   * 延續這個角色(2.0 白板 #240):已終止節點的 ID。沿用它的節點 ID(統計、側寫、經歷都接著累計),開一段新的對話;
+   * 不填就是開新角色(新 ID)。
+   */
+  continueFrom?: string;
 }
+
+/** 新增同名節點時可以延續的已終止節點(2.0 白板 #240)。 */
+export interface ContinuableNode { id: string; name: string; backend: Backend; removedAt: number }
 
 /** 轉接器從 CLI 自己的紀錄列出的舊 session。 */
 export interface ExternalSession { sessionId: string; title: string; cwd: string; updatedAt: number; suggestedName: string }
@@ -879,6 +887,8 @@ export interface NexusApi {
   /** 刪除節點並先歸檔進記憶庫:summary 先請節點(不行就請總管)寫工作總結,stats 只存統計;memoir 為 true 時先請節點寫一章回憶錄。歸檔失敗不擋刪除,note 說明結果。 */
   removeAgentArchived(id: string, mode: 'summary' | 'stats', memoir?: boolean): Promise<{ archive: string | null; note: string }>;
   /** 找這些名稱(依序:節點名稱、角色)的最新封存;沒有就是 null。 */
+  /** 新增同名節點時可以延續的已終止節點(2.0 白板 #240),最近終止的在前。 */
+  findContinuable(name: string): Promise<ContinuableNode[]>;
   findMemoryArchive(names: string[]): Promise<{ path: string; date: string; name: string } | null>;
   /** 把封存的特長與解決問題的流程接回這個節點的側寫;封存裡沒有這兩段時回傳 null。 */
   attachMemoryArchive(agentId: string, archivePath: string): Promise<string | null>;
@@ -927,6 +937,8 @@ export interface NexusApi {
   forkAgent(input: ForkAgentInput): Promise<AgentInfo>;
   /** 轉移節點的工作區:停下 session、換工作目錄、用同一個 session 在新資料夾續接(Antigravity 暫不支援)。 */
   moveWorkspace(id: string, target: MoveTarget): Promise<MoveResult>;
+  /** 原地換新對話、保留節點 ID(2.0 白板 #241);handoff 預設 true:先寫交接摘要。 */
+  renewSession(id: string, opts?: { handoff?: boolean }): Promise<{ agent: AgentInfo; note: string; handoff: string | null }>;
   pickDirectory(): Promise<string | null>;
   // ---- 協作流程(只有完整權限;畫面在 M4) ----
   flowTemplates(): Promise<FlowTemplateInfo[]>;

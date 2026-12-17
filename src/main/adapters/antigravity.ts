@@ -6,6 +6,8 @@ import type { AdapterEvent, Capability, ExternalSession, UsageWindow } from '../
 import { agySettings } from '../../shared/agy-allow';
 import { attachmentDirs, stageAttachment } from '../attachments';
 import { listAntigravitySessions } from '../sessions';
+import { isMediaBudgetError, stripAgyConversationMedia } from '../agy-media';
+import { defaultSessionRoots } from '../session-savepoint';
 import { track, untrack } from '../procs';
 import { AcpSession, type AcpConfig } from './acp';
 import { pathOnlyNote, withPaths, type Adapter, type AdapterSession, type Emit, type StartOptions } from './adapter';
@@ -163,6 +165,12 @@ class AntigravitySession implements AdapterSession {
   private hintInterop = true;
   /** 圖片要放在工作目錄才顯示得出來的提示,同樣每個 session 第一則訊息帶一次。 */
   private hintImage = true;
+  /** 不要用 read_file 讀音訊、影片的提示,同樣每個 session 第一則訊息帶一次(見 agy-media.ts)。 */
+  private hintMedia = true;
+  /** 這個回合遇到「內嵌媒體超過上限」:行程結束後修復對話紀錄再續接。 */
+  private mediaOverflow = false;
+  /** 這個 session 物件已經自動修復過一次;同一個錯誤再出現就不再重試,免得無限重啟。 */
+  private mediaRepaired = false;
 
   constructor(private bin: string, private opts: StartOptions, private emit: Emit) {
     this.introduce = Boolean(opts.persona) && !opts.sessionId;
@@ -226,8 +234,38 @@ class AntigravitySession implements AdapterSession {
       }
       const reason = this.stderrTail.trim().split('\n').pop() ?? '';
       this.emit({ type: 'error', message: `agy 行程結束(代碼 ${code})${reason ? `:${reason}` : ''}` });
+      if ((this.mediaOverflow || isMediaBudgetError(this.stderrTail)) && this.repairMedia()) return;
       this.emit({ type: 'state', state: 'lost', detail: `行程結束(${code})` });
     });
+  }
+
+  /**
+   * 對話歷史裡的內嵌音訊、影片超過上限,這段對話每個回合都會失敗(agy 的錯誤不可重試)。
+   * 行程結束後先備份對話檔,再把歷史裡的音訊、影片換成文字說明,然後用同一個對話續接。成功續接回傳 true。
+   */
+  private repairMedia(): boolean {
+    this.mediaOverflow = false;
+    this.stderrTail = '';
+    this.busy = false;
+    this.text.clear();
+    this.tools.clear();
+    const id = this.opts.sessionId;
+    if (!id || this.mediaRepaired) return false;
+    this.mediaRepaired = true;
+    try {
+      const r = stripAgyConversationMedia(defaultSessionRoots().agy, id);
+      if (!r.removed) {
+        this.emit({ type: 'error', message: '這段對話的內嵌媒體超過 Antigravity 的上限,但歷史裡找不到可以移除的音訊或影片,主控台無法自動修復;請開新對話。' });
+        return false;
+      }
+      const mb = (r.bytes / 1048576).toFixed(1);
+      this.emit({ type: 'note', text: `這段對話的歷史裡內嵌了太多音訊或影片(超過 Antigravity 每次請求 24 MB 的上限),之後每個回合都會失敗。主控台已移除歷史中 ${r.removed} 個內嵌的音訊或影片(共 ${mb} MB),改成文字說明,其餘對話不變;原本的對話檔備份在 ${r.backupDir}。已用同一段對話續接,請把剛才的指令再送一次。` });
+    } catch (e) {
+      this.emit({ type: 'error', message: `自動移除對話歷史裡的音訊、影片失敗:${(e as Error).message}。請開新對話。` });
+      return false;
+    }
+    this.spawn();
+    return true;
   }
 
   /** 寫出這次啟動要帶給 agy 的權限檔(只在本次 session 生效,agy 不會存回使用者設定);沒有任何規則時回傳 null。 */
@@ -272,7 +310,11 @@ class AntigravitySession implements AdapterSession {
 
 ` : '';
     this.hintImage = false;
-    const content = `${imageHint}${hint}${this.introduce ? `(主控台設定:${this.opts.persona})
+    const mediaHint = this.hintMedia ? `(主控台規則:不要用 read_file 或其他讀檔工具直接讀音訊或影片檔(例如 wav、mp3、flac、ogg、m4a、mp4、mov、webm)。讀進來的媒體會整個存進對話歷史,之後每個回合都重送,累積超過 24 MB 後這段對話每次都會失敗。需要分析音訊或影片時,寫腳本(例如 Python)處理,只讀它輸出的文字結果。)
+
+` : '';
+    this.hintMedia = false;
+    const content = `${mediaHint}${imageHint}${hint}${this.introduce ? `(主控台設定:${this.opts.persona})
 
 ` : ''}${body}`;
     this.introduce = false;
@@ -418,6 +460,12 @@ class AntigravitySession implements AdapterSession {
       } else {
         const reason = String(r.error ?? r.status ?? '未知錯誤');
         this.emit({ type: 'error', message: reason.slice(0, 500) });
+        // 內嵌媒體超過上限:結束行程,由 exit 處理修復與續接(行程開著時改對話檔,會被它記憶體裡的版本蓋回)
+        if (isMediaBudgetError(reason) && !this.mediaRepaired && !this.exited) {
+          this.mediaOverflow = true;
+          this.kill();
+          return;
+        }
         this.emit({ type: 'state', state: 'error', detail: reason.slice(0, 60) });
       }
     }

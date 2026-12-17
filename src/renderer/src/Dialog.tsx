@@ -8,6 +8,7 @@ import { QuestionPanel } from './Question';
 import { AgyAllowEditor } from './AgyAllow';
 import { ForkPanel } from './Fork';
 import { MovePanel } from './Move';
+import { RenewPanel } from './Renew';
 import { MicButton } from './Voice';
 import { accumulatedChars, shouldOfferDraft } from '../../shared/memory-draft';
 import { resetLabel } from '../../shared/reset-label';
@@ -420,6 +421,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
             onCancel={() => setForking(false)} onDone={n => { setForking(false); onOpen?.(n.id); }} />
         )}
         {editing && <MovePanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
+        {editing && <RenewPanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
         {editing && a.backend === 'antigravity' && <AgyAllowEditor />}
         {editing && form.character && <PersonaEditor character={form.character} />}
         </div>}

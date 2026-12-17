@@ -162,10 +162,10 @@
     // 來電設定與測試(白板 #83;只有完整角色呼叫得到)
     ringSettings: 'ringSettings', ringSetSettings: 'ringSetSettings', ringTest: 'ringTest',
     // 轉移工作區(只有完整角色呼叫得到);判例狀態要讀記憶庫索引(其他角色伺服器端會拒絕,畫面當作未確認)
-    moveWorkspace: 'moveWorkspace', getMemoryVault: 'memoryVault',
+    moveWorkspace: 'moveWorkspace', renewSession: 'renewSession', getMemoryVault: 'memoryVault',
     // 協作流程刻意不在這裡:流程介面只在主控台那台電腦的桌面畫面提供(App.tsx 依有沒有 flowStart 決定顯示)
     // 長期記憶階段 4(只有完整角色呼叫得到,其他角色伺服器端會拒絕)
-    removeAgentArchived: 'removeArchived', findMemoryArchive: 'findMemoryArchive', attachMemoryArchive: 'attachMemoryArchive',
+    removeAgentArchived: 'removeArchived', findContinuable: 'findContinuable', findMemoryArchive: 'findMemoryArchive', attachMemoryArchive: 'attachMemoryArchive',
   };
   const api = Object.fromEntries(Object.entries(METHODS).map(([name, method]) => [name, (...args) => call(method, ...args)]));
   Object.assign(api, {

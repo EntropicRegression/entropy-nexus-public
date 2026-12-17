@@ -50,6 +50,16 @@ export async function resolveProject(cwd: string): Promise<Project & { isGit: bo
 }
 
 const cache = new Map<string, { at: number; isGit: boolean; p: Promise<Project> }>();
+/** 已經算出來的專案ID(工作目錄正規化後 → 專案ID);同步讀取用(統計檔)。 */
+const resolved = new Map<string, string>();
+
+/**
+ * 同步取得工作目錄所屬的專案ID:已經算過就回傳,還沒算過回傳 undefined(呼叫端可以先呼叫 projectOf 讓它算,算好後再讀一次)。
+ */
+export function projectIdIfKnown(cwd: string): string | undefined {
+  if (!cwd) return undefined;
+  return resolved.get(normalizePath(cwd));
+}
 /** 不是 git 的結果只快取這麼久:使用者可能之後才 git init。git 的結果不會變(除非搬動資料夾)。 */
 const NON_GIT_TTL = 60 * 1000;
 
@@ -59,14 +69,14 @@ export function projectOf(cwd: string): Promise<Project> {
   const hit = cache.get(key);
   if (hit && (hit.isGit || Date.now() - hit.at < NON_GIT_TTL)) return hit.p;
   const entry = { at: Date.now(), isGit: false, p: Promise.resolve({ id: key, name: basename(key), root: key }) };
-  const p = resolveProject(cwd).then(r => { entry.isGit = r.isGit; return { id: r.id, name: r.name, root: r.root, isGit: r.isGit }; });
+  const p = resolveProject(cwd).then(r => { entry.isGit = r.isGit; resolved.set(key, r.id); return { id: r.id, name: r.name, root: r.root, isGit: r.isGit }; });
   entry.p = p;
   cache.set(key, entry);
   p.catch(() => cache.delete(key));
   return p;
 }
 
-export function clearProjectCache(): void { cache.clear(); }
+export function clearProjectCache(): void { cache.clear(); resolved.clear(); }
 
 /**
  * 只有專案ID(根目錄路徑)時判斷它是不是 git 版本庫,給沒有記下類型的舊任務用:根目錄有 .git(資料夾或檔案),

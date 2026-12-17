@@ -7,7 +7,7 @@ import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextB
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
 import type {
   DispatchEntry, LinkInfo, TaskFrom,
-  AdapterEvent, AgentInfo, AgentState, ApprovalDecision, Backend, BackendUsage, Capability, ChangeSet, CreateAgentInput, ForkAgentInput, MoveResult, MoveTarget, NexusEvent, OldSession, OpenOldSessionInput, PermissionMode, QueuedPrompt, RevertResult, ReviewComment, Snapshot, TaskInfo, TaskStatus, TaskVerdict, Update, WorktreeInfo, WorktreeStatus,
+  AdapterEvent, AgentInfo, AgentState, ApprovalDecision, Backend, BackendUsage, Capability, ChangeSet, ContinuableNode, CreateAgentInput, ForkAgentInput, MoveResult, MoveTarget, NexusEvent, OldSession, OpenOldSessionInput, PermissionMode, QueuedPrompt, RevertResult, ReviewComment, Snapshot, TaskInfo, TaskStatus, TaskVerdict, Update, WorktreeInfo, WorktreeStatus,
 } from '../shared/types';
 import type { Adapter, AdapterSession, StartOptions } from './adapters/adapter';
 import { AntigravityAdapter } from './adapters/antigravity';
@@ -23,7 +23,7 @@ import { listCharacters, PERSONA_MAX, portraitsDir, readPersona, writePersona } 
 import { characterImages } from './vault-images';
 import { readArchives, type MeetingRecord, type SavepointSummary, type StatsInput } from './vault-stats';
 import { removeMedia } from './media';
-import { normalizePath, projectKindFromPath, projectOf } from './project';
+import { normalizePath, projectIdIfKnown, projectKindFromPath, projectOf } from './project';
 import { wakeTargetOf, type WakeTarget } from './wake';
 import { uniqueProjects, type KnownProject } from './project-choice';
 import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenure';
@@ -33,6 +33,7 @@ import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } fr
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
 import { addFrontMatterField, nodeProfilePath } from './memory-write';
+import { HANDOFF_PROMPT, handoffNotice, writeHandoff } from './handoff';
 import { cleanStaleSavepointTemps, createSavepoint, defaultSessionRoots, savepointNote, restoreSavepoint, savepointSummaries, sessionIndex, sessionMainExists, type SavepointResult, type SessionRoots } from './session-savepoint';
 import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
 import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } from './memoir';
@@ -657,6 +658,7 @@ export class Core {
       let restoreFrom: string | null = null;
       if (!cap.simulated && !sessionMainExists(a.backend, input.sessionId, this.sessionRoots)) {
         const vault = this.vault;
+        // 統計檔的「還原對象」(vault-stats.ts)照這裡的挑法標示;白板 #244 加上損壞檢查時，這裡要排除損壞的，兩邊一起改
         const sp = vault ? savepointSummaries(vault.dir, a.id).find(s => s.sessionId === input.sessionId && s.backend === a.backend) : undefined;
         if (!vault || !sp) throw new Error(`這段對話已經被 ${BACKEND_LABEL[a.backend]} 清除了,也沒有可以還原的存點,無法接回。`);
         if (!input.restoreFromSavepoint) throw new Error(`${NEEDS_RESTORE}${JSON.stringify({ 時間: sp.time, 大小: sp.size, 後台: BACKEND_LABEL[a.backend] })}`);
@@ -818,6 +820,7 @@ export class Core {
       a.cwd = cwd;
       a.worktree = worktree;
       this.store.updateAgentPlace(a);
+      this.recordSegment(a);
       this.cwdNotices.set(id, { from, to: cwd });
       placed = true;
 
@@ -852,7 +855,11 @@ export class Core {
   async createAgent(input: CreateAgentInput, resumeSessionId: string | null = null, fork: { from: string; copyFrom: string | null; note: string } | null = null): Promise<AgentInfo> {
     const cap = this.capabilities.get(input.backend);
     if (!cap?.available) throw new Error(cap?.note ?? '這個後台目前無法使用');
-    const id = randomUUID();
+    // 延續這個角色(2.0 白板 #240):沿用已終止節點的 ID,開新的對話;不能和接回舊對話、分支同時用
+    const prev = input.continueFrom ? this.continuable(input.continueFrom) : null;
+    if (input.continueFrom && !prev) throw new Error('找不到要延續的節點(它可能已經在面板上,或不是已終止的節點)。');
+    if (prev && (resumeSessionId || fork)) throw new Error('延續角色不能同時接回舊對話或分支。');
+    const id = prev ? prev.id : randomUUID();
     let cwd = input.cwd;
     let worktree: WorktreeInfo | null = null;
     let setup = '';
@@ -883,12 +890,14 @@ export class Core {
       spent: { tokens: 0, usd: 0 },
       terminal: false,
       simulated: this.isSimulated(input.backend),
-      createdAt: Date.now(),
+      createdAt: prev ? prev.createdAt : Date.now(),
       queued: [],
       queuePaused: null,
     };
     agent.worktree = worktree;
-    this.store.insertAgent(agent);
+    if (prev) {
+      if (!this.store.reviveAgent(agent)) throw new Error('延續節點失敗:這個節點已經不是終止狀態。');
+    } else this.store.insertAgent(agent);
     this.agents.set(agent.id, agent);
     this.broadcast({ agent });
     if (fork) {
@@ -900,10 +909,84 @@ export class Core {
     }
     // 環境初始化做了什麼(複製的環境檔、連結的 node_modules、失敗項目)顯示在節點對話裡;分支時排在複製來的紀錄與分支說明之後
     if (setup) this.onAdapterEvent(agent.id, { type: 'note', text: setup });
+    if (prev) this.onAdapterEvent(agent.id, { type: 'note', text: `延續角色「${prev.name}」:沿用原本的節點 ID,統計、側寫與經歷接著累計;這是一段新的對話,上面是之前的對話紀錄,之前的內容不在新對話的記憶裡。` });
     // 要在啟動 session 之前指定,第一個身分設定就會帶著總管守則
     if (input.chief) { this.chiefId = agent.id; this.store.setSetting('chief', agent.id); this.recordChief(); this.broadcast({ chiefId: agent.id }); }
     this.startSession(agent);
     return agent;
+  }
+
+  /** 正在原地換新對話的節點(白板 #241)。 */
+  private renewing = new Set<string>();
+
+  /**
+   * 原地換新對話、保留節點 ID(2.0 白板 #241,docs/2.0規劃.md 第 4 項)。
+   * handoff 為 true(預設)時先請節點寫交接摘要、存進記憶庫(nodes/交接/…),寫不出來就不換(可以取消勾選直接換);
+   * 摘要會帶進新對話的第一則訊息。經歷的舊段結束原因是「換對話」並記下交接摘要的路徑;新的一段在新 session 開始時記下。
+   */
+  async renewSession(id: string, opts: { handoff?: boolean } = {}): Promise<{ agent: AgentInfo; note: string; handoff: string | null }> {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) throw new Error('找不到這個節點(子代理不能換新對話)。');
+    if (!a.sessionId) throw new Error('這個節點還沒有對話，不需要換新對話。');
+    if (this.renewing.has(id) || this.moving.has(id) || this.removing.has(id) || this.terminating.has(id)) throw new Error('這個節點正在進行其他操作，請稍後再試。');
+    const flow = this.flowHolding?.(id);
+    if (flow) throw new Error(`協作流程「${flow}」正在使用這個節點，流程結束後再換新對話。`);
+    const idle = () => !BUSY.has(a.state) && !this.starting.has(id) && !a.pendingApproval && !a.pendingQuestion && !a.queued.length;
+    if (!idle()) throw new Error('節點正在執行或有排隊的指令，請等它停下來再換新對話。');
+    const wantHandoff = opts.handoff !== false;
+    if (wantHandoff && !this.vault) throw new Error('沒有記憶庫，無法存交接摘要;請取消勾選「交接摘要」再換。');
+    if (wantHandoff && !(this.sessions.has(id) && a.state === 'idle' && !a.terminal)) throw new Error('節點在休眠或無法回覆，寫不了交接摘要。請先喚醒它，或取消勾選「交接摘要」直接換。');
+    this.renewing.add(id);
+    try {
+      let rel: string | null = null;
+      if (wantHandoff) {
+        const timeout = Number(process.env.NEXUS_ARCHIVE_TIMEOUT_MS) || 3 * 60 * 1000;
+        const summary = await this.askForSummary(id, HANDOFF_PROMPT, timeout);
+        if (!summary) throw new Error('節點沒有在時限內寫出交接摘要，沒有換新對話。可以再試一次，或取消勾選「交接摘要」直接換。');
+        rel = writeHandoff(this.vault!.dir, {
+          node: { id, name: a.name, backend: a.backend, backendLabel: BACKEND_LABEL[a.backend], model: a.model },
+          sessionId: a.sessionId, summary, now: new Date(),
+        });
+        this.vault!.rescan();
+        // 寫摘要的這段期間有人送了指令或節點被終止:摘要留著，但這次不換
+        if (this.agents.get(id) !== a || this.removing.has(id) || this.terminating.has(id)) throw new Error(`節點在寫交接摘要時被終止了，沒有換新對話(摘要已存在 ${rel})。`);
+        if (!idle()) throw new Error(`節點在寫交接摘要時又開始執行或有了排隊的指令，沒有換新對話(摘要已存在 ${rel})。請等它停下來再試。`);
+      }
+      const wasAwake = this.sessions.has(id);
+      if (wasAwake) await this.stopSession(id);
+      const old = a.sessionId;
+      a.sessionId = null;
+      this.store.updateAgent(a);
+      this.store.closeSegment(id, '換對話', Date.now(), rel);
+      if (rel) this.store.setSetting(`handoff:${id}`, rel);
+      const note = `已換新的對話，節點 ID 不變(舊對話 session ${old})。`
+        + (rel ? `交接摘要已存進記憶庫 ${rel},會帶進新對話的第一則訊息。` : '沒有寫交接摘要，新對話不會知道之前的內容。');
+      this.onAdapterEvent(id, { type: 'note', text: note });
+      this.broadcast({ agent: { ...a } });
+      this.onStatsDirty?.();
+      if (wasAwake && this.agents.get(id) === a) {
+        this.onAdapterEvent(id, { type: 'state', state: 'planning', detail: '啟動中' });
+        this.startSession(a);
+      }
+      return { agent: { ...a }, note, handoff: rel };
+    } finally {
+      this.renewing.delete(id);
+    }
+  }
+
+  /** 可以延續的已終止節點(白板 #240):依 ID 找;已在面板上的不算。 */
+  private continuable(id: string): AgentInfo | null {
+    if (this.agents.has(id)) return null;
+    return this.store.loadRemovedAgents().find(r => r.agent.id === id)?.agent ?? null;
+  }
+
+  /** 新增同名節點時可以延續的已終止節點:名稱相同(去頭尾空白、不分大小寫)、最近終止的在前。 */
+  continuableByName(name: string): ContinuableNode[] {
+    const key = name.trim().toLowerCase();
+    if (!key) return [];
+    return this.store.loadRemovedAgents()
+      .filter(r => !r.agent.parentId && !this.agents.has(r.agent.id) && r.agent.name.trim().toLowerCase() === key)
+      .map(r => ({ id: r.agent.id, name: r.agent.name, backend: r.agent.backend, removedAt: r.removedAt }));
   }
 
   /**
@@ -1082,6 +1165,7 @@ export class Core {
     // 還能從「開啟舊 session」接回的節點保留圖片(對話紀錄會用到),接不回的一併刪掉
     if (!this.agents.get(id)?.sessionId) removeMedia(id);
     this.store.markRemoved(id);
+    this.store.closeSegment(id, '封存');
     this.agents.delete(id);
     try { this.board?.agentRemoved(id); } catch (e) { console.error('白板更新失敗', e); }
     if (this.chiefId === id) { this.chiefId = null; this.store.setSetting('chief', ''); this.recordChief(); this.broadcast({ chiefId: null }); }
@@ -1246,10 +1330,17 @@ ${text}
   private takeNotice(agent: AgentInfo): string {
     const kinds = this.notices.get(agent.id) ?? new Set<'name' | 'persona' | 'desktop'>();
     const moved = this.cwdNotices.get(agent.id);
-    if (!kinds.size && !moved) return '';
+    // 原地換新對話後的交接摘要(白板 #241):記在設定裡，主控台重開也不會漏帶;帶過一次就清掉
+    const handoff = agent.parentId ? '' : this.store.getSetting(`handoff:${agent.id}`) ?? '';
+    if (!kinds.size && !moved && !handoff) return '';
     this.notices.delete(agent.id);
     this.cwdNotices.delete(agent.id);
     const parts: string[] = [];
+    if (handoff) {
+      this.store.setSetting(`handoff:${agent.id}`, '');
+      const text = this.vault ? handoffNotice(this.vault.dir, handoff) : '';
+      if (text) parts.push(text);
+    }
     if (moved) parts.push(`(主控台通知:你的工作目錄已從「${moved.from}」換到「${moved.to}」。之後讀寫檔案、執行指令都以新的資料夾為準;先前對話裡提到的舊路徑不再是你的工作目錄。)`);
     if (kinds.has('name')) parts.push(`(主控台通知:你的名字已改為「${agent.name}」。)`);
     if (kinds.has('persona')) {
@@ -1842,6 +1933,8 @@ ${text}
       (e, subId) => this.onAdapterEvent(agent.id, e, subId),
     );
     this.sessions.set(agent.id, session);
+    // 節點經歷(白板 #238):接回、喚醒、轉移後重開都會經過這裡;和最新一段相同就不動
+    if (!agent.parentId) this.recordSegment(agent);
   }
 
   private async stopSession(id: string): Promise<void> {
@@ -1891,6 +1984,7 @@ ${text}
         break;
       case 'session':
         agent.sessionId = e.sessionId;
+        if (!agent.parentId) this.recordSegment(agent);
         // 分支的新 session 已建立:分支來源只用這一次
         if (this.forks.delete(agentId)) this.store.setSetting(`fork:${agentId}`, '');
         break;
@@ -2202,7 +2296,24 @@ ${text}
       savepoints: id => this.savepointList(vault.dir, id),
       sessionFileExists: (b, sid) => this.sessionFileOk(b, sid),
       rebuildable: id => canRebuildWorktree(removedAgents.find(a => a.id === id)?.worktree),
+      segments: (() => { const all = this.store.loadSegments(); return (id: string) => all.get(id) ?? []; })(),
+      projectIdOf: cwd => this.projectIdSync(cwd),
     };
+  }
+
+  /** 記下節點目前那一段經歷(見 store.recordSegment);寫入失敗不影響節點運作。 */
+  private recordSegment(a: AgentInfo): void {
+    if (!a.sessionId) return;
+    try { if (this.store.recordSegment(a.id, { sessionId: a.sessionId, backend: a.backend, cwd: a.cwd })) this.onStatsDirty?.(); }
+    catch (e) { console.error('記錄節點經歷失敗', e); }
+  }
+
+  /** 工作目錄的專案ID(統計檔用,同步):算過就回傳;還沒算過先回傳 null,背景算好後再重寫一次統計檔。 */
+  private projectIdSync(cwd: string): string | null {
+    const id = projectIdIfKnown(cwd);
+    if (id !== undefined) return id;
+    void projectOf(cwd).then(() => this.onStatsDirty?.(), () => {});
+    return null;
   }
 
   /** 存點摘要的快取(每個節點 60 秒;建立存點時清掉那個節點的)。 */

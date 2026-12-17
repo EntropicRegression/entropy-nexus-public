@@ -1098,3 +1098,8 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
 .sc-actions { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end; }
 .sc-more { margin-top: 8px; }
 .sc-tag { font: 11px var(--mono); color: var(--accent); white-space: nowrap; }
+/* 「顯示」面板關掉立繪:對話視窗與會議室不顯示左側立繪 */
+.portrait-off .dlg-portrait { display: none; }
+
+/* 新增同名節點：延續這個角色或開新角色(2.0 白板 #240) */
+.addform-continue { display: flex; flex-direction: column; gap: 4px; }

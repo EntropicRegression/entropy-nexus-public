@@ -295,6 +295,13 @@ class FakeSession implements AdapterSession {
     }
     // 【只給驗收測試用】刪除節點前的歸檔提示(正式指令裡本來就有的標記):約 0.3 秒後回一段固定的工作總結;
     // 「〔歸檔總結〕」是節點自己寫,「〔歸檔總結:總管代寫〕」是總管代寫(開頭不同,測試才分得出來)。
+    // 【只給驗收測試用】原地換新對話前的交接摘要提示(2.0 白板 #241):約 0.3 秒後回一段固定的交接摘要
+    if (_text.includes('〔交接摘要〕')) {
+      await this.wait(300);
+      this.emit({ type: 'message', role: 'agent', text: '1. 目前在做的事：測試交接' + '\n' + '2. 下一步：補交接測試' + '\n' + '3. 重要決定：沿用節點 ID' + '\n' + '4. 相關檔案:tests/alpha1.e2e.js' });
+      this.emit({ type: 'state', state: 'idle', detail: '' });
+      return;
+    }
     if (_text.includes('〔歸檔總結')) {
       await this.wait(300);
       this.emit({ type: 'message', role: 'agent', text: `${_text.includes('〔歸檔總結:總管代寫〕') ? '總管代寫的總結' : '節點自己的總結'}\n1. 習慣的做法:先讀程式再動手\n2. 常用工具與步驟:Read、Edit\n3. 成功的模式:小步修改\n4. 常見的失誤:忘了跑測試` });

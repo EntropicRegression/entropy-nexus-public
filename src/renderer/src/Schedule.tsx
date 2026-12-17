@@ -59,7 +59,7 @@ export function ScheduleButton({ opts, className = 'ghost', label = '排程' }: 
   const ctl = useScheduleCtl();
   if (!ctl) return null;
   const n = ctl.list.filter(s => (opts.itemId ? s.itemId === opts.itemId : s.agentId === opts.agentId) && (s.status === 'pending' || scheduleNeedsUser(s))).length;
-  return <button className={className} onClick={() => ctl.open(opts)} title="排程喚醒:設定時間,到時喚醒節點並送出提示">⏰ {label}{n ? ` ${n}` : ''}</button>;
+  return <button className={className} onClick={() => ctl.open(opts)} title="排程喚醒:設定時間,到時喚醒節點並送出提示">{label}{n ? ` ${n}` : ''}</button>;
 }
 
 function Row({ s, onEdit }: { s: ScheduleItem; onEdit: (s: ScheduleItem) => void }) {
@@ -149,7 +149,7 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
     <div className="sc-overlay" onClick={e => { if (e.target === e.currentTarget) ctl.close(); }}>
       <section className="sc-panel" role="dialog" aria-label="排程喚醒">
         <header className="sc-head">
-          <b>⏰ 排程喚醒{who ? ` · ${who}` : ''}</b>
+          <b>排程喚醒{who ? ` · ${who}` : ''}</b>
           <span className="muted">到時把提示送進節點的佇列(休眠的先喚醒,在忙的等這一回合結束)。主控台沒開著時到期的不補跑。</span>
           <span className="spacer" />
           {!adding && !edit && <button className="primary" onClick={() => setAdding(true)}>+ 新增</button>}

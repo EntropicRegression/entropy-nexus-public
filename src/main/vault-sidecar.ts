@@ -102,6 +102,22 @@ export function flushHeat(vaultDir?: string): void {
   for (const [dir, s] of states) if (!vaultDir || dir === vaultDir) flushState(dir, s);
 }
 
+/**
+ * 檔案改名後把熱度搬到新路徑(舊版側寫遷移用，白板 #239):新路徑已有熱度就合併(次數相加、最後召回取較晚的)。立刻寫檔。
+ */
+export function renameHeatKeys(vaultDir: string, moves: Record<string, string>): void {
+  const s = stateOf(vaultDir);
+  for (const [from, to] of Object.entries(moves)) {
+    const a = s.data[from];
+    if (!a || from === to) continue;
+    const b = s.data[to];
+    s.data[to] = b ? { 召回次數: a.召回次數 + b.召回次數, 最後召回: a.最後召回 > b.最後召回 ? a.最後召回 : b.最後召回 } : a;
+    delete s.data[from];
+    s.dirty = true;
+  }
+  flushState(vaultDir, s);
+}
+
 /** 目前記憶體裡的熱度(測試與除錯用)。 */
 export function heatOf(vaultDir: string): Record<string, HeatEntry> { return { ...stateOf(vaultDir).data }; }
 

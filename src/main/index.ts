@@ -16,6 +16,7 @@ import { initObserver, observedList, observeInstall, observeNewToken, observerSa
 import { initWorktrees, inspectDir } from './worktree';
 import { Store } from './store';
 import { MemoryVault } from './memory-vault';
+import { migrateLegacyProfiles, MIGRATE_BACKUP_DIR } from './profile-migrate';
 import { safeName, writeMemory } from './memory-write';
 import { CaseService } from './cases';
 import { DraftService } from './memory-draft';
@@ -219,6 +220,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     remove: (id: string) => c.removeAgent(id),
     // 長期記憶階段 4:刪除節點時歸檔、新增節點時接回封存;沒有列在 access.ts 的方法表,所以只有完整角色呼叫得到
     removeArchived: (id: string, mode: string, memoir?: boolean) => c.removeWithArchive(String(id), mode === 'stats' ? 'stats' : 'summary', memoir === true),
+    findContinuable: (name: string) => c.continuableByName(String(name ?? '')),
     findMemoryArchive: (names: string[]) => (Array.isArray(names) ? findArchive(vault?.list() ?? [], names.map(String)) : null),
     attachMemoryArchive: (agentId: string, archivePath: string) => {
       const a = c.snapshot().agents.find(x => x.id === agentId);
@@ -286,6 +288,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     openOldSession: (input: OpenOldSessionInput) => c.openOldSession(input),
     forkAgent: (input: ForkAgentInput) => c.forkAgent(input),
     moveWorkspace: (id: string, target: MoveTarget) => c.moveWorkspace(String(id ?? ''), target),
+    renewSession: (id: string, opts?: { handoff?: boolean }) => c.renewSession(String(id ?? ''), { handoff: opts?.handoff !== false }),
     getAvatar: (character: string) => avatarDataUrl(String(character ?? '')),
     getPersona: (character: string) => c.getPersona(String(character ?? '')),
     getAgyAllow: () => c.getAgyAllow(),
@@ -541,6 +544,13 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     store = new Store(join(dir, 'nexus.db'));
     // 記憶庫:啟動時完整掃描一次建立索引,之後監看資料夾,外部修改會自動重新讀取
     vault = new MemoryVault(join(dir, 'memory-vault'), store);
+    // 舊版側寫遷移(2.0 白板 #239):建索引之前把 nodes/<名稱>.md 改名成帶 ID 的檔名;已遷移的不會再動
+    try {
+      const known = [...store.loadAgents(), ...store.loadRemovedAgents().map(r => r.agent)].map(a => ({ id: a.id, name: a.name }));
+      const mig = migrateLegacyProfiles(join(dir, 'memory-vault'), known);
+      if (mig.moved.length) console.log(`舊版側寫遷移:改名 ${mig.moved.length} 份(備份在 ${MIGRATE_BACKUP_DIR})`);
+      for (const k of mig.skipped) console.log(`舊版側寫遷移：略過 ${k.path}(${k.reason})`);
+    } catch (e) { console.error('舊版側寫遷移失敗', e); }
     vault.init();
     vault.watch(() => statsWriter?.request());
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好

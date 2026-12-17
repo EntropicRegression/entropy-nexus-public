@@ -332,9 +332,9 @@ await test('統計檔:存點清單、可還原、原檔還在,以及「可接回
   });
   const n = id => out.節點[id];
   assert.deepEqual(n('r1').存點, [
-    { 路徑: 'nodes/封存/_存點/r1/b', 時間: '2026-11-23T20:05:09+08:00', 後台ID: 'claude', 大小: 10, 原檔還在: false, 可還原: true },
-    { 路徑: 'nodes/封存/_存點/r1/a', 時間: '2026-11-23T20:05:09+08:00', 後台ID: 'claude', 大小: 10, 原檔還在: null, 可還原: false },
-  ], '只有目前那段對話的存點可還原;舊 session 的存點原檔還在是 null');
+    { 路徑: 'nodes/封存/_存點/r1/b', 時間: '2026-11-23T20:05:09+08:00', 後台ID: 'claude', 大小: 10, 原檔還在: false, 可還原: true, sessionId: 's-1', 損壞: false, 還原對象: true },
+    { 路徑: 'nodes/封存/_存點/r1/a', 時間: '2026-11-23T20:05:09+08:00', 後台ID: 'claude', 大小: 10, 原檔還在: null, 可還原: false, sessionId: 's-old', 損壞: false, 還原對象: false },
+  ], '只有目前那段對話的存點可還原;舊 session 的存點原檔還在是 null;格式版本 2 加上 sessionId、損壞、還原對象');
   // S3 起支援從存點還原:原檔沒了但有可還原的存點也算可接回(和喚醒網址一致)
   assert.equal(SAVEPOINT_RESTORE_SUPPORTED, true);
   assert.equal(n('r1').session.可接回, true, '原檔沒了、可以從存點還原');

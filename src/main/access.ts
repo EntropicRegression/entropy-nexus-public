@@ -79,6 +79,7 @@ const RPC: Record<string, Rule> = {
   getAvatar: read(),
   // 只有完整角色能用,而且只是讀取或太頻繁,不寫紀錄
   remoteStatus: ADMIN_QUIET, remoteAudit: ADMIN_QUIET, observeStatus: ADMIN_QUIET, getPersona: ADMIN_QUIET, oldSessions: ADMIN_QUIET, getAgyAllow: ADMIN_QUIET,
+  findContinuable: ADMIN_QUIET,
   findMemoryArchive: ADMIN_QUIET,
   // 主面板節點順序(白板 #180):只限完整權限;只是版面,不記進操作紀錄
   nodeOrder: ADMIN_QUIET,

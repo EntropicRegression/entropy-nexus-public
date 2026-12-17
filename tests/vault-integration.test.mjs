@@ -156,8 +156,8 @@ await test('統計:節點的數字、狀態、圖像路徑、session 狀態、�
     ],
     meetings: [{ id: 'm1', startedAt: now - 1000, endedAt: now, ids: ['n1', 'n2', 'n3'] }, { id: 'm2', startedAt: now - 2000, endedAt: now, ids: ['n3', 'n2', 'n1'] }, { id: 'm0', startedAt: now - 40 * 86400000, endedAt: now - 40 * 86400000, ids: ['n1', 'n2'] }],
   }));
-  // 舊欄位都在;2026-11-22 起另有專案表、總管任期與不含總管的協作、同席(只新增,不改舊欄位)
-  assert.deepEqual(Object.keys(out).sort(), ['協作', '同席', '圖像目錄', '更新時間', '節點', '專案表', '總管任期', '協作不含總管', '同席不含總管', '協作專案不含總管'].sort());
+  // 舊欄位都在;2026-11-22 起另有專案表、總管任期與不含總管的協作、同席;2.0(格式版本 2)另有格式版本與節點別名(只新增,不改舊欄位)
+  assert.deepEqual(Object.keys(out).sort(), ['協作', '同席', '圖像目錄', '更新時間', '節點', '專案表', '總管任期', '協作不含總管', '同席不含總管', '協作專案不含總管', '格式版本', '節點別名'].sort());
   assert.equal(out.圖像目錄, portraits);
   assert.equal(out.更新時間, NOW.toISOString());
   const a = out.節點.n1;

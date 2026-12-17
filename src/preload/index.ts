@@ -47,6 +47,7 @@ const api: NexusApi = {
   requestDraft: id => ipcRenderer.invoke('nexus:requestDraft', id),
   requestMemoir: id => ipcRenderer.invoke('nexus:requestMemoir', id),
   removeAgentArchived: (id, mode, memoir) => ipcRenderer.invoke('nexus:removeArchived', id, mode, memoir === true),
+  findContinuable: name => ipcRenderer.invoke('nexus:findContinuable', name),
   findMemoryArchive: names => ipcRenderer.invoke('nexus:findMemoryArchive', names),
   attachMemoryArchive: (agentId, path) => ipcRenderer.invoke('nexus:attachMemoryArchive', agentId, path),
   getMemoryVault:() => ipcRenderer.invoke('nexus:memoryVault'),
@@ -80,6 +81,7 @@ const api: NexusApi = {
   openOldSession: input => ipcRenderer.invoke('nexus:openOldSession', input),
   forkAgent: input => ipcRenderer.invoke('nexus:forkAgent', input),
   moveWorkspace: (id, target) => ipcRenderer.invoke('nexus:moveWorkspace', id, target),
+  renewSession: (id, opts) => ipcRenderer.invoke('nexus:renewSession', id, opts),
   pickDirectory: () => ipcRenderer.invoke('nexus:pickDirectory'),
   // 協作流程(只有完整權限;畫面在 M4)
   flowTemplates: () => ipcRenderer.invoke('nexus:flowTemplates'),

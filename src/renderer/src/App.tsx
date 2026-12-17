@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
+  BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
 } from '../../shared/types';
 
 /** 桌面助手職位狀態的說明(設定面板)。 */
@@ -110,6 +110,8 @@ export function App() {
   const [avatarsOn, setAvatarsOn] = useState(() => localStorage.getItem('nexus.avatars') !== '0');
   // 畫面下方的即時紀錄列:預設開啟,設定會記住。關閉時事件照收進 eventsRef(不遺失),但不更新 state、不重繪,打開時再一次補上
   const [logOn, setLogOn] = useState(() => localStorage.getItem('nexus.log') !== '0');
+  // 對話視窗(與會議室)左側的立繪:預設開啟,設定會記住。關閉時對話內容佔滿整個寬度
+  const [portraitOn, setPortraitOn] = useState(() => localStorage.getItem('nexus.portrait') !== '0');
   const logOnRef = useRef(logOn);
   const eventsRef = useRef<NexusEvent[]>([]);
   const toggleLog = () => {
@@ -314,7 +316,7 @@ export function App() {
 
   return (
     <ScheduleContext.Provider value={scheduleAvailable ? sched : null}>
-    <div className={`shell ${logOn ? '' : 'log-off'}`}>
+    <div className={`shell ${logOn ? '' : 'log-off'} ${portraitOn ? '' : 'portrait-off'}`}>
       <header className="topbar">
         <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
         <div className="caps">
@@ -356,7 +358,7 @@ ${c.note}` : ''}`}>
           <button className={`ghost mute more-btn ${showMore || showKeys || showView ? 'on' : ''}`} onClick={() => setShowMore(v => !v)} title="更多:快捷鍵、顯示與提示" aria-label="更多" aria-haspopup="menu" aria-expanded={showMore}>⋯</button>
           <div className="more-items" role="group" aria-label="更多" onClick={e => { if ((e.target as HTMLElement).closest('button')) setShowMore(false); }}>
             <button className={`ghost mute ${showKeys ? 'on' : ''}`} onClick={() => setShowKeys(v => !v)} title="顯示快捷鍵(F1)">快捷鍵</button>
-            <button className={`ghost mute ${showView ? 'on' : ''}`} onClick={() => setShowView(v => !v)} title="顯示與提示:節點頭像、紀錄列、提示音">顯示</button>
+            <button className={`ghost mute ${showView ? 'on' : ''}`} onClick={() => setShowView(v => !v)} title="顯示與提示:節點頭像、立繪、紀錄列、提示音">顯示</button>
             {caps.some(c => c.simulated) && (
               <label className="toggle need-full" title="假資料節點在待命時自動收到指令">
                 <input type="checkbox" checked={autopilot} onChange={e => void window.nexus.setAutopilot(e.target.checked)} />
@@ -380,6 +382,10 @@ ${c.note}` : ''}`}>
           <div className="pop-row">
             <button className={`ghost mute ${avatarsOn ? 'on' : ''}`} onClick={() => { localStorage.setItem('nexus.avatars', avatarsOn ? '0' : '1'); setAvatarsOn(!avatarsOn); }} title="在節點的六角形裡顯示角色的 Q 版頭像(角色資料夾裡的 avatar.png);關閉時顯示原本的六角形">{avatarsOn ? '頭像 開' : '頭像 關'}</button>
             <span className="remote-note">節點的六角形裡顯示角色的 Q 版頭像;關閉時顯示原本的六角形。</span>
+          </div>
+          <div className="pop-row">
+            <button className={`ghost mute ${portraitOn ? 'on' : ''}`} onClick={() => { localStorage.setItem('nexus.portrait', portraitOn ? '0' : '1'); setPortraitOn(!portraitOn); }} title="對話視窗與會議室左側的角色立繪">{portraitOn ? '立繪 開' : '立繪 關'}</button>
+            <span className="remote-note">對話視窗與會議室左側的角色立繪;關閉時對話內容佔滿整個寬度。</span>
           </div>
           <div className="pop-row">
             <button className={`ghost mute ${logOn ? 'on' : ''}`} onClick={toggleLog} title="畫面下方的即時紀錄列(狀態變化、工具開始與結束)">{logOn ? '紀錄列 開' : '紀錄列 關'}</button>
@@ -683,15 +689,25 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
     const t = setTimeout(() => { void window.nexus.findMemoryArchive(names).then(r => { if (alive) setArchive(r); }).catch(() => { if (alive) setArchive(null); }); }, 250);
     return () => { alive = false; clearTimeout(t); };
   }, [name]);
+  // 同名的已終止節點(2.0 白板 #240):可以選「延續這個角色」(沿用節點 ID)或「開新角色」(預設，和以前一樣)
+  const [prevNodes, setPrevNodes] = useState<ContinuableNode[]>([]);
+  const [continueId, setContinueId] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const n = name.trim();
+    if (!n) { setPrevNodes([]); setContinueId(''); return; }
+    const t = setTimeout(() => { void window.nexus.findContinuable(n).then(r => { if (alive) { setPrevNodes(r); setContinueId(id => (r.some(p => p.id === id) ? id : '')); } }).catch(() => { if (alive) { setPrevNodes([]); setContinueId(''); } }); }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [name]);
   const cap = caps.find(c => c.backend === backend);
   // 同一個資料夾已有節點時提醒:它們會互相覆寫,變更檢視也分不出是誰改的
   const norm = (p: string) => p.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
   const sameDir = cwd.trim() ? agents.filter(a => !a.parentId && norm(a.cwd) === norm(cwd)) : [];
   const create = async () => {
     try {
-      const made = await window.nexus.createAgent({ isolate, name, character, model, backend, cwd, permissionMode: mode, ...(chief ? { chief: true } : {}) });
-      // 接回封存的記憶失敗不影響節點建立
-      if (archive && attach) await window.nexus.attachMemoryArchive(made.id, archive.path).catch(() => null);
+      const made = await window.nexus.createAgent({ isolate, name, character, model, backend, cwd, permissionMode: mode, ...(chief ? { chief: true } : {}), ...(continueId ? { continueFrom: continueId } : {}) });
+      // 接回封存的記憶失敗不影響節點建立;延續角色時側寫本來就是同一份，不必接回
+      if (archive && attach && !continueId) await window.nexus.attachMemoryArchive(made.id, archive.path).catch(() => null);
       onDone();
     } catch (e) {
       setError(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
@@ -727,7 +743,16 @@ function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; 
         {characters.length === 0 && <span className="note">還沒有自訂立繪。按「資料夾」看放置方式。</span>}
       </label>
       {character && <PersonaEditor character={character} />}
-      {archive && <label className="check addform-archive" title="封存是刪除節點時存進記憶庫的工作履歷">
+      {prevNodes.length > 0 && <div className="addform-continue">
+        <span className="note">之前有叫「{prevNodes[0].name}」的節點，已終止。要延續它，還是開一個新角色?</span>
+        {prevNodes.map(p => <label key={p.id} className="check" title={`節點 ID ${p.id}`}>
+          <span><input type="radio" name="addform-continue" checked={continueId === p.id} onChange={() => setContinueId(p.id)} /> 延續這個角色({BACKEND_LABEL[p.backend]},{new Date(p.removedAt).toLocaleDateString()} 終止):沿用原本的節點 ID,統計、側寫與經歷接著累計;對話是新的一段</span>
+        </label>)}
+        <label className="check">
+          <span><input type="radio" name="addform-continue" checked={!continueId} onChange={() => setContinueId('')} /> 開新角色：新的節點 ID</span>
+        </label>
+      </div>}
+      {archive && !continueId && <label className="check addform-archive" title="封存是刪除節點時存進記憶庫的工作履歷">
         <span><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> 找到之前也叫「{archive.name}」的節點的封存記憶({archive.date}),要接回嗎?</span>
         <span className="note">接回後,那個舊節點封存裡的特長與解決問題的流程會複製進新節點的側寫。不是同一個節點延續下來的話,請取消勾選。</span>
       </label>}

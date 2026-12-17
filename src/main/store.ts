@@ -5,6 +5,11 @@ import type { QuotaBaseline, SpendRow } from '../shared/dashboard';
 import type { BoardItem } from '../shared/board';
 import type { ScheduleItem } from '../shared/schedule';
 
+/** 一段經歷結束的原因(docs/統計檔v2格式.md)。 */
+export type SegmentEndReason = '換對話' | '搬資料夾' | '換後台' | '封存' | '修復';
+/** 節點經歷的一段:用過的一個 session(同一個 session 換了工作目錄也算新的一段)。 */
+export interface NodeSegment { sessionId: string; backend: Backend; cwd: string; startedAt: number; endedAt: number | null; endReason: SegmentEndReason | null; handoff: string | null }
+
 function parseJson<T>(v: unknown): T | null {
   if (typeof v !== 'string' || !v) return null;
   try { return JSON.parse(v) as T; } catch { return null; }
@@ -127,6 +132,73 @@ export class Store {
     if (!cols.some(c => c.name === 'queue_paused')) this.db.exec('ALTER TABLE agents ADD COLUMN queue_paused TEXT');
     // 鎖定休眠(白板 #128):舊版資料庫沒有這欄,讀出時當作沒鎖
     if (!cols.some(c => c.name === 'sleep_lock')) this.db.exec('ALTER TABLE agents ADD COLUMN sleep_lock INTEGER NOT NULL DEFAULT 0');
+    // 節點經歷(2.0 白板 #238,docs/統計檔v2格式.md):節點用過的每一段 session(同一段換了工作目錄也算新的一段)。
+    // 第一次建表時,用 agents 表補上每個節點目前那一段(開始 = 建立時間;已終止的結束在終止時間、原因「封存」),之後由 recordSegment 維護
+    const hadSegments = (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'node_sessions'").get() as unknown) !== undefined;
+    // 建表與回填放在同一個交易:中途失敗就整個重來，不會留下空表而永遠不回填
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS node_sessions (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          agent_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          backend TEXT NOT NULL,
+          cwd TEXT NOT NULL DEFAULT '',
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          end_reason TEXT,
+          handoff TEXT
+        );
+        CREATE INDEX IF NOT EXISTS node_sessions_agent ON node_sessions (agent_id, seq);
+      `);
+      if (!hadSegments) {
+        this.db.exec(`INSERT INTO node_sessions (agent_id, session_id, backend, cwd, started_at, ended_at, end_reason)
+          SELECT id, session_id, backend, cwd, created_at, removed_at, CASE WHEN removed_at IS NULL THEN NULL ELSE '封存' END
+          FROM agents WHERE session_id IS NOT NULL AND session_id <> ''`);
+      }
+      // 已終止的節點不該有開著的一段(例如退回 1.x 期間終止的節點):結束在終止時間、原因「封存」
+      this.db.exec(`UPDATE node_sessions SET ended_at = (SELECT removed_at FROM agents WHERE agents.id = node_sessions.agent_id), end_reason = '封存'
+        WHERE ended_at IS NULL AND agent_id IN (SELECT id FROM agents WHERE removed_at IS NOT NULL)`);
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+
+  /**
+   * 記下節點目前所在的那一段:最新一段還開著、而且 session、後台、工作目錄都相同就不動;
+   * 否則把開著的那段結束,再開新的一段。結束原因沒指定時依差異判斷:後台不同是「換後台」、session 不同是「換對話」、只有工作目錄不同是「搬資料夾」。
+   * 已終止的節點被接回時,最新一段已經結束,直接開新的一段。
+   */
+  recordSegment(agentId: string, seg: { sessionId: string | null; backend: Backend; cwd: string }, reason?: SegmentEndReason, at = Date.now()): boolean {
+    if (!seg.sessionId) return false;
+    const open = this.db.prepare('SELECT seq, session_id, backend, cwd FROM node_sessions WHERE agent_id = ? AND ended_at IS NULL ORDER BY seq DESC LIMIT 1').get(agentId) as { seq: number; session_id: string; backend: string; cwd: string } | undefined;
+    if (open && open.session_id === seg.sessionId && open.backend === seg.backend && open.cwd === seg.cwd) return false;
+    const why: SegmentEndReason = reason ?? (open && open.backend !== seg.backend ? '換後台' : open && open.session_id !== seg.sessionId ? '換對話' : '搬資料夾');
+    if (open) this.db.prepare('UPDATE node_sessions SET ended_at = ?, end_reason = ? WHERE seq = ?').run(at, why, open.seq);
+    this.db.prepare('INSERT INTO node_sessions (agent_id, session_id, backend, cwd, started_at) VALUES (?, ?, ?, ?, ?)').run(agentId, seg.sessionId, seg.backend, seg.cwd, at);
+    return true;
+  }
+
+  /** 結束節點開著的那一段(例如終止時，原因「封存」;原地換新對話時是「換對話」並記下交接摘要的路徑);沒有開著的就不動。 */
+  closeSegment(agentId: string, reason: SegmentEndReason, at = Date.now(), handoff: string | null = null): void {
+    this.db.prepare('UPDATE node_sessions SET ended_at = ?, end_reason = ?, handoff = COALESCE(?, handoff) WHERE agent_id = ? AND ended_at IS NULL').run(at, reason, handoff, agentId);
+  }
+
+  /** 所有節點的經歷,依節點分組、新的在前。 */
+  loadSegments(): Map<string, NodeSegment[]> {
+    const rows = this.db.prepare('SELECT * FROM node_sessions ORDER BY seq DESC').all() as Array<Record<string, unknown>>;
+    const out = new Map<string, NodeSegment[]>();
+    for (const r of rows) {
+      const id = String(r.agent_id);
+      const list = out.get(id) ?? [];
+      list.push({
+        sessionId: String(r.session_id), backend: String(r.backend) as Backend, cwd: String(r.cwd ?? ''),
+        startedAt: Number(r.started_at), endedAt: r.ended_at === null || r.ended_at === undefined ? null : Number(r.ended_at),
+        endReason: (r.end_reason ?? null) as SegmentEndReason | null, handoff: (r.handoff ?? null) as string | null,
+      });
+      out.set(id, list);
+    }
+    return out;
   }
 
   loadAgents(): AgentInfo[] {
@@ -190,6 +262,16 @@ export class Store {
 
   updateAgentMeta(a: AgentInfo): void {
     this.db.prepare('UPDATE agents SET name = ?, character = ?, model = ?, permission_mode = ?, sleep_lock = ? WHERE id = ?').run(a.name, a.character, a.model, a.permissionMode, a.sleepLock ? 1 : 0, a.id);
+  }
+
+  /**
+   * 延續已終止的節點(2.0 白板 #240):沿用同一筆紀錄,換上新的設定、清掉 session(之後開新的對話)。
+   * 建立時間保留(節點的生日);只對已終止的節點有效,回傳有沒有改到。
+   */
+  reviveAgent(a: AgentInfo): boolean {
+    const r = this.db.prepare('UPDATE agents SET removed_at = NULL, name = ?, character = ?, model = ?, worktree = ?, backend = ?, cwd = ?, permission_mode = ?, session_id = NULL, state = ?, detail = ?, queue_paused = NULL, sleep_lock = 0 WHERE id = ? AND removed_at IS NOT NULL')
+      .run(a.name, a.character, a.model, a.worktree ? JSON.stringify(a.worktree) : null, a.backend, a.cwd, a.permissionMode, a.state, a.detail, a.id);
+    return Number(r.changes) > 0;
   }
 
   restoreAgent(id: string, name: string): void {
