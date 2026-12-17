@@ -124,7 +124,7 @@ button.ghost { border: none; background: none; padding: 2px 6px; color: var(--di
 
 /* 對話視窗:從主面板下方升起,主面板變暗但仍在運作 */
 .stage.dim .board { opacity: 0.45; transition: opacity 0.25s; }
-.dialog { position: absolute; left: 16px; right: 16px; bottom: 16px; height: 58%; min-height: 320px; display: flex; gap: 16px; padding: 14px 16px; background: rgba(8, 16, 26, 0.9); border: 1px solid var(--line); border-top: 2px solid var(--accent); backdrop-filter: blur(10px); box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5); animation: rise 0.22s ease-out; }
+.dialog { position: absolute; left: 16px; right: 16px; bottom: 16px; height: 58%; min-height: 320px; display: flex; gap: 16px; padding: 14px 16px; background: rgba(8, 16, 26, 0.96); border: 1px solid var(--line); border-top: 2px solid var(--accent); animation: rise 0.22s ease-out; }
 .dialog.s-awaiting { border-top-color: var(--warn); }
 .dialog.s-error, .dialog.s-lost { border-top-color: var(--bad); }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
