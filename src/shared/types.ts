@@ -813,9 +813,10 @@ export type SpeechLang = 'zh' | 'en';
  * 語音播報的引擎(聲音來源)。播報時依使用者排的順序逐一嘗試,第一個產生出聲音的就用它;全部都沒有聲音時改用系統語音。
  * - clips:角色資料夾 clips/ 裡預先錄好的固定語音(依事件挑一條),不需要語音服務,沒有延遲;念不出完成摘要。
  * - local:本機語音服務的語音合成(目前是 CosyVoice 2),用角色的參考錄音念出整句。
+ * - system:作業系統內建的語音(畫面播放,一定念得出來)。排到它就用它,排在它後面的來源不會用到(白板 #266)。
  */
-export type SpeechEngineId = 'clips' | 'local';
-export const SPEECH_ENGINES: readonly SpeechEngineId[] = ['clips', 'local'];
+export type SpeechEngineId = 'clips' | 'local' | 'system';
+export const SPEECH_ENGINES: readonly SpeechEngineId[] = ['clips', 'local', 'system'];
 /** 固定語音的事件;檔名是 <事件>.wav 或 <事件>-<任意>.wav(也接受 .mp3;同一事件有多條時隨機挑)。lost、quota 沒有時改用 failed。 */
 export type SpeechClipKind = 'done' | 'approval' | 'question' | 'failed' | 'lost' | 'quota';
 export const SPEECH_CLIP_KINDS: readonly SpeechClipKind[] = ['done', 'approval', 'question', 'failed', 'lost', 'quota'];
@@ -834,12 +835,16 @@ export interface SpeechSettings {
   pronounce: SpeechPronounce[];
   /**
    * 角色的聲音(固定語音、本機語音合成)都產生不出來時,要不要改用系統語音。預設關:那一則不念(畫面上的通知照常)。
-   * engines 是空陣列(只用系統語音)時不看這個設定。
+   * engines 是空陣列(只用系統語音)或已經排了 system 時不看這個設定。
    */
   systemFallback: boolean;
 }
 export interface SpeechPronounce { name: string; zh: string; en: string }
-export interface SpeechRendered { audio: ArrayBuffer; mime: string; engine: SpeechEngineId }
+export interface SpeechRendered { audio: ArrayBuffer; mime: string; engine: Exclude<SpeechEngineId, 'system'> }
+/** 角色聲音產生不出來或播放失敗時,畫面能不能改念系統語音:打開了「改用系統語音」、來源清單排了系統語音,或全部不勾(只用系統語音)。 */
+export const systemVoiceAllowed = (s: Pick<SpeechSettings, 'engines' | 'systemFallback'>): boolean => s.systemFallback === true || !s.engines.length || s.engines.includes('system');
+/** 實際會試到的來源:排在系統語音前面的(系統語音本身之後的來源不會用到)。 */
+export const usedSpeechEngines = (engines: readonly SpeechEngineId[]): SpeechEngineId[] => { const i = engines.indexOf('system'); return i >= 0 ? engines.slice(0, i) : [...engines]; };
 export interface SpeechEngineState {
   id: SpeechEngineId;
   /** 目前能不能用:clips 看有沒有角色錄了固定語音,local 看語音合成的狀態。 */
