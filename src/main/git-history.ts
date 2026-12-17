@@ -15,10 +15,12 @@ const EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const EMPTY_TREE_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321';
 export const PAGE = 100;
 
-function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+const TIMEOUT = 30000;
+
+function git(cwd: string, args: string[], timeout = TIMEOUT): Promise<{ ok: boolean; out: string; err: string; timedOut: boolean }> {
   return new Promise(resolve => {
-    execFile('git', ['-c', 'core.quotepath=false', '-c', 'log.showSignature=false', ...args], { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 30000 },
-      (err, stdout) => resolve({ ok: !err, out: String(stdout) }));
+    execFile('git', ['-c', 'core.quotepath=false', '-c', 'log.showSignature=false', ...args], { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout },
+      (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout), err: String(stderr ?? '').trim(), timedOut: !!err && (err as { killed?: boolean }).killed === true && (err as { code?: unknown }).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }));
   });
 }
 
@@ -54,19 +56,34 @@ export function parseLog(out: string): Omit<GitCommitInfo, 'by'>[] {
       time: Number(time) * 1000,
       subject,
       refs: refs.split(', ').map(s => s.replace(/^HEAD -> /, '').trim()).filter(s => s && s !== 'HEAD'),
+      // HEAD 指向這個提交(在分支上時是「HEAD -> 分支」,分離時是「HEAD」)
+      head: refs.split(', ').some(s => s.trim() === 'HEAD' || s.startsWith('HEAD -> ')),
     });
   }
   return list;
 }
 
-/** 一頁提交。ref 必須是 HEAD 或 listBranches 列出的分支(呼叫端先比對)。多抓一筆判斷後面還有沒有。 */
 /** 分支名稱不能被 git 當成選項(例如節點用 update-ref 建了 refs/heads/--output=x)。 */
 const safeRef = (ref: string): boolean => !!ref && !ref.startsWith('-');
 
-export async function readLog(top: string, ref: string, skip: number, limit = PAGE): Promise<{ commits: Omit<GitCommitInfo, 'by'>[]; more: boolean }> {
-  if (!safeRef(ref)) return { commits: [], more: false };
-  const r = await git(top, ['log', `--format=%H${SEP}%P${SEP}%an${SEP}%ct${SEP}%s${SEP}%D${END}`, '--decorate=short', `--skip=${Math.max(0, Math.floor(skip))}`, `-n${limit + 1}`, ref, '--']);
-  if (!r.ok) return { commits: [], more: false };
+/**
+ * 一頁提交。ref 必須是 HEAD 或 listBranches 列出的分支(呼叫端先比對);null 是全部本機分支(加上 HEAD,分離時也看得到)。
+ * 依日期排但子提交一定在父提交前面(--date-order),分支樹才排得出來。多抓一筆判斷後面還有沒有。
+ */
+export async function readLog(top: string, ref: string | null, skip: number, limit = PAGE, timeout = TIMEOUT): Promise<{ commits: Omit<GitCommitInfo, 'by'>[]; more: boolean }> {
+  if (ref !== null && !safeRef(ref)) return { commits: [], more: false };
+  const revs = ref === null ? ['--branches', 'HEAD'] : [ref];
+  const args = (order: string[]) => ['log', `--format=%H${SEP}%P${SEP}%an${SEP}%ct${SEP}%s${SEP}%D${END}`, '--decorate=short', ...order, `--skip=${Math.max(0, Math.floor(skip))}`, `-n${limit + 1}`, ...revs, '--'];
+  let r = await git(top, args(['--date-order']), timeout);
+  // 很大的版本庫:--date-order 要先走完整個歷史才排得出來。只看一條分支時改用 git 預設的順序再試一次
+  if (!r.ok && r.timedOut && ref !== null) r = await git(top, args([]), timeout);
+  if (!r.ok) {
+    if (r.timedOut) throw new Error(`讀取提交逾時(超過 ${Math.round(timeout / 1000)} 秒),版本庫可能太大;可以改成只看一條分支`);
+    // 還沒有任何提交(HEAD 還沒誕生)不算錯誤,只是空的
+    const head = await git(top, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
+    if (!head.ok && !(await listBranches(top)).length) return { commits: [], more: false };
+    throw new Error(`git log 失敗:${r.err.split(/\r?\n/)[0] || '沒有錯誤訊息'}`);
+  }
   const commits = parseLog(r.out);
   return { commits: commits.slice(0, limit), more: commits.length > limit };
 }

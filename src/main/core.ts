@@ -3042,15 +3042,16 @@ ${text}
     this.pushTask(task);
   }
 
-  /** git 歷史視窗(#247,只讀):節點工作目錄所在版本庫的分支與一頁提交。ref 不在分支清單裡時用 HEAD。 */
+  /** git 歷史視窗(#247,只讀):節點工作目錄所在版本庫的分支與一頁提交。ref 是 HEAD 或分支清單裡的分支時只看那一條,其他(含沒給)都是全部本機分支。 */
   async gitHistory(agentId: string, opts: { ref?: string; skip?: number } = {}): Promise<GitHistoryView> {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('找不到這個節點');
     const top = agent.cwd ? await repoTop(agent.cwd) : null;
     if (!top) return { repo: '', branch: '', ref: '', branches: [], commits: [], more: false, note: '這個節點的工作目錄不是 git 版本庫。' };
     const [branch, names] = await Promise.all([currentBranch(top), listBranches(top)]);
-    const ref = opts.ref && names.includes(opts.ref) ? opts.ref : 'HEAD';
-    const page = await readLog(top, ref, Number.isFinite(opts.skip) ? Number(opts.skip) : 0);
+    const want = opts.ref ?? '';
+    const ref = want === 'HEAD' || names.includes(want) ? want : '';
+    const page = await readLog(top, ref || null, Number.isFinite(opts.skip) ? Number(opts.skip) : 0);
     const att = await this.gitAttribution(top, names);
     const nodesOn = (name: string) => [...this.agents.values()].filter(a => !a.parentId && a.worktree?.branch === name).map(a => a.name);
     return {

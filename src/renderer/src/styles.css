@@ -124,7 +124,7 @@ button.ghost { border: none; background: none; padding: 2px 6px; color: var(--di
 
 /* 對話視窗:從主面板下方升起,主面板變暗但仍在運作 */
 .stage.dim .board { opacity: 0.45; transition: opacity 0.25s; }
-.dialog { position: absolute; left: 16px; right: 16px; bottom: 16px; height: 58%; min-height: 320px; display: flex; gap: 16px; padding: 14px 16px; background: rgba(8, 16, 26, 0.9); border: 1px solid var(--line); border-top: 2px solid var(--accent); backdrop-filter: blur(10px); box-shadow: 0 0 40px rgba(63, 216, 230, 0.14), 0 -10px 40px rgba(0, 0, 0, 0.5); animation: rise 0.22s ease-out; }
+.dialog { position: absolute; left: 16px; right: 16px; bottom: 16px; height: 58%; min-height: 320px; display: flex; gap: 16px; padding: 14px 16px; background: rgba(8, 16, 26, 0.9); border: 1px solid var(--line); border-top: 2px solid var(--accent); backdrop-filter: blur(10px); box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5); animation: rise 0.22s ease-out; }
 .dialog.s-awaiting { border-top-color: var(--warn); }
 .dialog.s-error, .dialog.s-lost { border-top-color: var(--bad); }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -1196,10 +1196,22 @@ i.active-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px;
 
 /* git 歷史視窗(#247),版面沿用變更檢視 */
 .history .rv-head select { max-width: 260px; }
-.gh-commit { flex-direction: column; align-items: stretch; }
-.gh-commit > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.gh-commit small { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--dim); }
-.gh-ref { font-weight: normal; font-size: 11px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; }
+.history .gh-list { width: 400px; }
+/* 分支樹:每列左邊一格 SVG(高度跟著列),列與列之間不留空隙,線才會頭尾相接 */
+.gh-commit { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 2px; margin-bottom: 0; padding-top: 4px; padding-bottom: 4px; }
+.gh-commit > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; font-family: var(--font); }
+.gh-commit small { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; color: var(--dim); overflow: hidden; white-space: nowrap; }
+.gh-graph { position: absolute; left: 0; top: -1px; height: calc(100% + 2px); overflow: hidden; pointer-events: none; }
+.gh-graph path { fill: none; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.gh-graph .gh-head-ring { fill: none; stroke-width: 2px; }
+.gh-graph path.over { stroke-dasharray: 3 3; opacity: 0.7; }
+.gh-graph .gh-dot { pointer-events: auto; }
+.gh-graph .gh-overflow { fill: var(--bg, #070d16); stroke-width: 1.5px; stroke-dasharray: 2 1.5; }
+.gh-ref { font-weight: normal; font-size: 11px; padding: 0 4px; margin-right: 4px; border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono); }
+.gh-ref.cur { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.gh-ref.head { border-color: #ffd166; background: color-mix(in srgb, #ffd166 22%, transparent); color: #ffd166; font-weight: 600; }
+.gh-ref.tag { border-style: dashed; }
+.gh-ref.other { opacity: 0.6; }
 .gh-by { font-style: normal; font-size: 11px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .gh-by.time { background: none; border: 1px dashed var(--line); }
 .gh-more { margin: 6px; }

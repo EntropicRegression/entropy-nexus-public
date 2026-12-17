@@ -55,6 +55,35 @@ await test('分頁讀取提交(含分支與標籤),後面還有時 more 為 true
   assert.deepEqual(branch.commits.map(c => c.hash), [c3, c2, c1]);
 });
 
+await test('全部本機分支:含沒合併的分支,子提交在父提交前面,標出 HEAD', async () => {
+  g('checkout', '-q', '-b', 'side', c1);
+  const s1 = commit('旁支的提交', 's.txt', 'side\n');
+  g('checkout', '-q', 'main');
+  const all = await gh.readLog(dir, null, 0, 100);
+  assert.equal(all.commits.length, 6);
+  assert.ok(all.commits.some(c => c.hash === s1));
+  const at = new Map(all.commits.map((c, i) => [c.hash, i]));
+  for (const c of all.commits) for (const p of c.parents) assert.ok(at.get(p) > at.get(c.hash), `${c.subject} 在父提交前面`);
+  assert.deepEqual(all.commits.filter(c => c.head).map(c => c.hash), [merge]);
+  assert.deepEqual(all.commits.find(c => c.hash === s1).refs, ['side']);
+  const p1 = await gh.readLog(dir, null, 0, 2);
+  assert.equal(p1.commits.length, 2);
+  assert.equal(p1.more, true);
+  assert.ok(!(await gh.readLog(dir, 'HEAD', 0, 100)).commits.some(c => c.hash === s1), '只看 HEAD 時沒有旁支');
+  g('branch', '-q', '-D', 'side');
+});
+
+await test('git 失敗或逾時要報錯(不是默默變成空清單);還沒有提交的版本庫是空的', async () => {
+  await assert.rejects(gh.readLog(dir, 'no-such-branch', 0), /git log 失敗/);
+  await assert.rejects(gh.readLog(dir, null, 0, 100, 1), /逾時/);
+  await assert.rejects(gh.readLog(dir, 'HEAD', 0, 100, 1), /逾時/, '只看一條分支時重試一次後仍逾時');
+  const empty = mkdtempSync(join(tmpdir(), 'nexus-gh-empty-'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: empty });
+  assert.deepEqual(await gh.readLog(empty, null, 0), { commits: [], more: false });
+  assert.deepEqual(await gh.readLog(empty, 'HEAD', 0), { commits: [], more: false });
+  rmSync(empty, { recursive: true, force: true });
+});
+
 await test('只接受版本庫裡的提交', async () => {
   assert.equal(await gh.resolveCommit(dir, c3.slice(0, 10)), c3);
   assert.equal(await gh.resolveCommit(dir, '--all'), null);
@@ -109,6 +138,7 @@ await test('以 - 開頭的分支名稱不交給 git(避免被當成選項)', as
 await test('只讀:看歷史不會改動版本庫', async () => {
   const before = g('for-each-ref') + g('status', '--porcelain') + g('rev-parse', 'HEAD');
   await gh.readLog(dir, 'HEAD', 0);
+  await gh.readLog(dir, null, 0);
   await gh.commitDetail(dir, merge);
   await gh.branchOnly(dir, 'nexus/node-x', 'main');
   assert.equal(g('for-each-ref') + g('status', '--porcelain') + g('rev-parse', 'HEAD'), before);

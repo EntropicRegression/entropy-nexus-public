@@ -192,8 +192,10 @@ export interface GitCommitInfo {
   /** 提交時間(毫秒)。 */
   time: number;
   subject: string;
-  /** 指向這個提交的分支與標籤。 */
+  /** 指向這個提交的分支與標籤(標籤是「tag: 名稱」)。 */
   refs: string[];
+  /** HEAD 指向這個提交。 */
+  head: boolean;
   by: Array<{ name: string; how: 'commit' | 'branch' | 'time' }>;
 }
 export interface GitHistoryView {
@@ -201,7 +203,7 @@ export interface GitHistoryView {
   repo: string;
   /** 目前簽出的分支(分離 HEAD 時是空字串)。 */
   branch: string;
-  /** 這一頁是哪個分支的歷史(HEAD 或分支名稱)。 */
+  /** 這一頁是哪個分支的歷史(HEAD 或分支名稱;空字串是全部本機分支)。 */
   ref: string;
   branches: Array<{ name: string; current: boolean; nodes: string[] }>;
   commits: GitCommitInfo[];
@@ -879,7 +881,7 @@ export interface NexusApi {
   voiceSet(patch: { enabled?: boolean; command?: string; model?: string; ttsDir?: string; ttsModel?: string; restart?: boolean }): Promise<VoiceStatus>;
   /** 語音套件一鍵下載(#246,只有桌面畫面能用)。不會自動下載:voicePackInstall 必須帶 { confirmed: true },由使用者在畫面上確認後才呼叫。 */
   voicePack(): Promise<VoicePackView>;
-  /** git 歷史視窗(#247,只讀,只有桌面畫面能用):節點工作目錄所在版本庫的分支與提交;skip 用來載入下一頁。 */
+  /** git 歷史視窗(#247,只讀,只有桌面畫面能用):節點工作目錄所在版本庫的分支與提交;skip 用來載入下一頁;ref 沒給時是全部本機分支,HEAD 或分支名稱只看那一條。 */
   gitHistory(agentId: string, opts?: { ref?: string; skip?: number }): Promise<GitHistoryView>;
   gitCommit(agentId: string, hash: string): Promise<GitCommitDetail>;
   /** 後台插件(#249,只有桌面畫面能用):使用者新增的 ACP 後台。original 是修改時原本的 ID(新增時不給);ID 建立後不能改。 */
