@@ -339,17 +339,17 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
           {cap && !cap.approvals && <span className="tag-auto" title={cap.note}>不詢問權限</span>}
           {!isSub && a.sleepLock && <span className="tag-auto" title="白板派工不會自動喚醒,總管也不能喚醒;你自己按喚醒不受影響。到「設定」解除">鎖定休眠</span>}
           <span className="spacer" />
-          {/* 常用操作直接放在標題列;較少用的收進「⋯ 更多」,會刪東西的放在選單最下面(白板 #251) */}
-          {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
-          {!isSub && <ScheduleButton opts={{ agentId: a.id }} className="ghost need-full" />}
-          {!isSub && <button className={`ghost need-full ${editing ? 'on' : ''}`} onClick={openSettings} title="修改名稱、角色或模型">設定</button>}
+          {/* 常用操作直接放在標題列(休眠/喚醒在最左邊);較少用的收進「⋯ 更多」,會刪東西的放在選單最下面(白板 #251) */}
           {isSub ? null : offline
             ? (a.terminal ? null : <button className="primary need-op" onClick={() => void window.nexus.wake(a.id)}>{a.state === 'lost' ? '重新連線' : '喚醒'}</button>)
             : <button className="need-op" onClick={() => void window.nexus.sleep(a.id)} disabled={busy} title="結束行程並保留 session">休眠</button>}
-          {!isSub && !a.simulated && <button className={`ghost need-full ${a.terminal ? 'on' : ''}`} disabled={busy} onClick={() => void toggleTerminal()} title="切換到原生 CLI 的終端機畫面,或回到對話模式">{a.terminal ? '回到對話' : '終端機'}</button>}
-          <MenuButton className="ghost dlg-more-btn" menuClass="dlg-more-menu" width={200} title="更多:歷史、分支對話、原始輸出…" label={<>⋯ 更多{raw && <i className="active-dot" aria-label="原始輸出開啟中" />}</>}>
+          {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
+          {!isSub && <ScheduleButton opts={{ agentId: a.id }} className="ghost need-full" />}
+          {!isSub && <button className={`ghost need-full ${editing ? 'on' : ''}`} onClick={openSettings} title="修改名稱、角色或模型">設定</button>}
+          <MenuButton className="ghost dlg-more-btn" menuClass="dlg-more-menu" width={200} title="更多:歷史、分支對話、終端機、原始輸出…" label={<>⋯ 更多{raw && <i className="active-dot" aria-label="原始輸出開啟中" />}</>}>
             {onHistory && !isSub && <button role="menuitem" onClick={onHistory} title="看這個節點工作目錄的 git 提交歷史(只讀)">歷史<em>只讀</em></button>}
             {!isSub && <span role="none" className="need-full" title={forkWhy || '從目前的對話分支出新節點,之後兩邊各自發展'}><button role="menuitem" className={forking ? 'on' : ''} disabled={forkWhy !== ''} onClick={() => setForking(v => !v)}>分支對話</button></span>}
+            {!isSub && !a.simulated && <button role="menuitem" className={`need-full ${a.terminal ? 'on' : ''}`} disabled={busy} onClick={() => void toggleTerminal()} title="切換到原生 CLI 的終端機畫面,或回到對話模式">{a.terminal ? '回到對話' : '終端機'}</button>}
             <button role="menuitem" className={raw ? 'on' : ''} onClick={() => setRaw(v => !v)} title="切換原始輸出">原始輸出{raw && <i className="active-dot" />}</button>
             {isChief && <button role="menuitem" className="need-full" onClick={() => void window.nexus.setChief(null)} title="不再把這個節點當總管;它會收到通知,不再套用總管守則">解除總管</button>}
             <div className="menu-sep need-full" role="separator" />
