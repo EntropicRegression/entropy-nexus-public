@@ -1103,3 +1103,48 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
 
 /* 新增同名節點：延續這個角色或開新角色(2.0 白板 #240) */
 .addform-continue { display: flex; flex-direction: column; gap: 4px; }
+
+/* 節點別名(2.0 白板 #243) */
+.alias-panel { display: flex; flex-direction: column; gap: 6px; }
+.alias-merge { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* 節點健康檢查(2.0 白板 #244) */
+.dlg-health { flex-wrap: wrap; align-items: center; }
+.health-issue { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; padding: 4px 0; border-top: 1px dashed var(--line-soft); }
+.health-issue .health-fix { align-self: flex-start; }
+
+/* CLI 安裝精靈(2.0 白板 #245) */
+.cli-setup-backdrop { position: fixed; inset: 0; z-index: 900; display: flex; align-items: flex-start; justify-content: center; padding-top: 48px; background: rgba(2, 6, 12, 0.7); }
+.cli-setup { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--line-soft); background: #0b1118; }
+.cli-setup h2 { margin: 0; font-size: 16px; }
+.cli-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line-soft); }
+.cli-item.missing { border-color: rgba(230, 170, 63, 0.5); }
+.cli-head { display: flex; gap: 10px; align-items: baseline; }
+.cli-command { display: block; padding: 4px 6px; user-select: all; white-space: pre-wrap; word-break: break-all; background: rgba(63, 216, 230, 0.06); }
+.cli-log { max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+.cli-item button { align-self: flex-start; }
+.cli-actions { display: flex; gap: 8px; align-items: center; }
+.cli-actions .spacer { flex: 1; }
+
+/* 語音套件一鍵下載(#246) */
+.vpack-item { margin: 6px 0 10px; display: flex; flex-direction: column; gap: 3px; }
+.vpack-confirm { border: 1px solid var(--border, #444); border-radius: 6px; padding: 8px 10px; margin-top: 4px; }
+.vpack-confirm ul { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.vpack-job { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.vpack-progress { display: flex; align-items: center; gap: 8px; }
+.vpack-bar { flex: 1; height: 6px; border-radius: 3px; background: rgba(127, 127, 127, 0.25); overflow: hidden; }
+.vpack-bar > span { display: block; height: 100%; background: var(--accent, #4a9eff); transition: width 0.3s; }
+
+/* git 歷史視窗(#247),版面沿用變更檢視 */
+.history .rv-head select { max-width: 260px; }
+.gh-commit { flex-direction: column; align-items: stretch; }
+.gh-commit > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gh-commit small { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--dim); }
+.gh-ref { font-weight: normal; font-size: 11px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; }
+.gh-by { font-style: normal; font-size: 11px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.gh-by.time { background: none; border: 1px dashed var(--line); }
+.gh-more { margin: 6px; }
+.gh-meta { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
+.gh-subject { font-weight: 600; }
+.gh-body { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.gh-files { display: flex; flex-direction: column; max-height: 30vh; overflow: auto; }

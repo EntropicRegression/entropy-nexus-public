@@ -75,7 +75,7 @@ export interface StatsSegment { sessionId: string; backend: Backend; cwd: string
 export const STATS_FORMAT_VERSION = 2;
 
 /** 統計檔用的存點摘要(來自存點.json)。path 相對記憶庫根目錄。 */
-export interface SavepointSummary { path: string; time: string; backend: Backend; size: number; sessionId: string; /** 已知損壞(白板 #244 之後才會檢查);沒有就是沒損壞。 */ damaged?: boolean }
+export interface SavepointSummary { path: string; time: string; backend: Backend; size: number; sessionId: string; /** 已知損壞(白板 #244:主控台驗過 sha256 確定損壞才標;沒驗過或讀不到不算)。 */ damaged?: boolean }
 
 /** 專案ID 是不是主控台產生的路徑形式(正規化後:磁碟代號 c:/…、或 / 開頭,含 //server/share);名稱形式的不是。 */
 export const isProjectPath = (id: string | null | undefined): id is string => !!id && /^(?:[a-zA-Z]:\/|\/)/.test(id);
@@ -140,7 +140,7 @@ export function buildVaultStats(i: StatsInput) {
     // 原檔還在:只對節點目前那段對話的存點有意義(喚醒接回的一定是目前那段);舊 session 的存點是 null,只列出
     const fileOk = !i.sessionFileExists || !n.sessionId || !n.backend ? null : i.sessionFileExists(n.backend, n.sessionId);
     const sps = (i.savepoints?.(n.id) ?? []).map(sp => {
-      const current = !!n.sessionId && sp.sessionId === n.sessionId;
+      const current = !!n.sessionId && sp.sessionId === n.sessionId && (!n.backend || sp.backend === n.backend);
       const damaged = sp.damaged === true;
       return { 路徑: sp.path, 時間: sp.time, 後台ID: sp.backend, 大小: sp.size, 原檔還在: current ? fileOk : null, 可還原: resumable && current && !damaged, sessionId: sp.sessionId, 損壞: damaged, 還原對象: false };
     });
@@ -187,6 +187,14 @@ export function buildVaultStats(i: StatsInput) {
   for (const n of i.removed) add(n, '封存', false, true);
   for (const a of latest.values()) {
     add({ id: a.nodeId, name: a.name, character: a.character, backend: a.backend, sessionId: a.sessionId, cwd: a.cwd }, '封存', false, false);
+  }
+  // 合計(2.0 白板 #243):自己加上所有前身ID(節點別名指過來的舊 ID)的數字，由主控台算好;沒有前身時等於自己的數字。
+  // 舊 ID 那筆照樣保留自己的數字(刪掉別名就能還原),所以讀取端用 合計 就不必自己相加
+  const SUM_KEYS = ['任務數', '完成數', '驗收數', '退回數', '判例數'] as const;
+  for (const [id, node] of Object.entries(nodes) as Array<[string, Record<string, unknown>]>) {
+    const ids = [id, ...(predecessors.get(id) ?? [])];
+    const total = (k: string) => ids.reduce((s, x) => s + (Number((nodes[x] as Record<string, unknown> | undefined)?.[k]) || 0), 0);
+    node.合計 = Object.fromEntries(SUM_KEYS.map(k => [k, total(k)]));
   }
 
   const since = i.now - COLLAB_DAYS * DAY;

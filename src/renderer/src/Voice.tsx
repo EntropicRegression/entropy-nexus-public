@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SPEECH_ENGINES, type SpeechClipKind, type SpeechEngineId, type SpeechLang, type SpeechPronounce, type VoiceProfile, type VoiceStatus } from '../../shared/types';
 import { pauseSpeech, resumeSpeech, setSpeakOn, setSpeechSystemFallback, useSpeakOn } from './sound';
+import { VoicePack } from './VoicePack';
 
 /**
  * 語音模式(實驗性,Phase 1):按住說話 → 錄成 16 kHz 單聲道 WAV → 主控台的語音服務轉成文字 → 填進輸入框。
@@ -196,7 +197,8 @@ export function VoicePanel({ onClose }: { onClose: () => void }) {
       <SpeechEngines />
       <div className="remote-sub">語音模式(實驗性)</div>
       {!st ?<div className="empty">讀取中…</div> : <>
-        <p className="remote-note">啟用後,對話視窗的輸入框旁會出現「說話」按鈕:按住說話,放開後由本機的語音服務轉成文字填進輸入框,你確認後再自己送出。語音不會上傳到網路,也不能用來回覆授權。需要先在這台電腦準備 Python 與 faster-whisper(見 tools/voice-server/README.md)。</p>
+        <p className="remote-note">啟用後,對話視窗的輸入框旁會出現「說話」按鈕:按住說話,放開後由本機的語音服務轉成文字填進輸入框,你確認後再自己送出。語音不會上傳到網路,也不能用來回覆授權。需要這台電腦有 Python 與 faster-whisper:可以用下面的語音套件一鍵下載,或自己準備(見 tools/voice-server/README.md)。</p>
+        <VoicePack />
         <label className="toggle">
           <input type="checkbox" checked={st.enabled} disabled={busy} onChange={e => act({ enabled: e.target.checked })} />
           啟用語音模式

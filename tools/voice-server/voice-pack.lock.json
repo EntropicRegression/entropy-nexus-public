@@ -1,0 +1,1053 @@
+{
+ "format": 1,
+ "note": "由 tools/voice-pack/make-lock.mjs 產生,請勿手動修改。",
+ "python": {
+  "version": "3.11.9",
+  "url": "https://api.nuget.org/v3-flatcontainer/python/3.11.9/python.3.11.9.nupkg",
+  "size": 17478009,
+  "sha512": "41On79FZ75irnOEBGFSjDV13j1nZb8m7EbB87SmQs1XwMEhrBwf3mMc8RCAXOrERh2qW6tWYFxi2BMTN1xxVjQ=="
+ },
+ "tools": [
+  {
+   "name": "pip",
+   "version": "26.3",
+   "req": "pip==26.3 --hash=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+   "size": 1950951,
+   "sdist": false
+  },
+  {
+   "name": "setuptools",
+   "version": "65.5.0",
+   "req": "setuptools==65.5.0 --hash=sha256:f62ea9da9ed6289bfe868cd6845968a2c854d1427f8548d52cae02a42b4f0356",
+   "size": 1232695,
+   "sdist": false
+  },
+  {
+   "name": "wheel",
+   "version": "0.48.0",
+   "req": "wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
+   "size": 33320,
+   "sdist": false
+  }
+ ],
+ "components": [
+  {
+   "id": "asr",
+   "requires": [],
+   "pip": [
+    {
+     "name": "av",
+     "version": "18.1.1",
+     "req": "av==18.1.1 --hash=sha256:2f93f859e0705abe2958889ef08699db44a3ff11964e1bbe2a6beb95a680e248",
+     "size": 28970805,
+     "sdist": false
+    },
+    {
+     "name": "certifi",
+     "version": "2026.10.23",
+     "req": "certifi==2026.10.23 --hash=sha256:e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+     "size": 135082,
+     "sdist": false
+    },
+    {
+     "name": "charset-normalizer",
+     "version": "3.5.2",
+     "req": "charset-normalizer==3.5.2 --hash=sha256:87e50a3e7cb90af586b6c5faf23e302a970415ac73bd7bd90a515a04b427ef96 --hash=sha256:9f56f72050826f63dcee7a7f55b0a77168cb3bfc553fd405e7f8f9ece75a4036 --hash=sha256:b6b751274acb69d77b3323d6b7dbaa3c7fdfc1eb829b7eb61d262f32e1af9685",
+     "size": 214932,
+     "sdist": false
+    },
+    {
+     "name": "colorama",
+     "version": "0.4.6",
+     "req": "colorama==0.4.6 --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+     "size": 25335,
+     "sdist": false
+    },
+    {
+     "name": "coloredlogs",
+     "version": "15.0.1",
+     "req": "coloredlogs==15.0.1 --hash=sha256:612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934",
+     "size": 46018,
+     "sdist": false
+    },
+    {
+     "name": "ctranslate2",
+     "version": "4.4.0",
+     "req": "ctranslate2==4.4.0 --hash=sha256:20dd98ccb48cc4a20d65a8ab0f79cbb92f95d3d92969874332f39d737b36b9ca",
+     "size": 19324683,
+     "sdist": false
+    },
+    {
+     "name": "faster-whisper",
+     "version": "1.1.1",
+     "req": "faster-whisper==1.1.1 --hash=sha256:5808dc334fb64fb4336921450abccfe5e313a859b31ba61def0ac7f639383d90",
+     "size": 1118368,
+     "sdist": false
+    },
+    {
+     "name": "filelock",
+     "version": "4.2.4",
+     "req": "filelock==4.2.4 --hash=sha256:301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e",
+     "size": 162475,
+     "sdist": false
+    },
+    {
+     "name": "flatbuffers",
+     "version": "25.12.19",
+     "req": "flatbuffers==25.12.19 --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4",
+     "size": 26661,
+     "sdist": false
+    },
+    {
+     "name": "fsspec",
+     "version": "2024.12.0",
+     "req": "fsspec==2024.12.0 --hash=sha256:b520aed47ad9804237ff878b504267a3b0b441e97508bd6d2d8774e3db85cee2",
+     "size": 183862,
+     "sdist": false
+    },
+    {
+     "name": "huggingface-hub",
+     "version": "0.36.2",
+     "req": "huggingface-hub==0.36.2 --hash=sha256:48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270",
+     "size": 566395,
+     "sdist": false
+    },
+    {
+     "name": "humanfriendly",
+     "version": "10.0",
+     "req": "humanfriendly==10.0 --hash=sha256:1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477",
+     "size": 86794,
+     "sdist": false
+    },
+    {
+     "name": "idna",
+     "version": "3.20",
+     "req": "idna==3.20 --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+     "size": 69583,
+     "sdist": false
+    },
+    {
+     "name": "mpmath",
+     "version": "1.3.0",
+     "req": "mpmath==1.3.0 --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
+     "size": 536198,
+     "sdist": false
+    },
+    {
+     "name": "numpy",
+     "version": "1.26.4",
+     "req": "numpy==1.26.4 --hash=sha256:cd25bcecc4974d09257ffcd1f098ee778f7834c3ad767fe5db785be9a4aa9cb2",
+     "size": 15811913,
+     "sdist": false
+    },
+    {
+     "name": "onnxruntime",
+     "version": "1.18.0",
+     "req": "onnxruntime==1.18.0 --hash=sha256:f8608398976ed18aef450d83777ff6f77d0b64eced1ed07a985e1a7db8ea3771",
+     "size": 5604266,
+     "sdist": false
+    },
+    {
+     "name": "opencc-python-reimplemented",
+     "version": "0.1.7",
+     "req": "opencc-python-reimplemented==0.1.7 --hash=sha256:41b3b92943c7bed291f448e9c7fad4b577c8c2eae30fcfe5a74edf8818493aa6",
+     "size": 481813,
+     "sdist": false
+    },
+    {
+     "name": "packaging",
+     "version": "24.2",
+     "req": "packaging==24.2 --hash=sha256:09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759",
+     "size": 65451,
+     "sdist": false
+    },
+    {
+     "name": "protobuf",
+     "version": "4.25.0",
+     "req": "protobuf==4.25.0 --hash=sha256:c40ff8f00aa737938c5378d461637d15c442a12275a81019cc2fef06d81c9419 --hash=sha256:1a53d6f64b00eecf53b65ff4a8c23dc95df1fa1e97bb06b8122e5a64f49fc90a",
+     "size": 413190,
+     "sdist": false
+    },
+    {
+     "name": "pyreadline3",
+     "version": "3.5.6",
+     "req": "pyreadline3==3.5.6 --hash=sha256:8449b734232e42a5dcd74048e39b60db2839a4c38cf3ae2bf7707d58b5389c0d",
+     "size": 85243,
+     "sdist": false
+    },
+    {
+     "name": "pyyaml",
+     "version": "6.0.3",
+     "req": "pyyaml==6.0.3 --hash=sha256:9f3bfb4965eb874431221a3ff3fdcddc7e74e3b07799e0e84ca4a0f867d449bf",
+     "size": 158763,
+     "sdist": false
+    },
+    {
+     "name": "requests",
+     "version": "2.34.2",
+     "req": "requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+     "size": 73075,
+     "sdist": false
+    },
+    {
+     "name": "sympy",
+     "version": "1.14.0",
+     "req": "sympy==1.14.0 --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
+     "size": 6299353,
+     "sdist": false
+    },
+    {
+     "name": "tokenizers",
+     "version": "0.21.4",
+     "req": "tokenizers==0.21.4 --hash=sha256:475d807a5c3eb72c59ad9b5fcdb254f6e17f53dfcbb9903233b0dfa9c943b597",
+     "size": 2507568,
+     "sdist": false
+    },
+    {
+     "name": "tqdm",
+     "version": "4.70.1",
+     "req": "tqdm==4.70.1 --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+     "size": 80199,
+     "sdist": false
+    },
+    {
+     "name": "typing-extensions",
+     "version": "4.16.0",
+     "req": "typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+     "size": 45571,
+     "sdist": false
+    },
+    {
+     "name": "urllib3",
+     "version": "2.8.0",
+     "req": "urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+     "size": 135717,
+     "sdist": false
+    }
+   ],
+   "files": [
+    {
+     "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/config.json",
+     "path": "models/faster-whisper-large-v3-turbo/config.json",
+     "size": 2263,
+     "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"
+    },
+    {
+     "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/model.bin",
+     "path": "models/faster-whisper-large-v3-turbo/model.bin",
+     "size": 1617884929,
+     "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+    },
+    {
+     "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/preprocessor_config.json",
+     "path": "models/faster-whisper-large-v3-turbo/preprocessor_config.json",
+     "size": 340,
+     "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"
+    },
+    {
+     "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/tokenizer.json",
+     "path": "models/faster-whisper-large-v3-turbo/tokenizer.json",
+     "size": 2710337,
+     "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"
+    },
+    {
+     "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/vocabulary.json",
+     "path": "models/faster-whisper-large-v3-turbo/vocabulary.json",
+     "size": 1068114,
+     "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"
+    }
+   ],
+   "archives": []
+  },
+  {
+   "id": "tts",
+   "requires": [
+    "asr"
+   ],
+   "pip": [
+    {
+     "name": "aiohappyeyeballs",
+     "version": "2.7.1",
+     "req": "aiohappyeyeballs==2.7.1 --hash=sha256:9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
+     "size": 15038,
+     "sdist": false
+    },
+    {
+     "name": "aiohttp",
+     "version": "3.14.5",
+     "req": "aiohttp==3.14.5 --hash=sha256:6f275c11d1aa6d4c458e05a68be084efe3c55a113d99e3f46a318098e52948fc --hash=sha256:efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b",
+     "size": 512575,
+     "sdist": false
+    },
+    {
+     "name": "aiosignal",
+     "version": "1.4.0",
+     "req": "aiosignal==1.4.0 --hash=sha256:053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+     "size": 7490,
+     "sdist": false
+    },
+    {
+     "name": "annotated-types",
+     "version": "0.8.0",
+     "req": "annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+     "size": 13427,
+     "sdist": false
+    },
+    {
+     "name": "antlr4-python3-runtime",
+     "version": "4.9.3",
+     "req": "antlr4-python3-runtime==4.9.3 --hash=sha256:f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b",
+     "size": 117034,
+     "sdist": true
+    },
+    {
+     "name": "attrs",
+     "version": "26.1.0",
+     "req": "attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
+     "size": 67548,
+     "sdist": false
+    },
+    {
+     "name": "audioread",
+     "version": "3.1.0",
+     "req": "audioread==3.1.0 --hash=sha256:b30d1df6c5d3de5dcef0fb0e256f6ea17bdcf5f979408df0297d8a408e2971b4",
+     "size": 23143,
+     "sdist": false
+    },
+    {
+     "name": "beautifulsoup4",
+     "version": "4.15.0",
+     "req": "beautifulsoup4==4.15.0 --hash=sha256:d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9",
+     "size": 109924,
+     "sdist": false
+    },
+    {
+     "name": "cffi",
+     "version": "2.1.1",
+     "req": "cffi==2.1.1 --hash=sha256:42f6930c31dc7f50732c9ae793c2786c7b6b044195967bbdde40bb9be81c4cc0",
+     "size": 185096,
+     "sdist": false
+    },
+    {
+     "name": "click",
+     "version": "8.5.1",
+     "req": "click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+     "size": 126163,
+     "sdist": false
+    },
+    {
+     "name": "cloudpickle",
+     "version": "3.1.3",
+     "req": "cloudpickle==3.1.3 --hash=sha256:1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb",
+     "size": 22399,
+     "sdist": false
+    },
+    {
+     "name": "conformer",
+     "version": "0.3.2",
+     "req": "conformer==0.3.2 --hash=sha256:b957faa683e9e75061257f77407318428f2ad0fb5262bfc2e9b55fc2fffdfa03",
+     "size": 4260,
+     "sdist": false
+    },
+    {
+     "name": "contourpy",
+     "version": "1.3.3",
+     "req": "contourpy==1.3.3 --hash=sha256:3519428f6be58431c56581f1694ba8e50626f2dd550af225f82fb5f5814d2a42",
+     "size": 225234,
+     "sdist": false
+    },
+    {
+     "name": "cycler",
+     "version": "0.12.1",
+     "req": "cycler==0.12.1 --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30",
+     "size": 8321,
+     "sdist": false
+    },
+    {
+     "name": "cython",
+     "version": "3.3.1",
+     "req": "cython==3.3.1 --hash=sha256:298d3e46d1d4e2f4405d2c934b51899482101a0b0dc43b1b13b2e38f87addf52 --hash=sha256:61abc7feedd20dac6c4ff7ab3a30e17136a067b242ab9253e2b4a6d9a72c2b61",
+     "size": 2866366,
+     "sdist": false
+    },
+    {
+     "name": "decorator",
+     "version": "5.3.1",
+     "req": "decorator==5.3.1 --hash=sha256:f47fe6fdbd2edd623ecfe36875d37aba411624e2670dd395dddae1358689bb3c",
+     "size": 10365,
+     "sdist": false
+    },
+    {
+     "name": "diffusers",
+     "version": "0.29.0",
+     "req": "diffusers==0.29.0 --hash=sha256:4c194d2379644a0f7ef9b4ff12c8cf5de4c6324e811265754f08e2f839b8cedb",
+     "size": 2213650,
+     "sdist": false
+    },
+    {
+     "name": "einops",
+     "version": "0.8.2",
+     "req": "einops==0.8.2 --hash=sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193",
+     "size": 65638,
+     "sdist": false
+    },
+    {
+     "name": "einx",
+     "version": "0.4.3",
+     "req": "einx==0.4.3 --hash=sha256:47ce54a0144f6dffcfacdd8fe2cc9e2e5e6485dda2471330ab75ee747dd22f39",
+     "size": 163766,
+     "sdist": false
+    },
+    {
+     "name": "fonttools",
+     "version": "4.68.0",
+     "req": "fonttools==4.68.0 --hash=sha256:35425bba603cf9d72c9f3c173ea6c98632164f3bdfb1ce1a3dcc928979c6ec6d --hash=sha256:d76f8fdcb6936f5e1045a0c9dd721a4bf11112e60d1e243bfa1d39f06a8b3104",
+     "size": 1681821,
+     "sdist": false
+    },
+    {
+     "name": "frozendict",
+     "version": "2.5.1",
+     "req": "frozendict==2.5.1 --hash=sha256:b6e602e286b912beca1e12615f50eda6c74646b440c8cfde34221adee6c98c5e",
+     "size": 18055,
+     "sdist": false
+    },
+    {
+     "name": "frozenlist",
+     "version": "1.8.0",
+     "req": "frozenlist==1.8.0 --hash=sha256:ac913f8403b36a2c8610bbfd25b8013488533e71e62b4b4adce9c86c8cea905b --hash=sha256:0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d",
+     "size": 44064,
+     "sdist": false
+    },
+    {
+     "name": "gdown",
+     "version": "6.5.2",
+     "req": "gdown==6.5.2 --hash=sha256:b93aaedf901e8f1b776db9dcda5fe3e9945e0966fdc9cc321789b5ac3ff93822",
+     "size": 51266,
+     "sdist": false
+    },
+    {
+     "name": "h11",
+     "version": "0.16.0",
+     "req": "h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+     "size": 37515,
+     "sdist": false
+    },
+    {
+     "name": "hydra-core",
+     "version": "1.3.2",
+     "req": "hydra-core==1.3.2 --hash=sha256:fa0238a9e31df3373b35b0bfb672c34cc92718d21f81311d8996a16de1141d8b",
+     "size": 154547,
+     "sdist": false
+    },
+    {
+     "name": "hyperpyyaml",
+     "version": "1.2.3",
+     "req": "hyperpyyaml==1.2.3 --hash=sha256:0088c8ce97dc7c7d3460112b6ccc92dca46fade4d0320bc39f58b1fdda60f7f1",
+     "size": 16456,
+     "sdist": false
+    },
+    {
+     "name": "importlib-metadata",
+     "version": "10.2.0",
+     "req": "importlib-metadata==10.2.0 --hash=sha256:c7a4bf1c7479601f6b8e437cfc14f4f77028ba62a8f34ae95cd93d9774dfba51",
+     "size": 34109,
+     "sdist": false
+    },
+    {
+     "name": "inflect",
+     "version": "7.3.1",
+     "req": "inflect==7.3.1 --hash=sha256:bedbae76877b054ecf0597153725677ab618fdd69abf189cc82e0f7a6720669d",
+     "size": 34712,
+     "sdist": false
+    },
+    {
+     "name": "intel-openmp",
+     "version": "2021.4.0",
+     "req": "intel-openmp==2021.4.0 --hash=sha256:eef4c8bcc8acefd7f5cd3b9384dbf73d59e2c99fc56545712ded913f43c4a94f",
+     "size": 3516906,
+     "sdist": false
+    },
+    {
+     "name": "jinja2",
+     "version": "3.1.6",
+     "req": "jinja2==3.1.6 --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+     "size": 134899,
+     "sdist": false
+    },
+    {
+     "name": "joblib",
+     "version": "1.6.0",
+     "req": "joblib==1.6.0 --hash=sha256:3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba",
+     "size": 306115,
+     "sdist": false
+    },
+    {
+     "name": "kaldifst",
+     "version": "1.9.0",
+     "req": "kaldifst==1.9.0 --hash=sha256:1cb86094f9bd7eccf556f534fa285742bf0de0a671344dccd90a3a1b5ea9c0dd",
+     "size": 1095220,
+     "sdist": false
+    },
+    {
+     "name": "kiwisolver",
+     "version": "1.5.1",
+     "req": "kiwisolver==1.5.1 --hash=sha256:1a7587dc335f2c0f5bd577fd0540bd16c66006bdb60f759a1059f025e6c4f071",
+     "size": 70744,
+     "sdist": false
+    },
+    {
+     "name": "lazy-importer",
+     "version": "0.1.0",
+     "req": "lazy-importer==0.1.0 --hash=sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739",
+     "size": 12580,
+     "sdist": false
+    },
+    {
+     "name": "lazy-loader",
+     "version": "0.6",
+     "req": "lazy-loader==0.6 --hash=sha256:77253be3391b06124a0e16105bd663b6c54470af1a9ca8e1cf026f38d58ed056",
+     "size": 8791,
+     "sdist": false
+    },
+    {
+     "name": "librosa",
+     "version": "0.10.2",
+     "req": "librosa==0.10.2 --hash=sha256:469470592c51533e22d3caa1356c735de9bb0a2e9d29345ab4a1ed52e85f7dc8",
+     "size": 260010,
+     "sdist": false
+    },
+    {
+     "name": "lightning",
+     "version": "2.2.4",
+     "req": "lightning==2.2.4 --hash=sha256:b44cb8692253f2719b2f84237e94ff84451fe219922c7f04447b52524471379e",
+     "size": 1985378,
+     "sdist": false
+    },
+    {
+     "name": "lightning-utilities",
+     "version": "0.15.3",
+     "req": "lightning-utilities==0.15.3 --hash=sha256:6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91",
+     "size": 31906,
+     "sdist": false
+    },
+    {
+     "name": "llvmlite",
+     "version": "0.50.0",
+     "req": "llvmlite==0.50.0 --hash=sha256:ffe46ef508df226e54b5fe1f7bf11122e5297bcdbb3902cc5b670a429d56ff47",
+     "size": 41865266,
+     "sdist": false
+    },
+    {
+     "name": "loguru",
+     "version": "0.8.0",
+     "req": "loguru==0.8.0 --hash=sha256:e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069",
+     "size": 69409,
+     "sdist": false
+    },
+    {
+     "name": "markdown-it-py",
+     "version": "4.3.0",
+     "req": "markdown-it-py==4.3.0 --hash=sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa",
+     "size": 96951,
+     "sdist": false
+    },
+    {
+     "name": "markupsafe",
+     "version": "3.0.3",
+     "req": "markupsafe==3.0.3 --hash=sha256:de8a88e63464af587c950061a5e6a67d3632e36df62b986892331d4620a35c01",
+     "size": 15077,
+     "sdist": false
+    },
+    {
+     "name": "matplotlib",
+     "version": "3.7.5",
+     "req": "matplotlib==3.7.5 --hash=sha256:084f1f0f2f1010868c6f1f50b4e1c6f2fb201c58475494f1e5b66fed66093647",
+     "size": 7507112,
+     "sdist": false
+    },
+    {
+     "name": "mdurl",
+     "version": "0.1.2",
+     "req": "mdurl==0.1.2 --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+     "size": 9979,
+     "sdist": false
+    },
+    {
+     "name": "mkl",
+     "version": "2021.4.0",
+     "req": "mkl==2021.4.0 --hash=sha256:ceef3cafce4c009dd25f65d7ad0d833a0fbadc3d8903991ec92351fe5de1e718",
+     "size": 228499609,
+     "sdist": false
+    },
+    {
+     "name": "modelscope",
+     "version": "1.20.0",
+     "req": "modelscope==1.20.0 --hash=sha256:008f602c4c4758ea3570472f7b441b30fceff0fe920043064136b81b94eb71e7",
+     "size": 5805326,
+     "sdist": false
+    },
+    {
+     "name": "more-itertools",
+     "version": "11.2.1",
+     "req": "more-itertools==11.2.1 --hash=sha256:35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0",
+     "size": 74405,
+     "sdist": false
+    },
+    {
+     "name": "msgpack",
+     "version": "1.2.4",
+     "req": "msgpack==1.2.4 --hash=sha256:9db832747bd05834530189e564a3fe31e2617547dc1f3a005f835eafc2b8e048",
+     "size": 76117,
+     "sdist": false
+    },
+    {
+     "name": "multidict",
+     "version": "7.2.1",
+     "req": "multidict==7.2.1 --hash=sha256:a789e3d27fc5665cc0477f10a35a89383313e4c9cf8b5e6af7ea71f039cdcc0e --hash=sha256:08ea94663d9e7c25d14d78222f7aee906c472d4837766bec62477c38f6e419dc",
+     "size": 94895,
+     "sdist": false
+    },
+    {
+     "name": "narwhals",
+     "version": "2.29.0",
+     "req": "narwhals==2.29.0 --hash=sha256:1c69b3dc30240f6e848c5a673cafc86affa44184ecce721e25b7194663ad10dc",
+     "size": 501718,
+     "sdist": false
+    },
+    {
+     "name": "networkx",
+     "version": "3.1",
+     "req": "networkx==3.1 --hash=sha256:4f33f68cb2afcf86f28a45f43efc27a9386b535d567d2127f8f61d51dec58d36",
+     "size": 2072251,
+     "sdist": false
+    },
+    {
+     "name": "numba",
+     "version": "0.68.1",
+     "req": "numba==0.68.1 --hash=sha256:e5a2d544d8a2da45f9cc5856ed794c31f133ada51ef7a734a9b7cd4596e1887f",
+     "size": 2832899,
+     "sdist": false
+    },
+    {
+     "name": "omegaconf",
+     "version": "2.3.0",
+     "req": "omegaconf==2.3.0 --hash=sha256:7b4df175cdb08ba400f45cae3bdcae7ba8365db4d165fc65fd04b050ab63b46b",
+     "size": 79500,
+     "sdist": false
+    },
+    {
+     "name": "onnx",
+     "version": "1.16.0",
+     "req": "onnx==1.16.0 --hash=sha256:7449241e70b847b9c3eb8dae622df8c1b456d11032a9d7e26e0ee8a698d5bf86",
+     "size": 14434905,
+     "sdist": false
+    },
+    {
+     "name": "openai-whisper",
+     "version": "20231117",
+     "req": "openai-whisper==20231117 --hash=sha256:7af424181436f1800cc0b7d75cf40ede34e9ddf1ba4983a910832fcf4aade4a4",
+     "size": 798593,
+     "sdist": true
+    },
+    {
+     "name": "pillow",
+     "version": "13.0.0",
+     "req": "pillow==13.0.0 --hash=sha256:d7710eb676e9bb68965cb045be0d333b4c0d7f9dfbaa7fbf121385b1588683d3",
+     "size": 7278471,
+     "sdist": false
+    },
+    {
+     "name": "platformdirs",
+     "version": "4.14.7",
+     "req": "platformdirs==4.14.7 --hash=sha256:391513b74707c42335fff3ea17eaac657a7ee9ffcadd809634d34ea594d0122c",
+     "size": 89658,
+     "sdist": false
+    },
+    {
+     "name": "pooch",
+     "version": "1.9.0",
+     "req": "pooch==1.9.0 --hash=sha256:f265597baa9f760d25ceb29d0beb8186c243d6607b0f60b83ecf14078dbc703b",
+     "size": 67175,
+     "sdist": false
+    },
+    {
+     "name": "propcache",
+     "version": "0.5.4",
+     "req": "propcache==0.5.4 --hash=sha256:e904d4d01f36bd6e197590be1533c44e06058771e0746dd073a8ebb3ef880858 --hash=sha256:62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468",
+     "size": 46268,
+     "sdist": false
+    },
+    {
+     "name": "pyarrow",
+     "version": "18.1.0",
+     "req": "pyarrow==18.1.0 --hash=sha256:d4f13eee18433f99adefaeb7e01d83b59f73360c231d4782d9ddfaf1c3fbde0a",
+     "size": 25119811,
+     "sdist": false
+    },
+    {
+     "name": "pycparser",
+     "version": "3.12",
+     "req": "pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+     "size": 62600,
+     "sdist": false
+    },
+    {
+     "name": "pydantic",
+     "version": "2.7.0",
+     "req": "pydantic==2.7.0 --hash=sha256:9dee74a271705f14f9a1567671d144a851c675b072736f0a7b2608fd9e495352",
+     "size": 407936,
+     "sdist": false
+    },
+    {
+     "name": "pydantic-core",
+     "version": "2.18.1",
+     "req": "pydantic-core==2.18.1 --hash=sha256:27f1009dc292f3b7ca77feb3571c537276b9aad5dd4efb471ac88a8bd09024e9",
+     "size": 1916039,
+     "sdist": false
+    },
+    {
+     "name": "pygments",
+     "version": "2.21.0",
+     "req": "pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+     "size": 1250147,
+     "sdist": false
+    },
+    {
+     "name": "pyparsing",
+     "version": "3.3.3",
+     "req": "pyparsing==3.3.3 --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4",
+     "size": 126420,
+     "sdist": false
+    },
+    {
+     "name": "pysocks",
+     "version": "1.7.1",
+     "req": "pysocks==1.7.1 --hash=sha256:2725bd0a9925919b9b51739eea5f9e2bae91e83288108a9ad338b2e3a4435ee5",
+     "size": 16725,
+     "sdist": false
+    },
+    {
+     "name": "python-dateutil",
+     "version": "4.0.0",
+     "req": "python-dateutil==4.0.0 --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c",
+     "size": 92853,
+     "sdist": false
+    },
+    {
+     "name": "pytorch-lightning",
+     "version": "2.6.6",
+     "req": "pytorch-lightning==2.6.6 --hash=sha256:71f95c7b22f25c4f91cc659e1734bcdc6c69c8b66543f2ed2d78dbe29ce2f167",
+     "size": 853045,
+     "sdist": false
+    },
+    {
+     "name": "pyworld",
+     "version": "0.3.4",
+     "req": "pyworld==0.3.4 --hash=sha256:61292a4dced5f4a0677aa7afdd5c601df79e70771aa63bbdd8279e6a1d0f5d7a",
+     "size": 226044,
+     "sdist": false
+    },
+    {
+     "name": "regex",
+     "version": "2026.11.19",
+     "req": "regex==2026.11.19 --hash=sha256:a45335075dd7fe5ea3127a6e0ee7beb95e719a9e0f6a64f5159e270c064b33c2",
+     "size": 281815,
+     "sdist": false
+    },
+    {
+     "name": "rich",
+     "version": "13.7.1",
+     "req": "rich==13.7.1 --hash=sha256:4edbae314f59eb482f54e9e30bf00d33350aaa94f4bfcd4e9e3110e64d0d7222",
+     "size": 240681,
+     "sdist": false
+    },
+    {
+     "name": "ruamel-yaml",
+     "version": "0.18.17",
+     "req": "ruamel-yaml==0.18.17 --hash=sha256:9c8ba9eb3e793efdf924b60d521820869d5bf0cb9c6f1b82d82de8295e290b9d",
+     "size": 121594,
+     "sdist": false
+    },
+    {
+     "name": "ruamel-yaml-clib",
+     "version": "0.2.15",
+     "req": "ruamel-yaml-clib==0.2.15 --hash=sha256:bdc06ad71173b915167702f55d0f3f027fc61abd975bd308a0968c02db4a4c3e",
+     "size": 121996,
+     "sdist": false
+    },
+    {
+     "name": "safetensors",
+     "version": "0.8.0",
+     "req": "safetensors==0.8.0 --hash=sha256:096ec1a98435df7beb08853bb5aa9081a84f23d0adc67ed1a0a10550f608373f",
+     "size": 355540,
+     "sdist": false
+    },
+    {
+     "name": "scikit-learn",
+     "version": "1.9.1",
+     "req": "scikit-learn==1.9.1 --hash=sha256:220fa18152852a5ce29c49e1eaba9d44ec44631cd2e5cf65f5a40eafa5ab3412",
+     "size": 8329877,
+     "sdist": false
+    },
+    {
+     "name": "scipy",
+     "version": "1.17.1",
+     "req": "scipy==1.17.1 --hash=sha256:d30e57c72013c2a4fe441c2fcb8e77b14e152ad48b5464858e07e2ad9fbfceff",
+     "size": 36607512,
+     "sdist": false
+    },
+    {
+     "name": "sentencepiece",
+     "version": "0.2.3",
+     "req": "sentencepiece==0.2.3 --hash=sha256:a01e76cf49a0c1abc527c4e5fd6d3a87a3139a1d3ad2d5761567179a70805cce",
+     "size": 1653925,
+     "sdist": false
+    },
+    {
+     "name": "soundfile",
+     "version": "0.12.1",
+     "req": "soundfile==0.12.1 --hash=sha256:828a79c2e75abab5359f780c81dccd4953c45a2c4cd4f05ba3e233ddf984b882 --hash=sha256:0d86924c00b62552b650ddd28af426e3ff2d4dc2e9047dae5b3d8452e0a49a77",
+     "size": 1009109,
+     "sdist": false
+    },
+    {
+     "name": "soupsieve",
+     "version": "4.1.2",
+     "req": "soupsieve==4.1.2 --hash=sha256:96b4115212a3abee1f572d62da706cca090b088cb5effa278db5702122e63a2c",
+     "size": 59295,
+     "sdist": false
+    },
+    {
+     "name": "soxr",
+     "version": "1.1.0",
+     "req": "soxr==1.1.0 --hash=sha256:ae30c48ac795378cf23ba3c7c640b8ff794af714ac388b9fd6b31a40b39e6e86",
+     "size": 176779,
+     "sdist": false
+    },
+    {
+     "name": "tbb",
+     "version": "2021.13.1",
+     "req": "tbb==2021.13.1 --hash=sha256:cbf024b2463fdab3ebe3fa6ff453026358e6b903839c80d647e08ad6d0796ee9",
+     "size": 286908,
+     "sdist": false
+    },
+    {
+     "name": "threadpoolctl",
+     "version": "3.8.0",
+     "req": "threadpoolctl==3.8.0 --hash=sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da",
+     "size": 32091,
+     "sdist": false
+    },
+    {
+     "name": "tiktoken",
+     "version": "0.14.0",
+     "req": "tiktoken==0.14.0 --hash=sha256:c77d4a3e1deb2707819df92046b89aad1ac81d27e07616b797cbff3f62c037da",
+     "size": 944395,
+     "sdist": false
+    },
+    {
+     "name": "torch",
+     "version": "2.3.1+cu121",
+     "req": "torch @ https://download.pytorch.org/whl/cu121/torch-2.3.1%2Bcu121-cp311-cp311-win_amd64.whl --hash=sha256:5a578516d0caf233993b3161d7dce1472bb917c59dd767c51921cd6696c3f3f7",
+     "size": 2423506128,
+     "sdist": false
+    },
+    {
+     "name": "torchaudio",
+     "version": "2.3.1+cu121",
+     "req": "torchaudio @ https://download.pytorch.org/whl/cu121/torchaudio-2.3.1%2Bcu121-cp311-cp311-win_amd64.whl --hash=sha256:bc16945ceb5b24c627f72d5eabb6fa3cfeb8af98de41154c8f37aa63fb736f04",
+     "size": 4065797,
+     "sdist": false
+    },
+    {
+     "name": "torchmetrics",
+     "version": "1.9.0",
+     "req": "torchmetrics==1.9.0 --hash=sha256:bfdcbff3dd1d96b3374bb2496eb39f23c4b28b8a845b6a18c313688e0d2d9ca1",
+     "size": 983384,
+     "sdist": false
+    },
+    {
+     "name": "transformers",
+     "version": "4.51.3",
+     "req": "transformers==4.51.3 --hash=sha256:fd3279633ceb2b777013234bbf0b4f5c2d23c4626b05497691f00cfda55e8a83",
+     "size": 10383940,
+     "sdist": false
+    },
+    {
+     "name": "typeguard",
+     "version": "4.6.0",
+     "req": "typeguard==4.6.0 --hash=sha256:79878165bb86f2cf5d41d159a0ff1792a796cf496882d2fe1b1c6c7049b9cdd7",
+     "size": 36884,
+     "sdist": false
+    },
+    {
+     "name": "tzdata",
+     "version": "2026.6",
+     "req": "tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+     "size": 348210,
+     "sdist": false
+    },
+    {
+     "name": "uvicorn",
+     "version": "0.30.0",
+     "req": "uvicorn==0.30.0 --hash=sha256:78fa0b5f56abb8562024a59041caeb555c86e48d0efdd23c3fe7de7a4075bdab",
+     "size": 62388,
+     "sdist": false
+    },
+    {
+     "name": "wetext",
+     "version": "0.0.4",
+     "req": "wetext==0.0.4 --hash=sha256:8f755d60b0a67fa5507d28ba618ed2a6a0c1a2d29bcfb98dc5a54db9c2f9ebb8",
+     "size": 10174,
+     "sdist": false
+    },
+    {
+     "name": "wget",
+     "version": "3.2",
+     "req": "wget==3.2 --hash=sha256:35e630eca2aa50ce998b9b1a127bb26b30dfee573702782aa982f875e3f16061",
+     "size": 10857,
+     "sdist": true
+    },
+    {
+     "name": "win32-setctime",
+     "version": "1.2.1",
+     "req": "win32-setctime==1.2.1 --hash=sha256:a9edc685b35414bec69392c866ed82456ad125ac4a6a4b703ec1d8b462d4f477",
+     "size": 4215,
+     "sdist": false
+    },
+    {
+     "name": "x-transformers",
+     "version": "2.11.24",
+     "req": "x-transformers==2.11.24 --hash=sha256:319d644d1bd4c6f2ada3a87c1367cf54013088d92b921b03e12c6ba03e97b81f",
+     "size": 100639,
+     "sdist": false
+    },
+    {
+     "name": "yarl",
+     "version": "1.25.1",
+     "req": "yarl==1.25.1 --hash=sha256:d7306dee25b8a0e737363f347362b875094b4dc4e367311470656ae420fdbf8e --hash=sha256:681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3",
+     "size": 102894,
+     "sdist": false
+    },
+    {
+     "name": "zipp",
+     "version": "4.1.2",
+     "req": "zipp==4.1.2 --hash=sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d",
+     "size": 10581,
+     "sdist": false
+    }
+   ],
+   "files": [
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/campplus.onnx",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/campplus.onnx",
+     "size": 28303423,
+     "sha256": "a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/config.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/config.json",
+     "size": 2,
+     "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/configuration.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/configuration.json",
+     "size": 47,
+     "sha256": "c502b6328c67638b401df8dd05de89e9e8d1cff9cd0ada10dfbdbe13556c20de"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/config.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/config.json",
+     "size": 659,
+     "sha256": "168aa1bd401abc3bc262ba15ba4e499627a8b4e006e9d050b47c22de20660185"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/generation_config.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/generation_config.json",
+     "size": 242,
+     "sha256": "e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/merges.txt",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/merges.txt",
+     "size": 1402109,
+     "sha256": "ac8ff86a72bee70828fbc1119bc4398c6f3a9a6e490d7b0dbe917be025478bd0"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/model.safetensors",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/model.safetensors",
+     "size": 988097824,
+     "sha256": "130282af0dfa9fe5840737cc49a0d339d06075f83c5a315c3372c9a0740d0b96"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/tokenizer_config.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/tokenizer_config.json",
+     "size": 1287,
+     "sha256": "482bd979881423375ca5414e4e0d94cd7c5349dbb17fffd46b4d36d71e62a1bc"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/vocab.json",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/CosyVoice-BlankEN/vocab.json",
+     "size": 2776833,
+     "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/cosyvoice2.yaml",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/cosyvoice2.yaml",
+     "size": 7330,
+     "sha256": "0af2c0d010c477187c39f3e8fd5f1ae2e4e6f90ad03ba37c10ed6c6a87b05959"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/flow.decoder.estimator.fp32.onnx",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/flow.decoder.estimator.fp32.onnx",
+     "size": 286317026,
+     "sha256": "cd54e4281701e6630730da64502d77b7e8b6e5c057cca65128bffb50f85cbf98"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/flow.pt",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/flow.pt",
+     "size": 450575567,
+     "sha256": "ff4c2f867674411e0a08cee702996df13fa67c1cd864c06108da88d16d088541"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/hift.pt",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/hift.pt",
+     "size": 83390254,
+     "sha256": "3386cc880324d4e98e05987b99107f49e40ed925b8ecc87c1f4939432d429879"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/llm.pt",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/llm.pt",
+     "size": 2023316821,
+     "sha256": "b144ef55b51ce8cfb79a73c90dbba0bdaba4e451c0ebcfab20f769264f84a608"
+    },
+    {
+     "url": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/speech_tokenizer_v2.onnx",
+     "path": "tts/CosyVoice/pretrained_models/CosyVoice2-0.5B/speech_tokenizer_v2.onnx",
+     "size": 496082973,
+     "sha256": "d43342aa12163a80bf07bffb94c9de2e120a8df2f9917cd2f642e7f4219c6f71"
+    }
+   ],
+   "archives": [
+    {
+     "url": "https://github.com/QwenAudio/CosyVoice/archive/074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc.zip",
+     "dest": "tts/CosyVoice",
+     "commit": "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc",
+     "size": 1633232,
+     "sha256": "4e7b1ce909f97abcc8afa0a890f92ccf2839ff435c698d4f04a1ba7aa71a022f",
+     "strip": 1
+    },
+    {
+     "url": "https://github.com/shivammehta25/Matcha-TTS/archive/dd9105b34bf2be2230f4aa1e4769fb586a3c824e.zip",
+     "dest": "tts/CosyVoice/third_party/Matcha-TTS",
+     "commit": "dd9105b34bf2be2230f4aa1e4769fb586a3c824e",
+     "size": 525858,
+     "sha256": "75701744385a813822b2561b02562e4efe5e241d0142c21969642fcb15f61c15",
+     "strip": 1
+    }
+   ]
+  }
+ ]
+}

@@ -110,6 +110,17 @@ test('存點:損壞的不可還原,還原對象是新到舊第一份可還原的
   assert.equal(unchecked.存點.filter(s => s.還原對象).length, 0);
 });
 
+test('合計:自己加上前身ID 的數字(主控台算好);舊 ID 那筆照樣保留自己的數字', () => {
+  const out = buildVaultStats(input());
+  assert.deepEqual(out.節點['node-aaaa1111'].合計, { 任務數: 4, 完成數: 3, 驗收數: 2, 退回數: 0, 判例數: 1 });
+  assert.equal(out.節點['node-aaaa1111'].任務數, 0, '自己的數字不變');
+  assert.equal(out.節點['node-old00000'].任務數, 4, '舊 ID 那筆保留');
+  assert.deepEqual(out.節點['node-old00000'].合計, { 任務數: 4, 完成數: 3, 驗收數: 2, 退回數: 0, 判例數: 1 }, '舊 ID 自己沒有前身，合計等於自己');
+  // 撤銷別名:合計回到自己的數字
+  const none = buildVaultStats({ ...input(), aliases: {} });
+  assert.deepEqual(none.節點['node-aaaa1111'].合計, { 任務數: 0, 完成數: 0, 驗收數: 0, 退回數: 0, 判例數: 0 });
+});
+
 test('沒提供新的輸入時:經歷、前身ID 是空清單,目前專案ID 是 null,別名是空物件', () => {
   const { segments: _s, projectIdOf: _p, aliases: _a, ...old } = input();
   const out = buildVaultStats(old);

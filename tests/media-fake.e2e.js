@@ -139,6 +139,10 @@
     toggle().click();
     await wait(100);
     expect('朗讀設定記住', localStorage.getItem('nexus.speak') === '1' && toggle().textContent === '朗讀 開');
+    // 2026-12-06 起角色聲音都沒有時預設不念;這裡驗證的是系統語音的朗讀,所以先在語音面板打開「改用系統語音」
+    const fallback = [...document.querySelectorAll('.voice label.toggle')].find(l => l.textContent.includes('改用系統語音'))?.querySelector('input');
+    if (fallback && !fallback.checked) { fallback.click(); await wait(400); }
+    expect('打開改用系統語音', !!fallback?.checked);
     await window.nexus.send(a.id, '給我一段程式碼');
     await until('程式碼回合結束', async () => (await window.nexus.getSnapshot()).agents.find(x => x.id === a.id && x.state === 'idle') && window.__nexusSpoken, 20000);
     const spoken = window.__nexusSpoken;

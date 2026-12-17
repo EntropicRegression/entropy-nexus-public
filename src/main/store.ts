@@ -8,6 +8,9 @@ import type { ScheduleItem } from '../shared/schedule';
 /** 一段經歷結束的原因(docs/統計檔v2格式.md)。 */
 export type SegmentEndReason = '換對話' | '搬資料夾' | '換後台' | '封存' | '修復';
 /** 節點經歷的一段:用過的一個 session(同一個 session 換了工作目錄也算新的一段)。 */
+/** 節點別名(2.0 白板 #243):舊 ID 指向現在的 ID。merge 是合併現役側寫時的紀錄(JSON,撤銷時用來還原);沒合併是 null。 */
+export interface AliasRow { oldId: string; newId: string; createdAt: number; merge: string | null }
+
 export interface NodeSegment { sessionId: string; backend: Backend; cwd: string; startedAt: number; endedAt: number | null; endReason: SegmentEndReason | null; handoff: string | null }
 
 function parseJson<T>(v: unknown): T | null {
@@ -162,6 +165,8 @@ export class Store {
         WHERE ended_at IS NULL AND agent_id IN (SELECT id FROM agents WHERE removed_at IS NOT NULL)`);
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    // 節點別名(2.0 白板 #243,docs/統計檔v2格式.md 的 節點別名):舊檔不改寫，由這張表把舊 ID 摺進現在的 ID;撤銷就是刪掉一列
+    this.db.exec(`CREATE TABLE IF NOT EXISTS node_aliases (old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL, created_at INTEGER NOT NULL, merge TEXT)`);
   }
 
   /**
@@ -182,6 +187,49 @@ export class Store {
   /** 結束節點開著的那一段(例如終止時，原因「封存」;原地換新對話時是「換對話」並記下交接摘要的路徑);沒有開著的就不動。 */
   closeSegment(agentId: string, reason: SegmentEndReason, at = Date.now(), handoff: string | null = null): void {
     this.db.prepare('UPDATE node_sessions SET ended_at = ?, end_reason = ?, handoff = COALESCE(?, handoff) WHERE agent_id = ? AND ended_at IS NULL').run(at, reason, handoff, agentId);
+  }
+
+  /** 別名的每一列(建立時間新的在前)。 */
+  aliasRows(): AliasRow[] {
+    return (this.db.prepare('SELECT * FROM node_aliases ORDER BY created_at DESC').all() as Array<Record<string, unknown>>)
+      .map(r => ({ oldId: String(r.old_id), newId: String(r.new_id), createdAt: Number(r.created_at), merge: (r.merge ?? null) as string | null }));
+  }
+
+  /** 別名表:每個舊 ID 指向最終的 ID(跟著鏈走到底;A→B、B→C 時 A 也指向 C)。 */
+  loadAliases(): Record<string, string> {
+    const edge = new Map(this.aliasRows().map(r => [r.oldId, r.newId]));
+    const out: Record<string, string> = {};
+    for (const from of edge.keys()) {
+      let to = edge.get(from)!;
+      const seen = new Set([from]);
+      while (edge.has(to) && !seen.has(to)) { seen.add(to); to = edge.get(to)!; }
+      if (to !== from) out[from] = to;
+    }
+    return out;
+  }
+
+  /**
+   * 新增別名 oldId → newId。不能指向自己、舊 ID 已有別名時要先撤銷、不能形成循環(newId 最後指回 oldId)。
+   * 不合規則時丟出說明。
+   */
+  addAlias(oldId: string, newId: string, at = Date.now()): void {
+    if (!oldId || !newId || oldId === newId) throw new Error('舊 ID 和新 ID 不能相同。');
+    if (this.aliasRows().some(r => r.oldId === oldId)) throw new Error('這個舊 ID 已經有別名了，要改請先撤銷原本的。');
+    const resolved = this.loadAliases();
+    if ((resolved[newId] ?? newId) === oldId) throw new Error('這樣會形成循環(新 ID 最後又指回舊 ID)。');
+    this.db.prepare('INSERT INTO node_aliases (old_id, new_id, created_at, merge) VALUES (?, ?, ?, NULL)').run(oldId, newId, at);
+  }
+
+  /** 撤銷別名:刪掉這一列並回傳它;沒有這個別名回傳 null。 */
+  removeAlias(oldId: string): AliasRow | null {
+    const row = this.aliasRows().find(r => r.oldId === oldId) ?? null;
+    if (row) this.db.prepare('DELETE FROM node_aliases WHERE old_id = ?').run(oldId);
+    return row;
+  }
+
+  /** 記下(或清掉)合併現役側寫的紀錄。 */
+  setAliasMerge(oldId: string, merge: string | null): void {
+    this.db.prepare('UPDATE node_aliases SET merge = ? WHERE old_id = ?').run(merge, oldId);
   }
 
   /** 所有節點的經歷,依節點分組、新的在前。 */

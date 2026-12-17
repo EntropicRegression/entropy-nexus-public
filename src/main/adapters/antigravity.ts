@@ -7,6 +7,7 @@ import { agySettings } from '../../shared/agy-allow';
 import { attachmentDirs, stageAttachment } from '../attachments';
 import { listAntigravitySessions } from '../sessions';
 import { isMediaBudgetError, stripAgyConversationMedia } from '../agy-media';
+import { installedPath } from '../cli-install';
 import { defaultSessionRoots } from '../session-savepoint';
 import { track, untrack } from '../procs';
 import { AcpSession, type AcpConfig } from './acp';
@@ -32,6 +33,9 @@ async function findAgy(): Promise<{ bin: string; source: string } | null> {
   const override = process.env.NEXUS_AGY_BIN;
   if (override && existsSync(override)) return { bin: override, source: '手動指定' };
   if (await run('agy', ['--version'])) return { bin: 'agy', source: 'PATH' };
+  // 官方 CLI 安裝腳本的位置(%LOCALAPPDATA%/agy/bin,白板 #245)與 Antigravity 桌面版的位置
+  const installed = process.platform === 'win32' ? installedPath('antigravity') : null;
+  if (installed) return { bin: installed, source: '預設安裝位置' };
   const local = join(homedir(), '.gemini', 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy');
   if (existsSync(local)) return { bin: local, source: '預設安裝位置' };
   return null;

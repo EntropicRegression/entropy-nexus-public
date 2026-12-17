@@ -184,6 +184,42 @@ export interface TaskSub { id: string; name: string; status: 'running' | 'done' 
 /** 變更檢視裡的一個檔案。 */
 export interface ChangedFile { path: string; status: 'A' | 'M' | 'D'; added: number; removed: number; binary: boolean; patch: string }
 
+/** git 歷史視窗(#247)的一個提交。by 是判斷出來的節點:commit 由變更檢視提交、branch 在節點獨立工作區的分支上(確定),time 只是提交時間落在節點改檔案的任務期間(可能)。 */
+export interface GitCommitInfo {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  /** 提交時間(毫秒)。 */
+  time: number;
+  subject: string;
+  /** 指向這個提交的分支與標籤。 */
+  refs: string[];
+  by: Array<{ name: string; how: 'commit' | 'branch' | 'time' }>;
+}
+export interface GitHistoryView {
+  /** 版本庫頂層;不是版本庫時是空字串,note 說明。 */
+  repo: string;
+  /** 目前簽出的分支(分離 HEAD 時是空字串)。 */
+  branch: string;
+  /** 這一頁是哪個分支的歷史(HEAD 或分支名稱)。 */
+  ref: string;
+  branches: Array<{ name: string; current: boolean; nodes: string[] }>;
+  commits: GitCommitInfo[];
+  more: boolean;
+  note: string;
+}
+export interface GitCommitDetail {
+  hash: string;
+  parents: string[];
+  author: string;
+  time: number;
+  subject: string;
+  body: string;
+  changes: ChangeSet;
+  by: GitCommitInfo['by'];
+}
+
 /** 一個任務期間的檔案變更。source 是 git 表示由前後快照相減得到;tools 表示只能列出編輯工具回報的修改。 */
 export interface ChangeSet { source: 'git' | 'tools'; note: string; files: ChangedFile[]; truncated: boolean }
 
@@ -470,6 +506,8 @@ export interface ObserveStatus {
 /** 核心服務推送給畫面的增量更新。 */
 export interface Update {
   agent?: AgentInfo;
+  /** 後台重新探測過(例如剛安裝好 CLI,白板 #245)。 */
+  capabilities?: Capability[];
   event?: NexusEvent;
   removedId?: string;
   autopilot?: boolean;
@@ -534,6 +572,26 @@ export interface CreateAgentInput {
   continueFrom?: string;
 }
 
+/** 節點別名面板(2.0 白板 #243):現有的別名(舊 ID → 新 ID)與主控台知道的節點。 */
+/** CLI 安裝精靈的畫面資料(白板 #245)。 */
+export interface CliSetupView {
+  /** 第一次開啟、還沒看過精靈。 */
+  firstRun: boolean;
+  /** 正在安裝的後台。 */
+  installing: Backend | null;
+  items: Array<{ backend: Backend; label: string; available: boolean; version: string | null; note: string; command: string; script: string; docs: string; loginCommand: string; installNote: string; installedPath: string | null }>;
+}
+
+/** 健康檢查的一鍵修復(白板 #244)。 */
+export type HealthFix = 'rebuild-worktree' | 'restore-savepoint' | 'renew' | 'strip-media' | 'restart';
+/** 健康檢查找到的一個問題;fix 是 null 表示要使用者自己處理(detail 說明怎麼做)。 */
+export interface HealthIssue { kind: 'cwd-missing' | 'session-missing' | 'media' | 'context' | 'repeat'; title: string; detail: string; fix: HealthFix | null }
+
+export interface AliasView {
+  aliases: Array<{ oldId: string; oldName: string; newId: string; newName: string; createdAt: number; merged: boolean; /** 還沒合併、兩份現役側寫都在(可以合併)。 */ mergeable: boolean }>;
+  nodes: Array<{ id: string; name: string; status: '線上' | '休眠' | '封存' }>;
+}
+
 /** 新增同名節點時可以延續的已終止節點(2.0 白板 #240)。 */
 export interface ContinuableNode { id: string; name: string; backend: Backend; removedAt: number }
 
@@ -569,8 +627,11 @@ export interface OpenOldSessionInput {
   name: string;
   character: string;
   model: string;
-  /** 原本的對話檔已被工具清掉時,使用者同意從存點還原(先問再還原:第一次不帶,收到 NEEDS_RESTORE 的錯誤再帶 true 重試)。 */
-  restoreFromSavepoint?: boolean;
+  /**
+   * 原本的對話檔已被工具清掉時,使用者同意從存點還原(先問再還原:第一次不帶,收到 NEEDS_RESTORE 的錯誤再重試)。
+   * 帶 NEEDS_RESTORE 裡的「存點」路徑:主控台確認要還原的還是使用者同意的那一份,不是就再問一次(白板 #244);只帶 true 時用當下挑到的那份。
+   */
+  restoreFromSavepoint?: boolean | string;
   /** 原本的獨立工作區已被刪掉時,使用者同意在原位置重建(先問再做:收到 NEEDS_RELOCATE 再帶 true 重試)。 */
   rebuildWorktree?: boolean;
   /** 原本的工作目錄已不在(不是獨立工作區)時,使用者選的新資料夾(絕對路徑)。 */
@@ -587,10 +648,13 @@ export function needsRelocateOf(message: string): RelocateNeed | null {
   try { return JSON.parse(message.slice(i + NEEDS_RELOCATE.length)); } catch { return null; }
 }
 
+/** 撤銷別名時合併過的側寫還原不了:錯誤訊息的開頭,後面接原因;使用者確認後帶 keepProfiles 只撤銷別名。 */
+export const NEEDS_KEEP_PROFILES = 'NEXUS_NEEDS_KEEP_PROFILES:';
+
 /** openOldSession 需要使用者同意從存點還原時,錯誤訊息的開頭;後面接 JSON {時間, 大小, 後台}。 */
 export const NEEDS_RESTORE = 'NEXUS_NEEDS_RESTORE:';
 /** 從錯誤訊息取出「需要從存點還原」的資料;不是這種錯誤時是 null。 */
-export function needsRestoreOf(message: string): { 時間: string; 大小: number; 後台: string } | null {
+export function needsRestoreOf(message: string): { 時間: string; 大小: number; 後台: string; 存點?: string; 跳過損壞?: number } | null {
   const i = message.indexOf(NEEDS_RESTORE);
   if (i < 0) return null;
   try { return JSON.parse(message.slice(i + NEEDS_RESTORE.length)); } catch { return null; }
@@ -665,6 +729,36 @@ export interface RemoteStatus {
  * unsupported:這個畫面不能用(瀏覽器版的遠端介面)。
  */
 export type VoiceState = 'off' | 'starting' | 'warming' | 'ready' | 'error' | 'unsupported';
+
+/** 語音套件(#246)的元件:asr 語音辨識(必要),tts 語音合成(選用,需要 NVIDIA 顯示卡)。 */
+export type VoicePackComponentId = 'asr' | 'tts';
+export interface VoicePackView {
+  /** 這台電腦能不能用語音套件;不能時 reason 說明原因。 */
+  supported: boolean;
+  reason: string;
+  /** 語音套件的資料夾。 */
+  root: string;
+  /** 會安裝的 Python 版本。 */
+  python: string;
+  components: Array<{
+    id: VoicePackComponentId;
+    /** yes 已安裝;outdated 裝的是舊的鎖定版本(主控台更新後),可以再裝一次更新;no 還沒裝。 */
+    state: 'no' | 'yes' | 'outdated';
+    requires: VoicePackComponentId[];
+    /** 還要下載的位元組(含還沒裝的前置元件與 Python;下載到一半的不重算)。 */
+    downloadBytes: number;
+    /** 裝好後大約佔用的空間。 */
+    diskBytes: number;
+    packages: number;
+    files: number;
+  }>;
+  /** 安裝磁碟剩餘空間;查不到是 null。 */
+  freeBytes: number | null;
+  /** 語音設定是不是已經指到語音套件。 */
+  applied: { asr: boolean; tts: boolean };
+  /** 進行中或最近一次的安裝。 */
+  job: { ids: VoicePackComponentId[]; phase: string; done: number; total: number; log: string[]; running: boolean; error: string; notes: string[] } | null;
+}
 
 export interface VoiceStatus {
   enabled: boolean;
@@ -774,6 +868,17 @@ export interface NexusApi {
   /** 語音模式:只有桌面畫面能用;瀏覽器版的遠端介面回傳 state 為 unsupported。 */
   voiceStatus(): Promise<VoiceStatus>;
   voiceSet(patch: { enabled?: boolean; command?: string; model?: string; ttsDir?: string; ttsModel?: string; restart?: boolean }): Promise<VoiceStatus>;
+  /** 語音套件一鍵下載(#246,只有桌面畫面能用)。不會自動下載:voicePackInstall 必須帶 { confirmed: true },由使用者在畫面上確認後才呼叫。 */
+  voicePack(): Promise<VoicePackView>;
+  /** git 歷史視窗(#247,只讀,只有桌面畫面能用):節點工作目錄所在版本庫的分支與提交;skip 用來載入下一頁。 */
+  gitHistory(agentId: string, opts?: { ref?: string; skip?: number }): Promise<GitHistoryView>;
+  gitCommit(agentId: string, hash: string): Promise<GitCommitDetail>;
+  voicePackInstall(id: VoicePackComponentId, opts: { confirmed: true }): Promise<VoicePackView>;
+  voicePackCancel(): Promise<VoicePackView>;
+  /** 把語音設定全部改成語音套件的路徑(覆蓋自訂的設定)。 */
+  voicePackApply(): Promise<VoicePackView>;
+  /** tts:移除語音合成;all:刪掉整個語音套件。指到被刪資料夾的語音設定會一起清掉。 */
+  voicePackUninstall(what: 'tts' | 'all'): Promise<VoicePackView>;
   /**
    * 用節點(或角色)的聲音合成一段話,回傳 WAV;語音合成沒有啟用、或這個角色沒有參考錄音(角色資料夾的 voice.wav)時回傳 null,
    * 呼叫端改用系統語音。target 是節點 id,或 { character } 用來試聽。
@@ -889,6 +994,25 @@ export interface NexusApi {
   /** 找這些名稱(依序:節點名稱、角色)的最新封存;沒有就是 null。 */
   /** 新增同名節點時可以延續的已終止節點(2.0 白板 #240),最近終止的在前。 */
   findContinuable(name: string): Promise<ContinuableNode[]>;
+  /** 節點別名(2.0 白板 #243)。 */
+  aliasView(): Promise<AliasView>;
+  /** CLI 安裝精靈(白板 #245):各家的狀態、官方安裝指令與來源。 */
+  cliSetup(): Promise<CliSetupView>;
+  /** 執行某一家的官方安裝腳本(使用者按下才做),裝完重新探測。 */
+  cliInstall(backend: Backend): Promise<{ ok: boolean; log: string; view: CliSetupView }>;
+  /** 開新視窗讓使用者自己登入。 */
+  cliLogin(backend: Backend): Promise<void>;
+  /** 重新探測三家(登入完按「重新檢查」)。 */
+  cliRecheck(): Promise<CliSetupView>;
+  /** 精靈看過了(之後不自動跳出)。 */
+  cliSetupDone(): Promise<void>;
+  /** 節點健康檢查(白板 #244):目前的問題與可用的一鍵修復。 */
+  healthCheck(id: string): Promise<{ issues: HealthIssue[]; checkedAt: number }>;
+  /** 執行一鍵修復(只接受健康檢查目前列出的那一種)。 */
+  healthFix(id: string, fix: HealthFix): Promise<{ note: string }>;
+  addAlias(oldId: string, newId: string): Promise<{ note: string; mergeable: { oldRel: string; newRel: string } | null }>;
+  mergeAliasProfiles(oldId: string): Promise<{ note: string }>;
+  removeAlias(oldId: string, opts?: { keepProfiles?: boolean }): Promise<{ note: string }>;
   findMemoryArchive(names: string[]): Promise<{ path: string; date: string; name: string } | null>;
   /** 把封存的特長與解決問題的流程接回這個節點的側寫;封存裡沒有這兩段時回傳 null。 */
   attachMemoryArchive(agentId: string, archivePath: string): Promise<string | null>;

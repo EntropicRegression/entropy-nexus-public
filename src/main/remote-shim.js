@@ -165,7 +165,7 @@
     moveWorkspace: 'moveWorkspace', renewSession: 'renewSession', getMemoryVault: 'memoryVault',
     // 協作流程刻意不在這裡:流程介面只在主控台那台電腦的桌面畫面提供(App.tsx 依有沒有 flowStart 決定顯示)
     // 長期記憶階段 4(只有完整角色呼叫得到,其他角色伺服器端會拒絕)
-    removeAgentArchived: 'removeArchived', findContinuable: 'findContinuable', findMemoryArchive: 'findMemoryArchive', attachMemoryArchive: 'attachMemoryArchive',
+    removeAgentArchived: 'removeArchived', findContinuable: 'findContinuable', aliasView: 'aliasView', healthCheck: 'healthCheck', healthFix: 'healthFix', addAlias: 'addAlias', mergeAliasProfiles: 'mergeAliasProfiles', removeAlias: 'removeAlias', findMemoryArchive: 'findMemoryArchive', attachMemoryArchive: 'attachMemoryArchive',
   };
   const api = Object.fromEntries(Object.entries(METHODS).map(([name, method]) => [name, (...args) => call(method, ...args)]));
   Object.assign(api, {
@@ -182,6 +182,11 @@
     // 語音模式只在主控台那台電腦的桌面畫面提供(伺服器端也不接受這組呼叫)
     voiceStatus: async () => ({ enabled: false, command: '', defaultCommand: '', model: '', state: 'unsupported', detail: '瀏覽器版不提供語音模式', device: '', log: [], ttsDir: '', ttsModel: '', tts: { state: 'off', detail: '' } }),
     voiceSet: async () => { throw new Error('瀏覽器版不提供語音模式'); },
+    voicePack: async () => ({ supported: false, reason: '瀏覽器版不提供語音套件', root: '', python: '', components: [], freeBytes: null, applied: { asr: false, tts: false }, job: null }),
+    voicePackInstall: async () => { throw new Error('瀏覽器版不提供語音套件'); },
+    voicePackCancel: async () => { throw new Error('瀏覽器版不提供語音套件'); },
+    voicePackApply: async () => { throw new Error('瀏覽器版不提供語音套件'); },
+    voicePackUninstall: async () => { throw new Error('瀏覽器版不提供語音套件'); },
     voiceTranscribe: async () => { throw new Error('瀏覽器版不提供語音模式'); },
     voiceTts: async () => null,
     voiceTtsPower: async () => { throw new Error('瀏覽器版不提供語音模式'); },

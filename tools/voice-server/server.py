@@ -107,6 +107,12 @@ def add_cuda_dlls() -> None:
             if os.path.isdir(d):
                 os.add_dll_directory(d)
                 os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    # 語音套件(#246)裝了語音合成時,PyTorch 自帶的 CUDA 12.1 與 cuDNN 8 也能給 faster-whisper 用;放在最後,上面找到的優先
+    for root in roots:
+        d = os.path.join(root, "torch", "lib")
+        if os.path.isfile(os.path.join(d, "cublas64_12.dll")):
+            os.add_dll_directory(d)
+            os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + d
 
 
 def load_model() -> None:

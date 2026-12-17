@@ -31,8 +31,8 @@ export function OldSessions({ onOpened, onClose }: { onOpened: (agentId: string)
   const [confirm, setConfirm] = useState('');
   // 對話檔已被工具清掉、有存點時,問要不要還原
   // 接回途中要使用者決定的事:從存點還原、重建已被刪掉的獨立工作區、選新的資料夾;每一步都先問,同意後帶上累積的選項重試
-  type Flags = { restoreFromSavepoint?: boolean; rebuildWorktree?: boolean; newCwd?: string };
-  const [ask, setAsk] = useState<{ s: OldSession; flags: Flags; kind: 'restore' | 'worktree' | 'folder'; text: string } | null>(null);
+  type Flags = { restoreFromSavepoint?: boolean | string; rebuildWorktree?: boolean; newCwd?: string };
+  const [ask, setAsk] = useState<{ s: OldSession; flags: Flags; kind: 'restore' | 'worktree' | 'folder'; text: string; savepoint?: string } | null>(null);
   // 分支:新節點有自己的 session,不佔用這個舊 session;只有支援的後台可以用
   const [forking, setForking] = useState('');
   const [caps, setCaps] = useState<Capability[]>([]);
@@ -74,14 +74,14 @@ export function OldSessions({ onOpened, onClose }: { onOpened: (agentId: string)
       const place = needsRelocateOf(msg);
       if (place?.kind === 'worktree') setAsk({ s, flags, kind: 'worktree', text: `「${s.name}」原本的獨立工作區已經被移除了。要在原本的位置用分支 ${place.branch} 重建(分支已被刪掉時從原本的基準分支重開),再用同一個 session 接回嗎?` });
       else if (place?.kind === 'folder') setAsk({ s, flags, kind: 'folder', text: `「${s.name}」原本的工作目錄已經不在了。要選一個新的資料夾,用同一個 session 在那裡接回嗎?對話內容會保留。` });
-      else if (need) setAsk({ s, flags, kind: 'restore', text: `「${s.name}」的對話已經被 ${need.後台} 清除了。存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)}(${(need.大小 / 1024 / 1024).toFixed(1)} MB),要還原並接回嗎?會把對話檔放回原本的位置,不覆蓋任何現有檔案。` });
+      else if (need) setAsk({ s, flags, kind: 'restore', savepoint: need.存點, text: `「${s.name}」的對話已經被 ${need.後台} 清除了。存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)}(${(need.大小 / 1024 / 1024).toFixed(1)} MB)${need.跳過損壞 ? `,較新的 ${need.跳過損壞} 份存點已損壞,改用這份較舊的` : ''},要還原並接回嗎?會把對話檔放回原本的位置,不覆蓋任何現有檔案。` });
       else setError(msg);
       setBusy('');
     }
   };
   const answer = async () => {
     if (!ask) return;
-    if (ask.kind === 'restore') return open(ask.s, { ...ask.flags, restoreFromSavepoint: true });
+    if (ask.kind === 'restore') return open(ask.s, { ...ask.flags, restoreFromSavepoint: ask.savepoint ?? true });
     if (ask.kind === 'worktree') return open(ask.s, { ...ask.flags, rebuildWorktree: true });
     const p = await window.nexus.pickDirectory();
     if (p) return open(ask.s, { ...ask.flags, newCwd: p });

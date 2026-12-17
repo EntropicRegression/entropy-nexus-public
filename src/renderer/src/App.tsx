@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BACKEND_LABEL, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
 } from '../../shared/types';
+import { AliasPanel } from './Alias';
+import { CliSetup } from './CliSetup';
 
 /** 桌面助手職位狀態的說明(設定面板)。 */
 const COMPANION_STATE: Record<CompanionState, string> = {
@@ -16,6 +18,7 @@ import { OldSessions } from './OldSessions';
 import { PersonaEditor } from './PersonaEditor';
 import { RemoteHub } from './Remote';
 import { Review } from './Review';
+import { History } from './History';
 import { TaskPanel } from './Tasks';
 import { FlowApply, FlowDetail } from './Flow';
 import { Dialog, MeetingDialog } from './Dialog';
@@ -58,6 +61,11 @@ export function App() {
   const [agents, setAgents] = useState<Record<string, AgentInfo>>({});
   const [events, setEvents] = useState<NexusEvent[]>([]);
   const [caps, setCaps] = useState<Capability[]>([]);
+  // CLI 安裝精靈(白板 #245):第一次開啟時自動跳出;只在主控台那台電腦的桌面畫面
+  const [cliOpen, setCliOpen] = useState(false);
+  // 遠端的瀏覽器版沒有這組方法
+  const cliAvailable = typeof (window.nexus as { cliSetup?: unknown }).cliSetup === 'function';
+  useEffect(() => { void window.nexus.cliSetup?.().then(v => { if (v.firstRun) setCliOpen(true); }).catch(() => {}); }, []);
   const [autopilot, setAutopilot] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -87,6 +95,8 @@ export function App() {
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
+  // git 歷史視窗(#247):哪個節點的工作目錄
+  const [historyId, setHistoryId] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [showRemote, setShowRemote] = useState(false);
@@ -208,6 +218,7 @@ export function App() {
       if (u.dispatches) setDispatches(u.dispatches);
       if (u.autopilot !== undefined) setAutopilot(u.autopilot);
       if (u.chiefId !== undefined) setChiefId(u.chiefId);
+      if (u.capabilities) setCaps(u.capabilities);
       if (u.companion) setCompanion(u.companion);
       if (u.nodeOrder) setNodeOrder(u.nodeOrder);
       if (u.call !== undefined) setCall(u.call);
@@ -277,7 +288,7 @@ export function App() {
       const k = e.key.toLowerCase();
       if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 'n') { e.preventDefault(); if (fullAccess) setAdding(true); return; }
       if (e.ctrlKey && !e.altKey && !e.shiftKey && k === 'o') { e.preventDefault(); if (fullAccess) setShowOld(true); return; }
-      if (e.key === 'Escape' && !reviewId && !showOld) {
+      if (e.key === 'Escape' && !reviewId && !historyId && !showOld) {
         // 新增節點的面板開著時,Esc 不要關掉底下的對話視窗或會議室(面板要按「取消」關)
         // 套用流程的對話框開著時 Esc 不關(避免打到一半的主題不見),要按「取消」或 ✕
         if (showMore) setShowMore(false); else if (showKeys) setShowKeys(false); else if (flowApply) return; else if (flowOpen) { if (!flowPanelBusy()) setFlowOpen(null); } else if (showDash) setShowDash(false); else if (adding) return; else if (selectedId) setSelectedId(null); else if (roomId) closeRoom(); else if (boardFull) setBoardFull(false);
@@ -305,7 +316,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [agents, roster, selectedId, roomId, reviewId, showOld, showKeys, showMore, showDash, adding, flowApply, flowOpen, boardFull]);
+  }, [agents, roster, selectedId, roomId, reviewId, historyId, showOld, showKeys, showMore, showDash, adding, flowApply, flowOpen, boardFull]);
   const reviewTask = reviewId ? tasks.find(t => t.id === reviewId) ?? null : null;
   // 對話視窗的「變更」按鈕:這個節點最近一個有變更資料的任務
   const latestTask = (agentId: string) => tasks.filter(t => t.agentId === agentId && t.changes).sort((a, b) => b.startedAt - a.startedAt)[0]?.id ?? null;
@@ -317,6 +328,7 @@ export function App() {
   return (
     <ScheduleContext.Provider value={scheduleAvailable ? sched : null}>
     <div className={`shell ${logOn ? '' : 'log-off'} ${portraitOn ? '' : 'portrait-off'}`}>
+      {cliOpen && <CliSetup onClose={() => setCliOpen(false)} />}
       <header className="topbar">
         <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
         <div className="caps">
@@ -447,6 +459,11 @@ ${c.note}` : ''}`}>
             </label>
             {companion.allowed && !companion.serviceReady && <p className="remote-note warn">節點互相呼叫的工具服務沒有在聆聽,桌面助手無法啟用。</p>}
           </>}
+          {cliAvailable && <>
+            <div className="remote-sub">AI CLI 的安裝與登入</div>
+            <p className="remote-note">檢查三家 CLI 有沒有裝好;沒裝的可以一鍵執行官方安裝腳本,再開視窗自己登入。<button className="ghost cli-open" onClick={() => setCliOpen(true)}>開啟安裝精靈</button></p>
+          </>}
+          <AliasPanel />
           {scheduleAvailable && <>
             <div className="remote-sub">排程喚醒({sched.nodesAllowed ? '節點可以自行設定' : '只有你能設定'})</div>
             <p className="remote-note">在頂部的「排程」、節點對話視窗或白板項目詳情設定時間,到時主控台把提示送進節點的佇列(休眠的先喚醒)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。</p>
@@ -490,9 +507,10 @@ ${c.note}` : ''}`}>
         <Board agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} selectedId={selectedId} avatars={avatarsOn} chiefId={chiefId} order={nodeOrder} canReorder={fullAccess} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onHover={setHover} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />
         {boardAvailable && boardFull && <BoardFull ctl={board} agents={list} onClose={() => setBoardFull(false)} onOpenAgent={openAgent} />}
         {hover && agents[hover.id] && <HoverCard agent={agents[hover.id]} usage={usage[agents[hover.id].backend]} x={hover.x} y={hover.y} />}
-        {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} desktop={companion && companion.allowed && companion.nodeId === selected.id ? { active: companion.active } : null} call={call && call.agentId === selected.id ? call : null} />}
+        {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onHistory={typeof window.nexus.gitHistory === 'function' ? () => setHistoryId(selected.id) : undefined} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} desktop={companion && companion.allowed && companion.nodeId === selected.id ? { active: companion.active } : null} call={call && call.agentId === selected.id ? call : null} />}
         {room && !selected && <MeetingDialog key={room.id} meeting={room} agents={agents} ended={roomEnded?.id === room.id} onClose={closeRoom} />}
         {reviewTask && <Review key={reviewTask.id} task={reviewTask} agents={list} onClose={() => setReviewId(null)} />}
+        {historyId && agents[historyId] && <History key={historyId} agent={agents[historyId]} onClose={() => setHistoryId(null)} />}
         {showOld && <OldSessions onOpened={id => { setShowOld(false); setSelectedId(id); }} onClose={() => setShowOld(false)} />}
       </main>
 

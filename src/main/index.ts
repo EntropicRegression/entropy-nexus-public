@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, session, shell } from 'electron';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CreateAgentInput, type ForkAgentInput, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
+import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CliSetupView, type CreateAgentInput, type ForkAgentInput, type HealthFix, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
 import { allowAttachments, attachmentPreview, initAttachments, savePastedImage } from './attachments';
 import { Core } from './core';
+import { CLI_BACKENDS, CLI_SPECS, installedPath, openLoginWindow, refreshPath, runInstall } from './cli-install';
 import { CallVoice, fakeWav } from './call-voice';
 import { avatarDataUrl, handlePortraitRequests, initPortraits, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
 import { FILE_SCHEME, handleFileRequests, initMedia } from './media';
@@ -26,7 +27,8 @@ import { flushHeat } from './vault-sidecar';
 import { removeSecureJson, VOICE_HANDSHAKE_FILE, writeSecureJson } from './voice-handshake';
 import { COMPANION_EVENTS_FILE, COMPANION_FILE, CompanionService, PRESENCE_FILE, processAlive, processInfo, readPresenceFile, watchPresence } from './companion';
 import { QUOTA_PAUSE_PREFIX } from './quota-resume';
-import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
+import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceFields, voiceServerFile, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
+import { initVoicePack, voicePackApply, voicePackCancel, voicePackInstall, voicePackUninstall, voicePackView } from './voice-pack';
 import { atomicWriteJson, buildVaultStats, StatsWriter, STATS_FILE } from './vault-stats';
 import { findWakeUrl, parseWakeUrl, WAKE_PROTOCOL } from './wake';
 import { initSpeechEngines, prepareNotice, speechClip, speechRender, speechSet, speechSettings } from './speech';
@@ -125,14 +127,14 @@ async function handleWake(raw: string): Promise<void> {
         input.rebuildWorktree = true;
         continue;
       }
-      if (need && !input.restoreFromSavepoint) {
+      if (need && input.restoreFromSavepoint !== (need.存點 ?? true)) {
         const ask = await dialog.showMessageBox(win, {
           type: 'question', title: '喚醒節點', message: `「${target.name}」的對話已經被 ${need.後台} 清除了。要從存點還原嗎?`,
-          detail: `存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)},大小 ${(need.大小 / 1024 / 1024).toFixed(1)} MB。會把對話檔放回 ${need.後台} 原本的位置(不覆蓋任何現有檔案),再接回這個節點。`,
+          detail: `存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)},大小 ${(need.大小 / 1024 / 1024).toFixed(1)} MB${need.跳過損壞 ? `(較新的 ${need.跳過損壞} 份存點已損壞,改用這份較舊的)` : ''}。會把對話檔放回 ${need.後台} 原本的位置(不覆蓋任何現有檔案),再接回這個節點。`,
           buttons: ['還原並接回', '取消'], defaultId: 1, cancelId: 1, noLink: true,
         });
         if (ask.response !== 0) return;
-        input.restoreFromSavepoint = true;
+        input.restoreFromSavepoint = need.存點 ?? true;
         continue;
       }
       // 換到別的資料夾要在「開啟舊 session」裡選資料夾,喚醒網址不提供
@@ -194,6 +196,41 @@ function createWindow(): void {
  */
 type Methods = Record<string, (...args: any[]) => unknown>;
 
+// ---- CLI 安裝精靈(白板 #245):只給主控台那台電腦的桌面畫面 ----
+let cliInstalling: Backend | null = null;
+function cliView(c: Core): CliSetupView {
+  return {
+    // 全新安裝才自動跳出:沒看過精靈、面板上還沒有任何節點;假資料模式(測試)不跳
+    firstRun: store?.getSetting('cliSetup:done') !== '1' && c.agentList().length === 0 && process.env.NEXUS_FAKE !== '1',
+    installing: cliInstalling,
+    items: CLI_BACKENDS.map(b => {
+      const cap = c.capabilityOf(b);
+      const spec = CLI_SPECS[b];
+      return { backend: b, label: spec.label, available: !!cap?.available && !cap.simulated, version: cap?.version ?? null, note: cap?.note ?? '', command: spec.command, script: spec.script, docs: spec.docs, loginCommand: spec.login, installNote: spec.note, installedPath: installedPath(b) };
+    }),
+  };
+}
+async function cliInstall(c: Core, backend: unknown): Promise<{ ok: boolean; log: string; view: CliSetupView }> {
+  if (process.platform !== 'win32') throw new Error('目前只支援 Windows。');
+  const b = String(backend ?? '') as Backend;
+  if (!CLI_BACKENDS.includes(b)) throw new Error('不支援的後台。');
+  if (process.env.NEXUS_FAKE === '1') throw new Error('假資料模式不安裝 CLI。');
+  if (cliInstalling) throw new Error('正在安裝另一個 CLI,請等它完成。');
+  cliInstalling = b;
+  try {
+    const r = await runInstall(b);
+    await refreshPath();
+    await c.reprobe([b]);
+    const ok = r.ok && !!c.capabilityOf(b)?.available;
+    const tail = r.log.trim().split(/\r?\n/).slice(-30).join('\n');
+    console.log(`安裝 ${b}:結束碼 ${r.code},${ok ? '成功' : '失敗'}`);
+    const why = `(結束碼 ${r.code ?? '無'}${r.ok && !ok ? ';安裝腳本回報成功,但主控台還找不到這個 CLI。可以重新開啟主控台再檢查一次' : ''})`;
+    return { ok, log: ok ? tail : `${tail}\n\n${why}`.trim(), view: cliView(c) };
+  } finally {
+    cliInstalling = null;
+  }
+}
+
 /** source:這份方法表給誰用(桌面畫面或遠端),送出的指令記下來源,語音播報只念桌面發起的回合。 */
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
@@ -211,6 +248,13 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     scheduleNodes: (on: boolean) => { store?.setSetting('schedule:nodes', on === false ? '0' : '1'); win?.webContents.send('nexus:update', { scheduleNodes: on !== false }); },
     // 桌面助手(docs/桌面助手規格.md):只有主控台那台電腦的桌面畫面能設定
     desktopAssistant: (id: string | null) => c.setDesktopAssistant(typeof id === 'string' && id ? id : null),
+    cliSetup: () => cliView(c),
+    cliInstall: (backend: unknown) => cliInstall(c, backend),
+    cliLogin: (backend: unknown) => { const b = String(backend ?? '') as Backend; if (!CLI_BACKENDS.includes(b)) throw new Error('不支援的後台。'); openLoginWindow(b); },
+    cliRecheck: async () => { await refreshPath(); await c.reprobe(); return cliView(c); },
+    gitHistory: (agentId: string, opts?: { ref?: unknown; skip?: unknown }) => c.gitHistory(String(agentId ?? ''), { ...(typeof opts?.ref === 'string' ? { ref: opts.ref } : {}), ...(Number.isFinite(Number(opts?.skip)) ? { skip: Math.max(0, Number(opts?.skip)) } : {}) }),
+    gitCommit: (agentId: string, hash: string) => c.gitCommit(String(agentId ?? ''), String(hash ?? '')),
+    cliSetupDone: () => { store?.setSetting('cliSetup:done', '1'); },
     companionAllowed: (on: boolean) => c.setCompanionAllowed(on === true),
     } : {}),
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
@@ -221,6 +265,13 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     // 長期記憶階段 4:刪除節點時歸檔、新增節點時接回封存;沒有列在 access.ts 的方法表,所以只有完整角色呼叫得到
     removeArchived: (id: string, mode: string, memoir?: boolean) => c.removeWithArchive(String(id), mode === 'stats' ? 'stats' : 'summary', memoir === true),
     findContinuable: (name: string) => c.continuableByName(String(name ?? '')),
+    // 節點別名(2.0 白板 #243):沒有列在 access.ts 的方法表，只有完整權限呼叫得到，並記進操作紀錄
+    aliasView: () => c.aliasView(),
+    healthCheck: (id: string) => c.healthCheck(String(id ?? '')),
+    healthFix: (id: string, fix: string) => c.healthFix(String(id ?? ''), String(fix ?? '') as HealthFix),
+    addAlias: (oldId: string, newId: string) => c.addAlias(String(oldId ?? ''), String(newId ?? '')),
+    mergeAliasProfiles: (oldId: string) => c.mergeAliasProfiles(String(oldId ?? '')),
+    removeAlias: (oldId: string, opts?: { keepProfiles?: unknown }) => c.removeAlias(String(oldId ?? ''), { keepProfiles: opts?.keepProfiles === true }),
     findMemoryArchive: (names: string[]) => (Array.isArray(names) ? findArchive(vault?.list() ?? [], names.map(String)) : null),
     attachMemoryArchive: (agentId: string, archivePath: string) => {
       const a = c.snapshot().agents.find(x => x.id === agentId);
@@ -381,6 +432,15 @@ function registerIpc(methods: Methods): void {
   ipcMain.handle('nexus:voiceTts', (_e, target: string | { character: string }, text: string, lang?: string) => voiceTts(target, String(text ?? ''), lang === 'en' ? 'en' : 'zh'));
   ipcMain.handle('nexus:voiceCharacters', () => voiceCharacters());
   ipcMain.handle('nexus:voiceTtsPower', (_e, load: boolean) => voiceTtsPower(load === true));
+  // 語音套件一鍵下載(#246):只註冊給桌面畫面;安裝一定要帶 confirmed: true(使用者在畫面上按了確認)
+  ipcMain.handle('nexus:voicePack', () => voicePackView());
+  ipcMain.handle('nexus:voicePackInstall', (_e, id: string, opts: { confirmed?: boolean }) => {
+    if (id !== 'asr' && id !== 'tts') throw new Error('沒有這個元件');
+    return voicePackInstall(id, { confirmed: opts?.confirmed === true });
+  });
+  ipcMain.handle('nexus:voicePackCancel', () => voicePackCancel());
+  ipcMain.handle('nexus:voicePackApply', () => voicePackApply());
+  ipcMain.handle('nexus:voicePackUninstall', (_e, what: string) => voicePackUninstall(what === 'all' ? 'all' : 'tts'));
   ipcMain.handle('nexus:speechRender', (_e, notice, text: string) => speechRender(notice, String(text ?? '')));
   ipcMain.handle('nexus:speechSettings', () => speechSettings());
   ipcMain.handle('nexus:speechSet', (_e, patch) => speechSet(patch && typeof patch === 'object' ? patch : {}));
@@ -918,6 +978,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 交握檔:同一台電腦的其他程式(project hoshimi)共用語音服務;放在本機(不漫遊)的資料夾,獨立資料夾模式放在資料夾裡
     process.env.NEXUS_DATA_DIR ? join(app.getPath('userData'), VOICE_HANDSHAKE_FILE)
       : join(process.env.LOCALAPPDATA || app.getPath('userData'), ...(process.env.LOCALAPPDATA ? ['entropy-nexus'] : []), VOICE_HANDSHAKE_FILE));
+    initVoicePack(() => voiceServerFile('voice-pack.lock.json'), {
+      settings: voiceFields,
+      set: patch => voiceSet(patch),
+      stop: () => stopVoice(),
+    });
     // 播報用哪個角色的聲音:節點自己的角色;沒有角色的節點(以及不屬於節點的通知,例如每日預算)改用總管的角色
     // 英文播報時兩個都會試(節點的英文聲音 → 總管的英文聲音),見 speech.ts 的 speechCharacters
     initSpeechEngines(store, id => {

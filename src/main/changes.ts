@@ -56,9 +56,10 @@ export async function summarizeTrees(cwd: string, base: string, end: string): Pr
 /** 兩張快照之間的完整差異,依檔案切開。 */
 export async function diffTrees(cwd: string, base: string, end: string): Promise<ChangeSet> {
   const [status, numstat, patch] = await Promise.all([
-    git(cwd, ['diff', '--name-status', base, end]),
-    git(cwd, ['diff', '--numstat', base, end]),
-    git(cwd, ['diff', '--no-color', '--no-ext-diff', '-U3', base, end]),
+    // 不偵測改名:改名會拆成刪除加新增,三份輸出的路徑才對得起來(偵測改名時 name-status 是「舊\t新」,對不到 numstat 與 patch)
+    git(cwd, ['diff', '--name-status', '--no-renames', base, end]),
+    git(cwd, ['diff', '--numstat', '--no-renames', base, end]),
+    git(cwd, ['diff', '--no-color', '--no-ext-diff', '--no-renames', '-U3', base, end]),
   ]);
   const files = new Map<string, ChangedFile>();
   for (const line of status.out.split('\n')) {

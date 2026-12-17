@@ -128,3 +128,20 @@ export function resetHeat(vaultDir: string, io?: SidecarIo): void {
   states.delete(vaultDir);
   if (io) stateOf(vaultDir).io = io;
 }
+
+/**
+ * 把 renameHeatKeys 合進 to 的熱度拆回 from(撤銷側寫合併時用):from 放回當時移過去的那一筆,
+ * to 扣掉同樣的召回次數(最少 0;最後召回維持 to 現在的值)。
+ */
+export function splitHeatKey(vaultDir: string, from: string, to: string, moved: HeatEntry): void {
+  if (from === to) return;
+  const s = stateOf(vaultDir);
+  s.data[from] = { ...moved };
+  const b = s.data[to];
+  if (b) {
+    const left = Math.max(0, b.召回次數 - moved.召回次數);
+    if (left > 0) s.data[to] = { ...b, 召回次數: left }; else delete s.data[to];
+  }
+  s.dirty = true;
+  flushState(vaultDir, s);
+}

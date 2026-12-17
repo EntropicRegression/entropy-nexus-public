@@ -9,6 +9,7 @@ import { AgyAllowEditor } from './AgyAllow';
 import { ForkPanel } from './Fork';
 import { MovePanel } from './Move';
 import { RenewPanel } from './Renew';
+import { HealthPanel } from './Health';
 import { MicButton } from './Voice';
 import { accumulatedChars, shouldOfferDraft } from '../../shared/memory-draft';
 import { resetLabel } from '../../shared/reset-label';
@@ -94,7 +95,7 @@ function saveDraft(id: string, d: Draft): void {
 }
 
 /** 對話視窗:左側立繪,右側對話紀錄、工具活動、授權選項與輸入欄。 */
-export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onClose, onOpen, isChief = false, desktop = null, call = null }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean; desktop?: { active: boolean } | null; call?: CallView | null }) {
+export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHistory, onClose, onOpen, isChief = false, desktop = null, call = null }: { agent: AgentInfo; cap?: Capability; parentName: string; reviewTaskId: string | null; onReview: (taskId: string) => void; onHistory?: () => void; onClose: () => void; onOpen?: (agentId: string) => void; isChief?: boolean; desktop?: { active: boolean } | null; call?: CallView | null }) {
   const [hanging, setHanging] = useState(false);
   const forceHangup = async (): Promise<void> => {
     if (!call || hanging) return;
@@ -338,6 +339,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
           <span className="spacer" />
           <span className="state">{STATE_LABEL[a.state]}</span>
           {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
+          {onHistory && !isSub && <button className="ghost" onClick={onHistory} title="看這個節點工作目錄的 git 提交歷史(只讀)">歷史</button>}
           {!isSub && <ScheduleButton opts={{ agentId: a.id }} className="ghost need-full" />}
           {!isSub && <button className={`ghost need-full ${editing ? 'on' : ''}`} onClick={openSettings} title="修改名稱、角色或模型">設定</button>}
           {!isSub && <span className="need-full" title={forkWhy || '從目前的對話分支出新節點,之後兩邊各自發展'}><button className={`ghost ${forking ? 'on' : ''}`} disabled={forkWhy !== ''} onClick={() => setForking(v => !v)}>分支對話</button></span>}
@@ -421,6 +423,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onCl
             onCancel={() => setForking(false)} onDone={n => { setForking(false); onOpen?.(n.id); }} />
         )}
         {editing && <MovePanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
+        {editing && <HealthPanel agent={a} busy={busy} />}
         {editing && <RenewPanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
         {editing && a.backend === 'antigravity' && <AgyAllowEditor />}
         {editing && form.character && <PersonaEditor character={form.character} />}

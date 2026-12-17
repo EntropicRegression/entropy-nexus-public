@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { BACKEND_LABEL, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
+import { BACKEND_LABEL, NEEDS_KEEP_PROFILES, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
 import { summarizeForSpeech } from '../shared/speech-summary';
 import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData, type SpendRow } from '../shared/dashboard';
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
 import type {
-  DispatchEntry, LinkInfo, TaskFrom,
-  AdapterEvent, AgentInfo, AgentState, ApprovalDecision, Backend, BackendUsage, Capability, ChangeSet, ContinuableNode, CreateAgentInput, ForkAgentInput, MoveResult, MoveTarget, NexusEvent, OldSession, OpenOldSessionInput, PermissionMode, QueuedPrompt, RevertResult, ReviewComment, Snapshot, TaskInfo, TaskStatus, TaskVerdict, Update, WorktreeInfo, WorktreeStatus,
+  DispatchEntry, LinkInfo, TaskFrom, GitCommitDetail, GitHistoryView,
+  AdapterEvent, AgentInfo, AgentState, ApprovalDecision, Backend, BackendUsage, AliasView, HealthFix, HealthIssue, Capability, ChangeSet, ContinuableNode, CreateAgentInput, ForkAgentInput, MoveResult, MoveTarget, NexusEvent, OldSession, OpenOldSessionInput, PermissionMode, QueuedPrompt, RevertResult, ReviewComment, Snapshot, TaskInfo, TaskStatus, TaskVerdict, Update, WorktreeInfo, WorktreeStatus,
 } from '../shared/types';
 import type { Adapter, AdapterSession, StartOptions } from './adapters/adapter';
 import { AntigravityAdapter } from './adapters/antigravity';
@@ -32,9 +32,13 @@ import { chiefStatsSection, computeNodeStats, isWorkTask, rosterDiff, strengthsL
 import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
-import { addFrontMatterField, nodeProfilePath } from './memory-write';
+import { addFrontMatterField, nodeProfilePath, profileNodeId } from './memory-write';
+import { mergeProfiles, undoMerge, type MergeRecord } from './alias-merge';
+import { heatOf, renameHeatKeys, splitHeatKey } from './vault-sidecar';
+import { diagnose, FIX_LABEL, StuckTracker } from './health';
+import { countAgyConversationMedia, stripAgyConversationMedia } from './agy-media';
 import { HANDOFF_PROMPT, handoffNotice, writeHandoff } from './handoff';
-import { cleanStaleSavepointTemps, createSavepoint, defaultSessionRoots, savepointNote, restoreSavepoint, savepointSummaries, sessionIndex, sessionMainExists, type SavepointResult, type SessionRoots } from './session-savepoint';
+import { cleanStaleSavepointTemps, createSavepoint, defaultSessionRoots, savepointNote, restoreSavepoint, savepointSummaries, sessionIndex, sessionMainExists, verifySavepoint, SAVEPOINT_MANIFEST, type SavepointResult, type SessionRoots } from './session-savepoint';
 import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
 import { isDraftRequest, isMemoirRequest, waitForMemoir, type PromptOrigin } from './memoir';
 import type { Store } from './store';
@@ -50,6 +54,7 @@ import { settleSpend, type SpendMetrics, type SpendReport } from './spend';
 import { mergeReportTexts } from './report-text';
 import { gitCommitsAhead, gitHead, readNodeStrengths, type MemoryCaller, type MemoryToolsDeps } from './memory-tools';
 import { normalizeOrder } from '../shared/node-order';
+import { attribute, branchOnly, commitDetail, currentBranch, listBranches, readLog, repoTop, resolveCommit, type AttributionInput } from './git-history';
 import type { ScheduleItem } from '../shared/schedule';
 import type { FireResult } from './schedule';
 import { FAILED_USED, holdResetAt, isQuotaError, liveUsed, QUOTA_PAUSE_PREFIX, QuotaResume, resetFromMessage, RESUME_TEXT, resumable, waitText, type QuotaHold } from './quota-resume';
@@ -224,6 +229,8 @@ export class Core {
   private forks = new Map<string, string>();
   /** 正在拍快照、還沒真正送出第一句的節點;算進同時執行數,也不會被佇列重複送出。 */
   private starting = new Set<string>();
+  /** 每個節點最近連續失敗在同一個錯誤的紀錄(健康檢查,白板 #244)。 */
+  private stuck = new StuckTracker();
   private pumpScheduled = false;
   /** 使用者調整過的每日預算(佔每週額度的百分比);沒有調整過的後台用預設值。存在設定的 dailyBudget。 */
   private budgets = new Map<Backend, number>();
@@ -246,6 +253,19 @@ export class Core {
       this.adapters = { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), antigravity: new FakeAdapter('antigravity') };
     }
   }
+
+  /** 重新探測一家後台(剛安裝好 CLI 時,白板 #245),推送給畫面。 */
+  async reprobe(backends: Backend[] = Object.keys(this.adapters) as Backend[]): Promise<Capability[]> {
+    for (const b of backends) {
+      const adapter = this.adapters[b];
+      if (!adapter) continue;
+      try { this.capabilities.set(b, await adapter.probe()); } catch (e) { console.error('重新探測失敗', b, e); }
+    }
+    const caps = [...this.capabilities.values()];
+    this.broadcast({ capabilities: caps });
+    return caps;
+  }
+  capabilityOf(b: Backend): Capability | undefined { return this.capabilities.get(b); }
 
   async init(): Promise<void> {
     for (const adapter of Object.values(this.adapters)) {
@@ -651,6 +671,8 @@ export class Core {
     if (!cap?.available) throw new Error(cap?.note ?? '這個後台目前無法使用');
     const removed = input.agentId ? this.store.loadRemovedAgents().find(r => r.agent.id === input.agentId && r.agent.sessionId === input.sessionId) : undefined;
     if (!removed && !existsSync(input.cwd)) throw new Error('原本的工作目錄已經不存在,無法接回這個 session。');
+    const merged = removed ? this.aliasedTo(removed.agent.id) : null;
+    if (merged) throw new Error(`這個節點已經用別名併進「${this.knownNodes().get(merged)?.name ?? '其他節點'}」;要接回請先到設定的「節點別名」撤銷別名。`);
     if (removed) {
       const a = removed.agent;
       // 先判斷對話檔:已被工具清掉時,有這段對話的存點就先問再還原(第一次回 NEEDS_RESTORE,使用者同意後帶 restoreFromSavepoint 重試);
@@ -658,10 +680,13 @@ export class Core {
       let restoreFrom: string | null = null;
       if (!cap.simulated && !sessionMainExists(a.backend, input.sessionId, this.sessionRoots)) {
         const vault = this.vault;
-        // 統計檔的「還原對象」(vault-stats.ts)照這裡的挑法標示;白板 #244 加上損壞檢查時，這裡要排除損壞的，兩邊一起改
-        const sp = vault ? savepointSummaries(vault.dir, a.id).find(s => s.sessionId === input.sessionId && s.backend === a.backend) : undefined;
-        if (!vault || !sp) throw new Error(`這段對話已經被 ${BACKEND_LABEL[a.backend]} 清除了,也沒有可以還原的存點,無法接回。`);
-        if (!input.restoreFromSavepoint) throw new Error(`${NEEDS_RESTORE}${JSON.stringify({ 時間: sp.time, 大小: sp.size, 後台: BACKEND_LABEL[a.backend] })}`);
+        // 統計檔的「還原對象」(vault-stats.ts)照這裡的挑法標示:新到舊第一份沒損壞的(白板 #244:最新的壞了就改用較舊的)
+        const pick = vault ? await this.pickSavepoint(vault.dir, a.id, a.backend, input.sessionId) : null;
+        const sp = pick?.sp;
+        if (pick?.locked) throw new Error('這段對話的最新存點暫時讀不到(可能被同步或防毒軟體鎖住);為了不誤用較舊的存點,請稍後再試。');
+        if (!vault || !sp) throw new Error(`這段對話已經被 ${BACKEND_LABEL[a.backend]} 清除了,${pick?.damaged ? `存點也都損壞了(${pick.damaged} 份,檢查碼不符)` : '也沒有可以還原的存點'},無法接回。`);
+        const agreed = input.restoreFromSavepoint;
+        if (!agreed || (typeof agreed === 'string' && agreed !== sp.path)) throw new Error(`${NEEDS_RESTORE}${JSON.stringify({ 時間: sp.time, 大小: sp.size, 後台: BACKEND_LABEL[a.backend], 存點: sp.path, ...(pick.damaged ? { 跳過損壞: pick.damaged } : {}) })}`);
         restoreFrom = sp.path;
       }
       // 工作目錄已不在(docs/工作區轉移規劃.md W2):先問再做。獨立工作區在原位置重建;其他節點改在使用者選的新資料夾接回
@@ -696,7 +721,11 @@ export class Core {
       if (restoreFrom && this.vault) {
         const r = await restoreSavepoint(this.vault.dir, restoreFrom, this.sessionRoots);
         this.sessionIdx.delete(a.backend);
-        if (!r.ok) throw new Error(`從存點還原失敗:${r.reason}`);
+        if (!r.ok) {
+          // 問過之後才壞掉的(很少見):記下來,下次改用較舊的
+          if ('damaged' in r && r.damaged) { this.markDamaged(this.vault.dir, restoreFrom, true); this.onStatsDirty?.(); }
+          throw new Error(`從存點還原失敗:${r.reason}`);
+        }
       }
       a.name = input.name.trim() || a.name;
       a.simulated = this.isSimulated(a.backend);
@@ -768,6 +797,7 @@ export class Core {
     if (a.terminal) throw new Error('節點在終端機模式,請先回到主控台模式。');
     if (BUSY.has(a.state) || this.starting.has(id) || a.pendingApproval || a.pendingQuestion) throw new Error('節點正在執行或等待回應,請等它停下來再轉移。');
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) throw new Error('這個節點正在轉移或終止中。');
+    if (this.fixing.has(id)) throw new Error('這個節點正在修復,請稍後再試。');
     const flow = this.flowHolding?.(id);
     if (flow) throw new Error(`協作流程「${flow}」正在使用這個節點,流程結束後才能轉移。`);
     if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) throw new Error('節點正在開會,會議結束後才能轉移。');
@@ -924,11 +954,12 @@ export class Core {
    * handoff 為 true(預設)時先請節點寫交接摘要、存進記憶庫(nodes/交接/…),寫不出來就不換(可以取消勾選直接換);
    * 摘要會帶進新對話的第一則訊息。經歷的舊段結束原因是「換對話」並記下交接摘要的路徑;新的一段在新 session 開始時記下。
    */
-  async renewSession(id: string, opts: { handoff?: boolean } = {}): Promise<{ agent: AgentInfo; note: string; handoff: string | null }> {
+  async renewSession(id: string, opts: { handoff?: boolean; viaFix?: boolean } = {}): Promise<{ agent: AgentInfo; note: string; handoff: string | null }> {
     const a = this.agents.get(id);
     if (!a || a.parentId) throw new Error('找不到這個節點(子代理不能換新對話)。');
     if (!a.sessionId) throw new Error('這個節點還沒有對話，不需要換新對話。');
-    if (this.renewing.has(id) || this.moving.has(id) || this.removing.has(id) || this.terminating.has(id)) throw new Error('這個節點正在進行其他操作，請稍後再試。');
+    if (this.renewing.has(id) || this.moving.has(id) || this.removing.has(id) || this.terminating.has(id) || (this.fixing.has(id) && !opts.viaFix)) throw new Error('這個節點正在進行其他操作，請稍後再試。');
+    if (a.terminal) throw new Error('節點正在終端機模式,請先關閉終端機再換新對話。');
     const flow = this.flowHolding?.(id);
     if (flow) throw new Error(`協作流程「${flow}」正在使用這個節點，流程結束後再換新對話。`);
     const idle = () => !BUSY.has(a.state) && !this.starting.has(id) && !a.pendingApproval && !a.pendingQuestion && !a.queued.length;
@@ -958,6 +989,7 @@ export class Core {
       a.sessionId = null;
       this.store.updateAgent(a);
       this.store.closeSegment(id, '換對話', Date.now(), rel);
+      this.stuck.forget(id);
       if (rel) this.store.setSetting(`handoff:${id}`, rel);
       const note = `已換新的對話，節點 ID 不變(舊對話 session ${old})。`
         + (rel ? `交接摘要已存進記憶庫 ${rel},會帶進新對話的第一則訊息。` : '沒有寫交接摘要，新對話不會知道之前的內容。');
@@ -974,9 +1006,157 @@ export class Core {
     }
   }
 
+  // ---- 節點健康檢查與一鍵修復(白板 #244,docs/2.0規劃.md 第 6 項) ----
+
+  /** 記下回合的錯誤;剛好達到「卡住」時在對話裡提示一次(不自動修)。 */
+  private watchHealth(agent: AgentInfo, e: AdapterEvent): void {
+    if (e.type === 'error') { this.stuck.error(agent.id, e.message); return; }
+    if (e.type !== 'state') return;
+    // 行程在回合中途整個結束(lost)也算一次失敗:CLI 每次一送指令就崩潰是最典型的卡死;沒有回合在跑時的 lost(閒置時斷線)不算
+    const failed = e.state === 'error' || (e.state === 'lost' && this.current.has(agent.id));
+    if (!failed) return;
+    if (!this.stuck.failed(agent.id, e.detail ?? '', Date.now(), agent.sessionId)) return;
+    const id = agent.id;
+    // 等這個事件處理完再寫提示(不在 onAdapterEvent 裡面遞迴)
+    queueMicrotask(() => {
+      const s = this.stuck.stuck(id);
+      if (!s || !this.agents.has(id)) return;
+      this.onAdapterEvent(id, { type: 'note', text: `健康檢查:這個節點已經連續 ${s.count} 個回合失敗在同一個錯誤上。可以到節點設定的「健康檢查」看原因與一鍵修復。` });
+      this.broadcast({ agent: { ...this.agents.get(id)! } });
+    });
+  }
+
+  /** 健康檢查:列出節點目前的問題與可用的一鍵修復(只讀)。 */
+  async healthCheck(id: string): Promise<{ issues: HealthIssue[]; checkedAt: number }> {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) throw new Error('找不到這個節點。');
+    const simulated = this.capabilities.get(a.backend)?.simulated !== false;
+    const cwdExists = existsSync(a.cwd);
+    const fileOk = a.sessionId && !simulated ? sessionMainExists(a.backend, a.sessionId, this.sessionRoots) : null;
+    let restorable = false, damaged = 0, savepointLocked = false;
+    if (fileOk === false && this.vault && a.sessionId) {
+      const p = await this.pickSavepoint(this.vault.dir, a.id, a.backend, a.sessionId);
+      restorable = !!p.sp; damaged = p.damaged; savepointLocked = p.locked;
+    }
+    // 卡住紀錄只算目前這段對話的(換新對話、接回別的對話之後就不算)
+    const st = this.stuck.stuck(id);
+    const stuck = st && st.sessionId === a.sessionId ? st : null;
+    // 內嵌媒體:adapter 會先自動移除一次,之後歷史裡常常已經沒有可移除的;先唯讀數一下,沒有就改建議換新對話
+    let mediaRemovable = false;
+    if (stuck?.kind === 'media' && a.backend === 'antigravity' && a.sessionId && !simulated) {
+      try { mediaRemovable = countAgyConversationMedia(this.sessionRoots.agy, a.sessionId) > 0; } catch { mediaRemovable = false; }
+    }
+    const issues = diagnose({
+      backend: a.backend, simulated, sessionId: a.sessionId, cwd: a.cwd, cwdExists, sessionFileExists: fileOk,
+      restorable, damagedSavepoints: damaged, savepointLocked, worktreeRebuildable: !cwdExists && !!a.worktree && canRebuildWorktree(a.worktree),
+      stuck, mediaRemovable,
+    });
+    return { issues, checkedAt: Date.now() };
+  }
+
+  private fixing = new Set<string>();
+  /**
+   * 一鍵修復:只執行健康檢查目前真的列出的那一種。修復前一律備份或不動原檔:
+   * 重建工作區不覆蓋任何東西;從存點還原不覆蓋現有檔案;換新對話保留舊對話檔;移除內嵌媒體先把對話檔備份到工具資料夾的 conversations-backup/;重新啟動不動檔案。
+   */
+  async healthFix(id: string, fix: HealthFix): Promise<{ note: string }> {
+    const a = this.agents.get(id);
+    if (!a || a.parentId) throw new Error('找不到這個節點。');
+    // 鎖要在任何 await 之前拿到(桌面與手機同時按也只會有一個在修)
+    const blocked = () => {
+      if (this.agents.get(id) !== a) return '這個節點已經不在了。';
+      if (this.renewing.has(id) || this.moving.has(id) || this.removing.has(id) || this.terminating.has(id)) return '這個節點正在進行其他操作,請稍後再試。';
+      if (a.terminal) return '節點正在終端機模式,請先關閉終端機再修復(不能讓兩個程式同時寫同一段對話)。';
+      if (BUSY.has(a.state) || this.starting.has(id) || a.pendingApproval || a.pendingQuestion || a.queued.length) return '節點正在執行或有排隊的指令,等它停下來再修復。';
+      return null;
+    };
+    if (this.fixing.has(id)) throw new Error('這個節點正在修復中,請稍候。');
+    const pre = blocked();
+    if (pre) throw new Error(pre);
+    this.fixing.add(id);
+    let stopped = false;
+    const wasAwake = this.sessions.has(id);
+    try {
+      const { issues } = await this.healthCheck(id);
+      if (!issues.some(i => i.fix === fix)) throw new Error(`健康檢查目前沒有需要「${FIX_LABEL[fix] ?? fix}」的問題(可能已經好了),請重新檢查。`);
+      const again = blocked();
+      if (again) throw new Error(again);
+      if (fix === 'renew') {
+        const r = await this.renewSession(id, { handoff: false, viaFix: true });
+        this.stuck.forget(id);
+        return { note: r.note };
+      }
+      // 會失敗的檢查都放在停下行程之前
+      let picked: SavepointSummary | null = null, skipped = 0;
+      if (fix === 'rebuild-worktree' && !a.worktree) throw new Error('這個節點沒有獨立工作區。');
+      if (fix === 'restore-savepoint') {
+        if (!this.vault || !a.sessionId) throw new Error('沒有記憶庫或對話,無法還原。');
+        const p = await this.pickSavepoint(this.vault.dir, a.id, a.backend, a.sessionId);
+        if (!p.sp) throw new Error(p.locked ? '最新的存點暫時讀不到(可能被同步或防毒軟體鎖住),請稍後再試。' : '沒有可以還原的存點了。');
+        picked = p.sp; skipped = p.damaged;
+      }
+      if (fix === 'strip-media') {
+        if (a.backend !== 'antigravity' || !a.sessionId) throw new Error('只有 Antigravity 的對話可以移除內嵌媒體。');
+        if (!(countAgyConversationMedia(this.sessionRoots.agy, a.sessionId) > 0)) throw new Error('對話歷史裡找不到可以移除的音訊或影片;請改用「換新對話」。');
+      }
+      if (wasAwake) {
+        await this.stopSession(id);
+        stopped = true;
+        // 修復期間沒有行程:標成忙碌,送來的指令會排隊或說明,不會被默默丟掉
+        this.onAdapterEvent(id, { type: 'state', state: 'planning', detail: '修復中' });
+      }
+      let note = '';
+      if (fix === 'rebuild-worktree') {
+        const r = await rebuildWorktree(a.worktree!);
+        if (this.agents.get(id) !== a) throw new Error('節點在修復時被終止了。');
+        a.worktree = r.info;
+        if (!existsSync(a.cwd)) { const from = a.cwd; a.cwd = r.info.path; this.cwdNotices.set(a.id, { from, to: a.cwd }); }
+        this.store.updateAgentPlace(a);
+        note = ['已在原位置重建獨立工作區。', r.note, r.setup].filter(Boolean).join('\n');
+      } else if (fix === 'restore-savepoint') {
+        const r = await restoreSavepoint(this.vault!.dir, picked!.path, this.sessionRoots);
+        this.sessionIdx.delete(a.backend);
+        if (!r.ok) {
+          if ('damaged' in r && r.damaged) { this.markDamaged(this.vault!.dir, picked!.path, true); this.onStatsDirty?.(); }
+          throw new Error(`從存點還原失敗:${r.reason}`);
+        }
+        note = `已從 ${picked!.time} 的存點放回對話檔(放回 ${r.restored} 個、已存在而保留 ${r.kept} 個,沒有覆蓋任何檔案)${skipped ? `;較新的 ${skipped} 份存點損壞,已略過` : ''}。`;
+      } else if (fix === 'strip-media') {
+        const r = stripAgyConversationMedia(this.sessionRoots.agy, a.sessionId!);
+        if (!r.removed) throw new Error('對話歷史裡找不到可以移除的音訊或影片;請改用「換新對話」。');
+        note = `已移除歷史中 ${r.removed} 個內嵌的音訊或影片(共 ${(r.bytes / 1048576).toFixed(1)} MB),原本的對話檔備份在 ${r.backupDir}。`;
+      } else if (fix === 'restart') {
+        note = '已重新啟動這個節點的行程(用同一段對話續接)。';
+      } else throw new Error('不支援的修復方式。');
+      this.stuck.forget(id);
+      this.onAdapterEvent(id, { type: 'note', text: `健康檢查:${note}` });
+      // 原本醒著的(或重新啟動)就接著啟動;休眠中的保持休眠,下次喚醒時生效
+      if ((wasAwake || fix === 'restart') && this.agents.get(id) === a && !this.sessions.has(id)) {
+        this.onAdapterEvent(id, { type: 'state', state: 'planning', detail: '續接中' });
+        this.startSession(a);
+        stopped = false;
+      } else this.broadcast({ agent: { ...a } });
+      return { note };
+    } catch (e) {
+      // 已經停下行程卻修失敗:用原本的對話重新啟動(不留下「看起來醒著、其實沒有行程」的節點)
+      if (stopped && this.agents.get(id) === a && !this.sessions.has(id)) {
+        this.onAdapterEvent(id, { type: 'note', text: `健康檢查:修復沒有完成(${String((e as Error)?.message ?? e).slice(0, 200)}),已用原本的對話重新啟動。` });
+        this.onAdapterEvent(id, { type: 'state', state: 'planning', detail: '續接中' });
+        this.startSession(a);
+      }
+      throw e;
+    } finally {
+      this.fixing.delete(id);
+      this.schedulePump();
+    }
+  }
+
+  /** 這個 ID 已經用別名併進別的節點(白板 #243):回傳最後指向的 ID;沒有別名是 null。舊 ID 不能再回到面板上(延續、接回、喚醒都擋)。 */
+  private aliasedTo(id: string): string | null { return this.store.loadAliases()[id] ?? null; }
+
   /** 可以延續的已終止節點(白板 #240):依 ID 找;已在面板上的不算。 */
   private continuable(id: string): AgentInfo | null {
-    if (this.agents.has(id)) return null;
+    if (this.agents.has(id) || this.aliasedTo(id)) return null;
     return this.store.loadRemovedAgents().find(r => r.agent.id === id)?.agent ?? null;
   }
 
@@ -984,8 +1164,9 @@ export class Core {
   continuableByName(name: string): ContinuableNode[] {
     const key = name.trim().toLowerCase();
     if (!key) return [];
+    const aliases = this.store.loadAliases();
     return this.store.loadRemovedAgents()
-      .filter(r => !r.agent.parentId && !this.agents.has(r.agent.id) && r.agent.name.trim().toLowerCase() === key)
+      .filter(r => !r.agent.parentId && !this.agents.has(r.agent.id) && !(r.agent.id in aliases) && r.agent.name.trim().toLowerCase() === key)
       .map(r => ({ id: r.agent.id, name: r.agent.name, backend: r.agent.backend, removedAt: r.removedAt }));
   }
 
@@ -999,6 +1180,7 @@ export class Core {
     // 已經在刪除流程中(例如連點兩次):不重跑一次
     if (this.removing.has(id)) return { archive: null, note: '這個節點已經在刪除中。' };
     if (this.moving.has(id)) throw new Error('這個節點正在轉移工作區,轉移完成後再終止。');
+    if (this.fixing.has(id)) throw new Error('這個節點正在修復,修復完成後再終止。');
     this.removing.add(id);
     try {
       // 先寫回憶錄(使用者選了才寫),再寫工作總結:兩份都要節點本人有空才寫得出來,回憶錄等完節點才會回到待命
@@ -1129,12 +1311,14 @@ export class Core {
     // 否則 CLI 會在複製途中又續接同一個 session 寫檔,節點刪掉後留下孤兒行程
     if (this.terminating.has(id)) return null;
     if (this.moving.has(id)) throw new Error('這個節點正在轉移工作區,轉移完成後再終止。');
+    if (this.fixing.has(id)) throw new Error('這個節點正在修復,修復完成後再終止。');
     this.terminating.add(id);
     try { return await this.terminate(id); } finally { this.terminating.delete(id); }
   }
 
   private async terminate(id: string): Promise<SavepointResult | null> {
     // 終止節點時排隊的指令一併丟棄;先清掉,停止 session 的期間才不會又被送出
+    this.stuck.forget(id);
     const doomed = this.agents.get(id);
     if (doomed && (doomed.queued.length || doomed.queuePaused)) { doomed.queued = []; doomed.queuePaused = null; this.store.updateQueue(doomed); }
     this.dropSubsOf(id);
@@ -1185,9 +1369,9 @@ export class Core {
     if (fromQueue) { source = fromQueue.source ?? 'desktop'; from = fromQueue.from; }
     else if (origin === 'autopilot') source = 'autopilot';
     // 轉移工作區途中:佇列送出的放回佇列,其他直接說明(不會在舊資料夾開一個馬上被中斷的回合,也不會默默丟掉)
-    if (this.moving.has(id)) {
+    if (this.moving.has(id) || this.fixing.has(id)) {
       if (fromQueue && agent) { this.requeue(agent, fromQueue); return; }
-      throw new Error('這個節點正在轉移工作區,請稍候再送。');
+      throw new Error(this.fixing.has(id) ? '這個節點正在修復,請稍候再送。' : '這個節點正在轉移工作區,請稍候再送。');
     }
     if (!agent || !session) { if (fromQueue && agent) this.requeue(agent, fromQueue); return; }
     // 通話預約:總管被手機通話預約時,不是那通電話送的一律不進這個 session(放在插話判斷之前,通話的回合不能被插話)
@@ -1570,6 +1754,7 @@ ${text}
     if (a.pendingApproval || a.pendingQuestion) return '在等使用者授權或回答';
     if (a.queued.length) return '還有排隊中的指令';
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.fixing.has(id)) return '正在修復';
     if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
     if (this.flowHolding?.(id)) return '協作流程正在使用';
     if (this.calls.heldBy(id)) return this.calls.heldBy(id)!.startsWith('ring:') ? '正在準備接手機來電' : '正在通話';
@@ -1585,6 +1770,7 @@ ${text}
     if (!a) return '找不到這個節點';
     if (a.terminal) return '在終端機模式';
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.fixing.has(id)) return '正在修復';
     if (this.flowHolding?.(id)) return '協作流程正在使用';
     if (this.meetingViews.some(m => m.hostId === id || m.participants.some(p => p.id === id))) return '正在開會';
     if (this.starting.has(id)) return '上一句指令正在送出';
@@ -1629,6 +1815,7 @@ ${text}
     const a = this.agents.get(id);
     if (!a || a.parentId) return '找不到這個節點';
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) return '正在轉移或終止';
+    if (this.fixing.has(id)) return '正在修復';
     return null;
   }
 
@@ -1748,7 +1935,7 @@ ${text}
 
   async wake(id: string): Promise<void> {
     const agent = this.agents.get(id);
-    if (!agent || agent.parentId || this.terminating.has(id) || this.moving.has(id)) return;
+    if (!agent || agent.parentId || this.terminating.has(id) || this.moving.has(id) || this.fixing.has(id)) return;
     if (this.sessions.has(id)) {
       // 行程還在就不必喚醒;失聯的先清掉舊 session 再重新啟動
       if (agent.state !== 'lost') return;
@@ -1966,6 +2153,7 @@ ${text}
       else this.finishSub(agentId, e.subId, e.failed === true);
     }
     this.lastEvent.set(agentId, Date.now());
+    if (!agent.parentId) this.watchHealth(agent, e);
     const event = this.store.appendEvent(agentId, e);
     switch (e.type) {
       case 'state':
@@ -2298,7 +2486,103 @@ ${text}
       rebuildable: id => canRebuildWorktree(removedAgents.find(a => a.id === id)?.worktree),
       segments: (() => { const all = this.store.loadSegments(); return (id: string) => all.get(id) ?? []; })(),
       projectIdOf: cwd => this.projectIdSync(cwd),
+      aliases: this.store.loadAliases(),
     };
+  }
+
+  // ---- 節點別名(2.0 白板 #243,docs/2.0規劃.md 第 5 項):舊檔不改寫，由別名表把舊 ID 摺進現在的 ID;撤銷就是刪掉別名 ----
+
+  /** 主控台知道的所有節點(面板上的、已終止的、只剩封存檔的),給別名面板選。 */
+  private knownNodes(): Map<string, { id: string; name: string; status: '線上' | '休眠' | '封存' }> {
+    const out = new Map<string, { id: string; name: string; status: '線上' | '休眠' | '封存' }>();
+    for (const a of this.agents.values()) if (!a.parentId) out.set(a.id, { id: a.id, name: a.name, status: a.state === 'sleeping' ? '休眠' : '線上' });
+    for (const r of this.store.loadRemovedAgents()) if (!r.agent.parentId && !out.has(r.agent.id)) out.set(r.agent.id, { id: r.agent.id, name: r.agent.name, status: '封存' });
+    if (this.vault) for (const a of readArchives(this.vault.dir, this.vault.list())) if (!out.has(a.nodeId)) out.set(a.nodeId, { id: a.nodeId, name: a.name, status: '封存' });
+    return out;
+  }
+
+  /** 別名面板:現有的別名與可以選的節點。 */
+  aliasView(): AliasView {
+    const known = this.knownNodes();
+    const nameOf = (id: string) => known.get(id)?.name ?? '(不明)';
+    return {
+      aliases: this.store.aliasRows().map(r => ({ oldId: r.oldId, oldName: nameOf(r.oldId), newId: r.newId, newName: nameOf(r.newId), createdAt: r.createdAt, merged: !!r.merge, mergeable: !r.merge && !!this.profilePair(r.oldId, this.store.loadAliases()[r.oldId] ?? r.newId) })),
+      nodes: [...known.values()],
+    };
+  }
+
+  /** 兩個節點各自的現役側寫(nodes/ 頂層、依節點 ID 找);兩份都在才需要合併。 */
+  private profilePair(oldId: string, newId: string): { oldRel: string; newRel: string } | null {
+    const vault = this.vault;
+    if (!vault) return null;
+    const known = this.knownNodes();
+    const find = (id: string) => { const rel = nodeProfilePath(vault.dir, { id, name: known.get(id)?.name ?? id }); try { return profileNodeId(readFileSync(join(vault.dir, ...rel.split('/')), 'utf8').slice(0, 8192)) === id ? rel : null; } catch { return null; } };
+    const oldRel = find(oldId), newRel = find(newId);
+    return oldRel && newRel && oldRel !== newRel ? { oldRel, newRel } : null;
+  }
+
+  /**
+   * 新增別名：舊 ID → 新 ID。舊 ID 的節點不能在面板上;兩個都要是主控台知道的節點。
+   * 兩份現役側寫都在時回傳 mergeable,由使用者另外確認要不要合併(mergeAliasProfiles)。
+   */
+  addAlias(oldId: string, newId: string): { note: string; mergeable: { oldRel: string; newRel: string } | null } {
+    const known = this.knownNodes();
+    if (!known.has(oldId) || !known.has(newId)) throw new Error('找不到這個節點 ID。');
+    if (this.agents.has(oldId)) throw new Error('舊 ID 的節點還在面板上;別名是把已經不用的舊 ID 併進現在的節點，請先終止舊節點。');
+    this.store.addAlias(oldId, newId);
+    this.onStatsDirty?.();
+    const mergeable = this.profilePair(oldId, newId);
+    return { note: `已把「${known.get(oldId)!.name}」(${oldId.slice(0, 8)})併進「${known.get(newId)!.name}」(${newId.slice(0, 8)});舊檔都沒有改寫，撤銷別名就能還原。`, mergeable };
+  }
+
+  /** 使用者確認後合併兩份現役側寫(舊的合進新的，先備份);合併紀錄存在別名表，撤銷別名時還原。 */
+  mergeAliasProfiles(oldId: string): { note: string } {
+    const vault = this.vault;
+    if (!vault) throw new Error('沒有記憶庫。');
+    const row = this.store.aliasRows().find(r => r.oldId === oldId);
+    if (!row) throw new Error('沒有這個別名。');
+    if (row.merge) throw new Error('這個別名的側寫已經合併過了。');
+    const newId = this.store.loadAliases()[oldId] ?? row.newId;
+    const pair = this.profilePair(oldId, newId);
+    if (!pair) throw new Error('兩個節點沒有同時都有現役側寫，不需要合併。');
+    const rec = mergeProfiles(vault.dir, { ...pair, oldId, newId, oldName: this.knownNodes().get(oldId)?.name ?? oldId, now: new Date() });
+    // 熱度:舊側寫的那一筆記在合併紀錄裡,撤銷時拆回去
+    rec.heat = heatOf(vault.dir)[pair.oldRel] ?? null;
+    this.store.setAliasMerge(oldId, JSON.stringify(rec));
+    renameHeatKeys(vault.dir, { [pair.oldRel]: pair.newRel });
+    vault.rescan();
+    return { note: `側寫已合併：舊的內容附加在 ${rec.newRel} 最後，舊檔移到 ${rec.archivedRel}(合併前的兩份備份在 ${rec.backupDir})。` };
+  }
+
+  /** 撤銷別名;合併過側寫的，新側寫沒被改過就一起還原，否則保留並說明。 */
+  /**
+   * keepProfiles:側寫還原不了(合併後又被改過等)時,使用者確認後只撤銷別名、側寫維持合併後的樣子。
+   * 側寫先還原、成功才刪別名;還原失敗就丟出原因,別名與合併紀錄都留著(可以修好再撤銷,或帶 keepProfiles 只撤銷別名)。
+   */
+  removeAlias(oldId: string, opts: { keepProfiles?: boolean } = {}): { note: string } {
+    const rows = this.store.aliasRows();
+    const row = rows.find(r => r.oldId === oldId);
+    if (!row) throw new Error('沒有這個別名。');
+    let rec: MergeRecord | null = null;
+    if (row.merge) { try { rec = JSON.parse(row.merge) as MergeRecord; } catch { /* 紀錄壞了 */ } }
+    // 鏈狀:別的舊 ID 經過這個節點、而且它的側寫是合進更後面的節點(不是這個節點的側寫),撤銷這條之後它的內容會留在錯的地方
+    const through = rows.filter(r => r.newId === oldId && r.merge).find(r => {
+      try { const o = JSON.parse(r.merge!) as MergeRecord; return o.newRel !== rec?.oldRel; } catch { return true; }
+    });
+    if (through) throw new Error(`「${this.knownNodes().get(through.oldId)?.name ?? through.oldId.slice(0, 8)}」的側寫是經過這個節點合併進去的,請先撤銷它的別名。`);
+    let extra = '';
+    if (row.merge && this.vault && !opts.keepProfiles) {
+      let r: { ok: true } | { ok: false; reason: string };
+      try { r = rec ? undoMerge(this.vault.dir, rec) : { ok: false, reason: '合併紀錄讀不懂,側寫沒有還原。' }; }
+      catch (e) { r = { ok: false, reason: `還原側寫失敗(${String((e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? e)}),檔案可能被其他程式開著。` }; }
+      this.vault.rescan();
+      if (!r.ok) throw new Error(`${NEEDS_KEEP_PROFILES}${r.reason}`);
+      if (rec?.heat) { try { splitHeatKey(this.vault.dir, rec.oldRel, rec.newRel, rec.heat); } catch (e) { console.error('拆回熱度失敗', e); } }
+      extra = '合併過的側寫已還原成合併前的兩份。';
+    } else if (row.merge) extra = '側寫維持合併後的樣子(合併前的兩份備份還在 nodes/封存/_合併備份/)。';
+    this.store.removeAlias(oldId);
+    this.onStatsDirty?.();
+    return { note: `已撤銷別名(${oldId.slice(0, 8)} → ${row.newId.slice(0, 8)})。${extra}` };
   }
 
   /** 記下節點目前那一段經歷(見 store.recordSegment);寫入失敗不影響節點運作。 */
@@ -2321,9 +2605,106 @@ ${text}
   private savepointList(vaultDir: string, nodeId: string): SavepointSummary[] {
     const hit = this.spCache.get(nodeId);
     if (hit && Date.now() - hit.at < 60_000) return hit.list;
-    const list = savepointSummaries(vaultDir, nodeId);
+    const list = savepointSummaries(vaultDir, nodeId).map(s => this.knownDamaged(vaultDir, s.path) ? { ...s, damaged: true } : s);
     this.spCache.set(nodeId, { at: Date.now(), list });
     return list;
+  }
+
+  // ---- 存點損壞檢查(白板 #244):驗證過的結果依「存點路徑 + 說明檔修改時間」快取;只有確定損壞才算(讀不到不算) ----
+  private spCheck = new Map<string, { mtime: number; damaged: boolean }>();
+  private manifestMtime(vaultDir: string, path: string): number {
+    try { return statSync(join(vaultDir, ...path.split('/'), SAVEPOINT_MANIFEST)).mtimeMs; } catch { return -1; }
+  }
+  private knownDamaged(vaultDir: string, path: string): boolean {
+    const c = this.spCheck.get(path);
+    return !!c && c.damaged && c.mtime === this.manifestMtime(vaultDir, path);
+  }
+  /** 回傳這次是不是新發現的損壞(之前沒標過)。驗證結果存進設定,重開主控台不必重算大檔的 sha256。 */
+  private markDamaged(vaultDir: string, path: string, damaged: boolean): boolean {
+    const mtime = this.manifestMtime(vaultDir, path);
+    const prev = this.spCheck.get(path);
+    const fresh = damaged && !(prev && prev.damaged && prev.mtime === mtime);
+    this.spCheck.set(path, { mtime, damaged });
+    for (const [id, c] of this.spCache) if (c.list.some(s => s.path === path)) this.spCache.delete(id);
+    if (this.vault?.dir === vaultDir) {
+      try { this.store.setSetting('savepointCheck', JSON.stringify({ vault: vaultDir, entries: Object.fromEntries(this.spCheck) })); } catch (e) { console.error('記下存點檢查結果失敗', e); }
+    }
+    return fresh;
+  }
+  private loadSavepointChecks(vaultDir: string): void {
+    this.spCheck.clear();
+    try {
+      const saved = JSON.parse(this.store.getSetting('savepointCheck') ?? 'null');
+      if (saved?.vault !== vaultDir || !saved.entries || typeof saved.entries !== 'object') return;
+      for (const [p, v] of Object.entries(saved.entries as Record<string, { mtime: unknown; damaged: unknown }>)) {
+        if (typeof v?.mtime === 'number' && typeof v.damaged === 'boolean') this.spCheck.set(p, { mtime: v.mtime, damaged: v.damaged });
+      }
+    } catch { /* 存壞了就重新檢查 */ }
+  }
+  /** 這份存點完不完整(有快取就用快取);讀不到(被鎖住等)回傳 null,不記下來。 */
+  private async savepointOk(vaultDir: string, path: string): Promise<boolean | null> {
+    const c = this.spCheck.get(path);
+    if (c && c.mtime === this.manifestMtime(vaultDir, path)) return !c.damaged;
+    const r = await verifySavepoint(vaultDir, path);
+    if (!r.ok && !r.damaged) return null;
+    if (this.markDamaged(vaultDir, path, !r.ok)) this.spNewDamage = true;
+    return r.ok;
+  }
+  /** savepointOk 新驗出損壞時設成 true;呼叫端決定要不要重寫統計檔後清掉。 */
+  private spNewDamage = false;
+  /**
+   * 接回時要用的存點:這段對話、新到舊第一份驗證過沒損壞的;同時回傳跳過幾份損壞的。
+   * 和統計檔的「還原對象」(第一份 可還原 = 沒標損壞)一致:這裡驗出損壞就記下來並讓統計檔重寫。
+   */
+  // 讀不到(被鎖住)的那份不往較舊的找:還原不覆蓋檔案,先放回較舊的就再也放不回較新的那份(會默默少一段對話)
+  private async pickSavepoint(vaultDir: string, nodeId: string, backend: Backend, sessionId: string): Promise<{ sp: SavepointSummary | null; damaged: number; locked: boolean }> {
+    let damaged = 0;
+    let out: { sp: SavepointSummary | null; damaged: number; locked: boolean } | null = null;
+    for (const s of savepointSummaries(vaultDir, nodeId)) {
+      if (s.sessionId !== sessionId || s.backend !== backend) continue;
+      const ok = await this.savepointOk(vaultDir, s.path);
+      if (ok) { out = { sp: s, damaged, locked: false }; break; }
+      if (ok === null) { out = { sp: null, damaged, locked: true }; break; }
+      damaged++;
+    }
+    // 新驗出損壞才重寫統計檔(快取命中的不必)
+    if (this.spNewDamage) { this.spNewDamage = false; this.onStatsDirty?.(); }
+    return out ?? { sp: null, damaged, locked: false };
+  }
+  /**
+   * 背景檢查(啟動時一次):原檔已被清掉的已終止節點,把它們的存點從新到舊驗到第一份沒損壞的為止,
+   * 讓統計檔的「損壞」「還原對象」在使用者按喚醒之前就是對的。一次只驗一份,不擋其他工作。
+   */
+  private spChecking = false;
+  private spCheckRetry = 0;
+  private async checkRestoreTargets(): Promise<void> {
+    const vault = this.vault;
+    if (!vault) return;
+    // 三家的可用狀態還沒探測完:晚一點再試(最多再等兩次)
+    if (this.capabilities.size === 0) {
+      if (this.spCheckRetry++ < 2) setTimeout(() => { void this.checkRestoreTargets().catch(e => console.error('檢查存點失敗', e)); }, 30_000).unref?.();
+      return;
+    }
+    if (this.spChecking) return;
+    this.spChecking = true;
+    try {
+      for (const r of this.store.loadRemovedAgents()) {
+        if (this.vault !== vault) return;
+        const a = r.agent;
+        if (a.parentId || !a.sessionId || this.capabilities.get(a.backend)?.simulated !== false) continue;
+        // 用統計檔共用的對話檔索引(60 秒),不必每個節點各掃一次工具資料夾
+        if (this.sessionFileOk(a.backend, a.sessionId)) continue;
+        for (const s of savepointSummaries(vault.dir, a.id)) {
+          if (this.vault !== vault) return;
+          if (s.sessionId !== a.sessionId || s.backend !== a.backend) continue;
+          const ok = await this.savepointOk(vault.dir, s.path);
+          if (ok !== false) break;
+        }
+      }
+    } finally {
+      this.spChecking = false;
+      if (this.spNewDamage && this.vault === vault) { this.spNewDamage = false; this.onStatsDirty?.(); }
+    }
   }
 
   /**
@@ -2343,6 +2724,8 @@ ${text}
 
   /** wake 網址用:節點在面板上、或是已終止還能接回(回傳要接回的 session 資料);都不是就是 null。 */
   wakeTarget(id: string): WakeTarget {
+    const merged = !this.agents.has(id) ? this.aliasedTo(id) : null;
+    if (merged) { const k = this.knownNodes(); return { kind: 'unavailable', name: k.get(id)?.name ?? id, reason: `這個節點已經用別名併進「${k.get(merged)?.name ?? '其他節點'}」,不能單獨接回` }; }
     // 和統計檔的「可接回」用同一份已終止節點清單(loadRemovedAgents)與同一個判斷(canWake:基本條件 + 原檔或存點)
     const vault = this.vault;
     return wakeTargetOf(id, [...this.agents.values()], this.store.loadRemovedAgents().map(r => r.agent), p => existsSync(p),
@@ -2350,7 +2733,7 @@ ${text}
       (b, sid) => this.capabilities.get(b)?.simulated !== false || sessionMainExists(b, sid, this.sessionRoots),
       nodeId => {
         const removed = this.store.loadRemovedAgents().find(r => r.agent.id === nodeId)?.agent;
-        return !!vault && !!removed?.sessionId && this.savepointList(vault.dir, nodeId).some(s => s.sessionId === removed.sessionId);
+        return !!vault && !!removed?.sessionId && this.savepointList(vault.dir, nodeId).some(s => s.sessionId === removed.sessionId && !s.damaged);
       },
       nodeId => canRebuildWorktree(this.store.loadRemovedAgents().find(r => r.agent.id === nodeId)?.agent.worktree));
   }
@@ -2399,6 +2782,10 @@ ${text}
     this.sessionIdx.clear();
     // 當機或強制關閉時留下的存點暫存資料夾(超過 1 小時)在啟動時清掉
     void cleanStaleSavepointTemps(v.dir).catch(e => console.error('清除存點暫存資料夾失敗', e));
+    // 存點損壞的背景檢查等啟動穩定後再做(三家的可用狀態要先探測完)
+    this.loadSavepointChecks(v.dir);
+    this.spCheckRetry = 0;
+    setTimeout(() => { void this.checkRestoreTargets().catch(e => console.error('檢查存點失敗', e)); }, 15_000).unref?.();
   }
 
   /** 記憶工具用:呼叫者的身分(是不是總管、名稱、工作目錄);找不到節點回傳 null。 */
@@ -2591,6 +2978,81 @@ ${text}
     this.pushTask(task);
   }
 
+  /** git 歷史視窗(#247,只讀):節點工作目錄所在版本庫的分支與一頁提交。ref 不在分支清單裡時用 HEAD。 */
+  async gitHistory(agentId: string, opts: { ref?: string; skip?: number } = {}): Promise<GitHistoryView> {
+    const agent = this.agents.get(agentId);
+    if (!agent) throw new Error('找不到這個節點');
+    const top = agent.cwd ? await repoTop(agent.cwd) : null;
+    if (!top) return { repo: '', branch: '', ref: '', branches: [], commits: [], more: false, note: '這個節點的工作目錄不是 git 版本庫。' };
+    const [branch, names] = await Promise.all([currentBranch(top), listBranches(top)]);
+    const ref = opts.ref && names.includes(opts.ref) ? opts.ref : 'HEAD';
+    const page = await readLog(top, ref, Number.isFinite(opts.skip) ? Number(opts.skip) : 0);
+    const att = await this.gitAttribution(top, names);
+    const nodesOn = (name: string) => [...this.agents.values()].filter(a => !a.parentId && a.worktree?.branch === name).map(a => a.name);
+    return {
+      repo: top,
+      branch,
+      ref,
+      branches: names.map(name => ({ name, current: name === branch, nodes: nodesOn(name) })),
+      commits: page.commits.map(c => ({ ...c, by: attribute(c, att) })),
+      more: page.more,
+      note: '',
+    };
+  }
+
+  /** git 歷史視窗:一個提交的訊息與差異。 */
+  async gitCommit(agentId: string, hash: string): Promise<GitCommitDetail> {
+    const agent = this.agents.get(agentId);
+    if (!agent) throw new Error('找不到這個節點');
+    const top = agent.cwd ? await repoTop(agent.cwd) : null;
+    if (!top) throw new Error('這個節點的工作目錄不是 git 版本庫');
+    const full = await resolveCommit(top, String(hash ?? ''));
+    if (!full) throw new Error('找不到這個提交');
+    const d = await commitDetail(top, full);
+    const att = await this.gitAttribution(top, await listBranches(top));
+    return { ...d, by: attribute(d, att) };
+  }
+
+  /**
+   * 判斷提交是哪個節點做的:變更檢視提交的(確定)、節點獨立工作區分支上的(確定)、
+   * 提交時間落在某個在這個版本庫工作的節點有改檔案的任務期間(只能算可能)。
+   */
+  private gitAttrCache: { key: string; at: number; att: Promise<AttributionInput> } | null = null;
+  /** 同一個版本庫 1 分鐘內重用(上下鍵逐筆看提交時不必每次重查)。 */
+  private gitAttribution(top: string, branches: string[]): Promise<AttributionInput> {
+    const key = [top, ...branches].join('\u0000');
+    const hit = this.gitAttrCache;
+    if (hit && hit.key === key && Date.now() - hit.at < 60_000) return hit.att;
+    const att = this.buildGitAttribution(top, branches);
+    this.gitAttrCache = { key, at: Date.now(), att };
+    att.catch(() => { if (this.gitAttrCache?.att === att) this.gitAttrCache = null; });
+    return att;
+  }
+
+  private async buildGitAttribution(top: string, branches: string[]): Promise<AttributionInput> {
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const root = norm(top);
+    const inRepo = (p: string | undefined) => !!p && (norm(p) === root || norm(p).startsWith(root + '/'));
+    const branch = new Map<string, string>();
+    for (const a of this.agents.values()) {
+      const w = a.worktree;
+      if (a.parentId || !w || !branches.includes(w.branch) || !/^[\w.][\w./-]*$/.test(w.base)) continue;
+      for (const h of await branchOnly(top, w.branch, w.base)) branch.set(h, a.name);
+    }
+    const stored = new Map(this.store.loadTasksForStats(0, 20000).map(t => [t.id, t]));
+    for (const t of this.tasks.values()) stored.set(t.id, t);
+    const committed: AttributionInput['committed'] = [];
+    const tasks: AttributionInput['tasks'] = [];
+    for (const t of stored.values()) {
+      const name = this.agents.get(t.agentId)?.name ?? t.agentName;
+      const cwd = this.taskCwd.get(t.id) ?? this.agents.get(t.agentId)?.cwd;
+      // 變更檢視提交的只認在這個版本庫(或節點獨立工作區所屬的版本庫)的任務,避免別的版本庫的短雜湊撞到
+      if (t.changes?.committed && (inRepo(cwd) || inRepo(this.agents.get(t.agentId)?.worktree?.repoRoot))) committed.push({ sha: t.changes.committed, name });
+      if (inRepo(cwd) && (t.changes?.files ?? 0) > 0) tasks.push({ name, from: t.startedAt, to: t.endedAt ?? Date.now() });
+    }
+    return { committed, branch, tasks };
+  }
+
   /** 變更檢視用:任務期間的完整差異。任務還在執行時,以現在的工作區當作結束點。 */
   async taskChanges(taskId: string): Promise<ChangeSet> {
     const task = this.tasks.get(taskId);
@@ -2670,6 +3132,7 @@ ${text}
           // 判例:正常完成的任務是不是困難任務,是的話請承辦節點把解法寫下來。
           // 協作流程的交辦不偵測:否則判例服務會在流程中途對節點排入「撰寫判例」的指令
           // 等結束快照算完再判斷,「有沒有真的改檔案」才有資料
+          if (ended?.status === 'done') this.stuck.ok(agent.id);
           if (ended?.status === 'done' && !ended.from?.flow) {
             const done = ended;
             // 最多等 15 秒:結束快照卡住時照樣判斷(檔案數改用事件推得的)

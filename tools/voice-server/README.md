@@ -6,6 +6,24 @@
 - 不會自動送出指令,也不能用語音回覆授權。
 - 服務由主控台啟動與結束;主控台被強制關閉時,服務也會在幾秒內自己結束。
 
+## 一鍵下載(語音套件,Windows)
+
+設定 → 語音 →「語音套件(一鍵下載)」可以代你準備好下面「準備」與「語音合成」兩節的全部內容:
+
+- **只有你按下「確認下載」才會開始**,畫面會先列出要下載多少、裝好佔多少空間、從哪些來源下載。
+- 裝在 `%LOCALAPPDATA%\entropy-nexus\voice-pack`,有自己的 Python,不會動到這台電腦原本的 Python 或其他環境。
+- 只從官方來源下載鎖定的版本,每個檔案都比對雜湊:
+  - Python 3.11.9:NuGet 上 Python Software Foundation 發布的 `python` 套件(python.org 文件介紹的安裝方式,不寫登錄檔);
+  - Python 套件:PyPI;PyTorch 2.3.1(CUDA 12.1):download.pytorch.org;
+  - 模型:Hugging Face 上的 `dropbox-dash/faster-whisper-large-v3-turbo`(原 `mobiuslabsgmbh`,faster-whisper 的 large-v3-turbo 就是它)與 `FunAudioLLM/CosyVoice2-0.5B`,固定在某一版;
+  - CosyVoice 與 Matcha-TTS 的原始碼:GitHub 上固定 commit 的封存檔。
+- 開始前會先確認每個來源都還在、內容沒有改變;有來源下架或改變時不會開始,並列出是哪一個。
+- 中斷(取消、斷線、關掉主控台)後再按一次會接著下載。
+- 裝好後自動填好語音設定:只填空白或還是預設值的欄位,你自訂過的不覆蓋;要全部改用語音套件可以按「改用語音套件」。
+- 「移除語音合成」只移除語音合成的套件與模型;「全部移除」刪掉整個資料夾,並清掉指到這裡的語音設定。
+
+版本與雜湊記在 `voice-pack.lock.json`,由 `tools/voice-pack/make-lock.mjs` 從一個實際能用的環境產生(用法見檔案開頭)。
+
 ## 準備
 
 1. 安裝 Python 3.10 以上。

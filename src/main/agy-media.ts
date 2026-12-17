@@ -153,6 +153,23 @@ const stamp = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.ge
 const SESSION_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 /**
+ * 唯讀數一下這段 Antigravity 對話的歷史裡有幾則可以移除的內嵌音訊、影片(健康檢查用,白板 #244)。不改任何檔案;
+ * agy 行程還開著時也能讀(唯讀開啟)。找不到對話檔時丟出錯誤。
+ */
+export function countAgyConversationMedia(agyRoot: string, sessionId: string): number {
+  if (!SESSION_RE.test(sessionId)) throw new Error('對話 ID 格式不對');
+  const file = join(agyRoot, 'conversations', `${sessionId}.db`);
+  if (!existsSync(file)) throw new Error('找不到這段對話的紀錄檔');
+  const ro = new DatabaseSync(file, { readOnly: true });
+  let n = 0;
+  try {
+    const rows = ro.prepare('SELECT step_payload AS p FROM steps WHERE length(step_payload) >= ?').all(MIN_SCAN) as Array<{ p: Uint8Array }>;
+    for (const r of rows) n += stripMessage(Buffer.from(r.p))?.removed.length ?? 0;
+  } finally { ro.close(); }
+  return n;
+}
+
+/**
  * 修復一段 Antigravity 對話:先把對話檔(.db 與 -wal、-shm)複製到 <agyRoot>/conversations-backup/<id>-<時間>/,
  * 再移除歷史裡內嵌的音訊、影片。agy 行程必須已經結束。找不到對話檔或沒有可移除的媒體時不改動、不備份。
  */
