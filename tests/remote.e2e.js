@@ -11,9 +11,9 @@
     let st = await window.nexus.remoteStatus();
     log('REMOTE', JSON.stringify({ enabled: st.enabled, lan: st.lan, port: st.port, tailscaleIp: st.tailscaleIp, listening: st.listening, hasQr: Boolean(st.qr), url: st.url }));
     // 桌面面板的畫面
-    [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '遠端').click();
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="remote"]').click(); await wait(400); }
     await wait(1200);
-    log('面板內容', document.querySelector('.remote')?.textContent.replace(/\s+/g, ' ').slice(0, 150));
+    log('面板內容', document.querySelector('.settings-drawer .remote-section')?.textContent.replace(/\s+/g, ' ').slice(0, 150));
     document.title = 'SHOT:1-panel'; await wait(900); document.title = 'SHOT:1-panel-b'; await wait(900);
     let code = '', revoked = false;
     const t0 = Date.now();

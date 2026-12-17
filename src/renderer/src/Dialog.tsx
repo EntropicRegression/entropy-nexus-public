@@ -14,6 +14,7 @@ import { MicButton } from './Voice';
 import { accumulatedChars, shouldOfferDraft } from '../../shared/memory-draft';
 import { resetLabel } from '../../shared/reset-label';
 import { ScheduleButton } from './Schedule';
+import { Help, MenuButton } from './Help';
 
 type Item =
   | { kind: 'user'; seq: number; text: string }
@@ -324,6 +325,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
       <div className="dlg-main">
         <header className="dlg-id">
           <b>{a.name}</b>
+          <span className="state">{STATE_LABEL[a.state]}</span>
           {isChief && <span className="tag-chief" title="總管節點:你交代的事由它判斷交給哪個節點(對它用語音說話就等於全域語音)">總管</span>}
           {desktop && <span className={`tag-desktop ${desktop.active ? 'on' : ''}`} title={desktop.active ? '桌面助手:已和 Hoshimi 的桌面角色連線,桌面上說的話會送給這個節點' : '桌面助手:目前沒有連線(要允許連線、Hoshimi 桌面正在執行並開著 AI 對話與桌面角色)'}>{desktop.active ? '桌面助手' : '桌面助手・未連線'}</span>}
           {call && <span className="tag-call" title="手機正在和總管通話;通話期間其他指令會先排隊,掛斷後送出">{call.phase === 'waking' ? '來電・喚醒中' : call.phase === 'ending' ? '掛斷中' : '通話中'}({call.deviceName})</span>}
@@ -337,21 +339,25 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
           {cap && !cap.approvals && <span className="tag-auto" title={cap.note}>不詢問權限</span>}
           {!isSub && a.sleepLock && <span className="tag-auto" title="白板派工不會自動喚醒,總管也不能喚醒;你自己按喚醒不受影響。到「設定」解除">鎖定休眠</span>}
           <span className="spacer" />
-          <span className="state">{STATE_LABEL[a.state]}</span>
+          {/* 常用操作直接放在標題列;較少用的收進「⋯ 更多」,會刪東西的放在選單最下面(白板 #251) */}
           {reviewTaskId && <button className="ghost" onClick={() => onReview(reviewTaskId)} title="檢視最近一個任務改了哪些檔案">變更</button>}
-          {onHistory && !isSub && <button className="ghost" onClick={onHistory} title="看這個節點工作目錄的 git 提交歷史(只讀)">歷史</button>}
           {!isSub && <ScheduleButton opts={{ agentId: a.id }} className="ghost need-full" />}
           {!isSub && <button className={`ghost need-full ${editing ? 'on' : ''}`} onClick={openSettings} title="修改名稱、角色或模型">設定</button>}
-          {!isSub && <span className="need-full" title={forkWhy || '從目前的對話分支出新節點,之後兩邊各自發展'}><button className={`ghost ${forking ? 'on' : ''}`} disabled={forkWhy !== ''} onClick={() => setForking(v => !v)}>分支對話</button></span>}
-          {!isSub && !a.simulated && <button className={`ghost need-full ${a.terminal ? 'on' : ''}`} disabled={busy} onClick={() => void toggleTerminal()} title="切換到原生 CLI 的終端機畫面,或回到對話模式">{a.terminal ? '回到對話' : '終端機'}</button>}
-          {isChief && <button className="ghost need-full" onClick={() => void window.nexus.setChief(null)} title="不再把這個節點當總管;它會收到通知,不再套用總管守則">解除總管</button>}
-          <button className={`ghost ${raw ? 'on' : ''}`} onClick={() => setRaw(v => !v)} title="切換原始輸出">原始輸出</button>
           {isSub ? null : offline
             ? (a.terminal ? null : <button className="primary need-op" onClick={() => void window.nexus.wake(a.id)}>{a.state === 'lost' ? '重新連線' : '喚醒'}</button>)
             : <button className="need-op" onClick={() => void window.nexus.sleep(a.id)} disabled={busy} title="結束行程並保留 session">休眠</button>}
-          {isSub
-            ? <button className="need-full" onClick={() => void window.nexus.removeAgent(a.id)} title="只從面板移除,不會停止子代理">從面板移除</button>
-            : <button className="danger need-full" onClick={() => setRm(r => r ?? 'ask')} disabled={rm === 'busy'}>終止</button>}
+          {!isSub && !a.simulated && <button className={`ghost need-full ${a.terminal ? 'on' : ''}`} disabled={busy} onClick={() => void toggleTerminal()} title="切換到原生 CLI 的終端機畫面,或回到對話模式">{a.terminal ? '回到對話' : '終端機'}</button>}
+          <MenuButton className="ghost dlg-more-btn" menuClass="dlg-more-menu" width={200} title="更多:歷史、分支對話、原始輸出…" label={<>⋯ 更多{raw && <i className="active-dot" aria-label="原始輸出開啟中" />}</>}>
+            {onHistory && !isSub && <button role="menuitem" onClick={onHistory} title="看這個節點工作目錄的 git 提交歷史(只讀)">歷史<em>只讀</em></button>}
+            {!isSub && <span role="none" className="need-full" title={forkWhy || '從目前的對話分支出新節點,之後兩邊各自發展'}><button role="menuitem" className={forking ? 'on' : ''} disabled={forkWhy !== ''} onClick={() => setForking(v => !v)}>分支對話</button></span>}
+            <button role="menuitem" className={raw ? 'on' : ''} onClick={() => setRaw(v => !v)} title="切換原始輸出">原始輸出{raw && <i className="active-dot" />}</button>
+            {isChief && <button role="menuitem" className="need-full" onClick={() => void window.nexus.setChief(null)} title="不再把這個節點當總管;它會收到通知,不再套用總管守則">解除總管</button>}
+            <div className="menu-sep need-full" role="separator" />
+            {isSub
+              ? <button role="menuitem" className="danger-item need-full" onClick={() => void window.nexus.removeAgent(a.id)} title="只從面板移除,不會停止子代理">從面板移除</button>
+              : <button role="menuitem" className="danger-item dlg-terminate need-full" onClick={() => setRm(r => r ?? 'ask')} disabled={rm === 'busy'}>終止…</button>}
+          </MenuButton>
+          <span className="dlg-sep" aria-hidden />
           <button className={`ghost dlg-full ${full ? 'on' : ''}`} onClick={toggleFull} title={full ? '還原成下半部(Alt+F)' : '向上展開到佔滿面板(Alt+F)'} aria-label={full ? '還原對話視窗' : '展開對話視窗'}>{full ? '▼ 還原' : '▲ 展開'}</button>
           <button className="ghost" onClick={onClose} aria-label="關閉">✕</button>
         </header>
@@ -376,45 +382,68 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
           </div>
         )}
 
-        {/* 設定、分支、轉移工作區、角色卡與聲音:放在一個可以捲動的區塊,展開再多也不會壓到下面的對話紀錄 */}
+        {/* 設定、分支、轉移工作區、角色卡與聲音:放在一個可以捲動的區塊,展開再多也不會壓到下面的對話紀錄。
+            設定分成三張卡片(白板 #251):基本設定與權限、角色卡與聲音、工作區與維護;長說明收進「?」 */}
         {(editing || (forking && !forkWhy)) && <div className="dlg-panels">
         {editing && (
-          <div className="dlg-settings">
-            <label>名稱<input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
-            <label>角色
-              <select value={form.character} onChange={e => setForm(f => ({ ...f, character: e.target.value }))}>
-                <option value="">預設([REDACTED])</option>
-                {characters.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
-            <label>模型
-              <input list="dlg-models" value={form.model} onChange={e => setForm(f => ({ ...f, model: e.target.value }))} placeholder="預設" />
-              <datalist id="dlg-models">{(cap?.models ?? []).map(m => <option key={m} value={m} />)}</datalist>
-            </label>
-            {cap?.approvals !== false ? (
-              <label>權限模式
-                <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
-                  <option value="ask">每次詢問</option>
-                  <option value="auto">自動執行</option>
-                </select>
-              </label>
-            ) : (
-              <label>呼叫節點與開會
-                <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
-                  <option value="ask">每次詢問</option>
-                  <option value="auto">自動(不先問你)</option>
-                </select>
-                <span className="note">這個後台自己的動作照「允許的工具」白名單,不受這個設定影響;這裡只決定它呼叫其他節點或召開會議前要不要先問你。切換不必重新啟動。</span>
-              </label>
-            )}
-            <label className="fork-check sleep-lock" title="鎖定時,白板派給它的工作不會自動喚醒它(項目上會寫原因),總管也不能用 node_power 喚醒;你自己按「喚醒」不受影響">
-              <span><input type="checkbox" checked={form.sleepLock} onChange={e => setForm(f => ({ ...f, sleepLock: e.target.checked }))} /> 鎖定休眠</span>
-            </label>
-            {form.permissionMode === 'auto' && a.permissionMode !== 'auto' && <span className="note warn">{isChief ? '總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。' : cap?.approvals === false ? '它呼叫其他節點或召開會議時不會先問你;被呼叫的節點仍照自己的權限模式執行。' : '修改檔案與一般指令不會再詢問,只有判斷為有風險或超出工作目錄的動作才會擋下或詢問。'}</span>}
-            <span className="muted">{cap?.approvals === false ? '換模型會重新啟動 session' : '換模型或權限模式會重新啟動 session'},對話內容保留(節點要先停下來)。要換工作目錄請用下方的「轉移工作區」。</span>
-            <span className="spacer" />
-            <button onClick={() => setEditing(false)}>取消</button>
-            <button className="primary" disabled={!form.name.trim()} onClick={() => void save()}>儲存</button>
+          <div className="dlg-cards">
+            <section className="s-card s-basic">
+              <div className="s-card-head">
+                <span>基本設定與權限</span>
+                <Help title="重新啟動" align="right">{cap?.approvals === false ? '換模型會重新啟動 session' : '換模型或權限模式會重新啟動 session'},對話內容保留(節點要先停下來)。要換工作目錄請用「工作區與維護」的「轉移工作區」。</Help>
+              </div>
+              <div className="dlg-settings dlg-basic">
+                <label>名稱<input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
+                <label>角色
+                  <select value={form.character} onChange={e => setForm(f => ({ ...f, character: e.target.value }))}>
+                    <option value="">預設([REDACTED])</option>
+                    {characters.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                <label>模型
+                  <input list="dlg-models" value={form.model} onChange={e => setForm(f => ({ ...f, model: e.target.value }))} placeholder="預設" />
+                  <datalist id="dlg-models">{(cap?.models ?? []).map(m => <option key={m} value={m} />)}</datalist>
+                </label>
+                {cap?.approvals !== false ? (
+                  <label>權限模式
+                    <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
+                      <option value="ask">每次詢問</option>
+                      <option value="auto">自動執行</option>
+                    </select>
+                  </label>
+                ) : (
+                  <label><span className="lbl">呼叫節點與開會<Help title="呼叫節點與開會">這個後台自己的動作照「允許的工具」白名單,不受這個設定影響;這裡只決定它呼叫其他節點或召開會議前要不要先問你。切換不必重新啟動。</Help></span>
+                    <select value={form.permissionMode} onChange={e => setForm(f => ({ ...f, permissionMode: e.target.value as PermissionMode }))}>
+                      <option value="ask">每次詢問</option>
+                      <option value="auto">自動(不先問你)</option>
+                    </select>
+                  </label>
+                )}
+                <div className="fork-check sleep-lock">
+                  <label title="鎖定時,白板派給它的工作不會自動喚醒它(項目上會寫原因),總管也不能用 node_power 喚醒;你自己按「喚醒」不受影響"><span><input type="checkbox" checked={form.sleepLock} onChange={e => setForm(f => ({ ...f, sleepLock: e.target.checked }))} /> 鎖定休眠</span></label>
+                  <Help title="鎖定休眠">鎖定時,白板派給它的工作不會自動喚醒它(項目上會寫原因),總管也不能用 node_power 喚醒;你自己按「喚醒」不受影響。</Help>
+                </div>
+                {form.permissionMode === 'auto' && a.permissionMode !== 'auto' && <span className="note warn">{isChief ? '總管會在不問你的情況下,把工作交給其他節點執行。建議維持「每次詢問」,分派前先由你確認。' : cap?.approvals === false ? '它呼叫其他節點或召開會議時不會先問你;被呼叫的節點仍照自己的權限模式執行。' : '修改檔案與一般指令不會再詢問,只有判斷為有風險或超出工作目錄的動作才會擋下或詢問。'}</span>}
+              </div>
+              {a.backend === 'antigravity' && <AgyAllowEditor />}
+              <div className="dlg-settings s-card-foot">
+                <span className="spacer" />
+                <button onClick={() => setEditing(false)}>取消</button>
+                <button className="primary" disabled={!form.name.trim()} onClick={() => void save()}>儲存</button>
+              </div>
+            </section>
+            <div className="s-col">
+              <section className="s-card s-persona">
+                <div className="s-card-head"><span>角色卡與聲音</span></div>
+                {form.character ? <PersonaEditor character={form.character} /> : <span className="muted">預設角色沒有角色卡與聲音;在「角色」選一個角色後可以檢視與編輯。</span>}
+              </section>
+              <section className="s-card s-maint">
+                <div className="s-card-head"><span>工作區與維護</span></div>
+                <MovePanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />
+                <RenewPanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />
+                <HealthPanel agent={a} busy={busy} />
+              </section>
+            </div>
           </div>
         )}
         {forking && !forkWhy && (
@@ -422,11 +451,6 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
             warn={busy ? '節點正在執行:分支點是目前已寫入紀錄的對話,進行中的這一回合可能不完整或沒有包含在內。' : undefined}
             onCancel={() => setForking(false)} onDone={n => { setForking(false); onOpen?.(n.id); }} />
         )}
-        {editing && <MovePanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
-        {editing && <HealthPanel agent={a} busy={busy} />}
-        {editing && <RenewPanel agent={a} busy={busy} onDone={n => { setEditing(false); setNote(''); void n; }} />}
-        {editing && a.backend === 'antigravity' && <AgyAllowEditor />}
-        {editing && form.character && <PersonaEditor character={form.character} />}
         </div>}
         {note && <div className="line err">{note}</div>}
 

@@ -1,23 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  backendLabel, STATE_LABEL, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionState, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
+  backendLabel, STATE_LABEL, systemVoiceAllowed, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
 } from '../../shared/types';
-import { AliasPanel } from './Alias';
-import { BackendsPanel } from './Backends';
 import { CliSetup } from './CliSetup';
-
-/** 桌面助手職位狀態的說明(設定面板)。 */
-const COMPANION_STATE: Record<CompanionState, string> = {
-  off: '未允許連線', unassigned: '未指定節點', absent: '沒有偵測到 Hoshimi 桌面', companion_off: 'Hoshimi 的 AI 對話沒有開啟', actor_off: 'Hoshimi 的桌面角色沒有開啟', connected: '已連線',
-};
+import { SettingsDrawer, TopbarHelp, type SettingsTab } from './Settings';
 import type { DashboardData } from '../../shared/dashboard';
 import type { FlowRunView } from '../../shared/flow';
 import { Dashboard, DashboardFull } from './Dashboard';
 import { HoverCard } from './Hover';
-import { VoicePanel } from './Voice';
+import { VoiceQuick } from './Voice';
 import { OldSessions } from './OldSessions';
 import { PersonaEditor } from './PersonaEditor';
-import { RemoteHub } from './Remote';
+import { RemoteQuick } from './Remote';
 import { Review } from './Review';
 import { History } from './History';
 import { TaskPanel } from './Tasks';
@@ -89,10 +83,6 @@ export function App() {
   const [quotaStop, setQuotaStop] = useState(0);
   const [quotaResume, setQuotaResume] = useState(false);
   const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
-  // 分鐘數輸入用本地草稿:打字過程不夾限,失焦或按 Enter 才送出(核心會夾到 60 以上)
-  const [idleDraft, setIdleDraft] = useState<string | null>(null);
-  // 讀欄位當下的值(輸入後馬上離開欄位時 idleDraft 可能還沒更新);和目前設定相同就不送
-  const commitIdleDraft = (value: string) => { setIdleDraft(null); const n = Math.round(Number(value)); if (value.trim() !== '' && Number.isFinite(n) && n !== idleSleep.minutes) void window.nexus.setIdleSleep({ minutes: n }); };
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -100,13 +90,13 @@ export function App() {
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
-  const [showRemote, setShowRemote] = useState(false);
-  const [showView, setShowView] = useState(false);
-  const [showLimitHelp, setShowLimitHelp] = useState(false);
-  const [showVoice, setShowVoice] = useState(false);
-  // 頂部列的「更多」選單:視窗窄的時候,較少用的按鈕收進這裡(寬度夠時這些按鈕直接排在頂部列,見 styles.css)
-  const [showMore, setShowMore] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
+  // 頂部列的浮動面板(白板 #251):「語音」「遠端」的快速面板、「?」說明,同時只開一個;「⚙ 設定」抽屜記得上次的分頁
+  const [topPop, setTopPop] = useState<'voice' | 'remote' | 'help' | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const lastTab = useRef<SettingsTab>('display');
+  const openSettings = (tab: SettingsTab) => { lastTab.current = tab; setTopPop(null); setSettingsTab(tab); };
+  // 快速面板蓋在設定抽屜上面,不關抽屜(抽屜裡打到一半的內容留著)
+  const togglePop = (pop: 'voice' | 'remote' | 'help') => setTopPop(cur => (cur === pop ? null : pop));
   const [observed, setObserved] = useState<Record<string, ObservedSession>>({});
   // 總覽儀表:需要資料庫才算得出來的部分(預算、花費、任務統計)由主行程推送;showDash 是完整內容有沒有展開
   const [dash, setDash] = useState<DashboardData | null>(null);
@@ -146,7 +136,7 @@ export function App() {
 
   // 語音播報(Phase 2a):主行程判斷什麼時候該念、算好摘要,這裡排隊播放
   useEffect(() => {
-    void window.nexus.speechSettings().then(r => setSpeechSystemFallback(r.settings.systemFallback === true)).catch(() => {});
+    void window.nexus.speechSettings().then(r => setSpeechSystemFallback(systemVoiceAllowed(r.settings))).catch(() => {});
     initSpeech({
       onChange: setSpeaking,
       isPending: n => {
@@ -234,13 +224,18 @@ export function App() {
     return () => { alive = false; off(); };
   }, []);
 
-  // 「更多」選單打開時,點選單以外的地方就收起來
+  // 頂部的快速面板(語音、遠端、說明)打開時,點它們以外的地方就收起來(打開它們的頂部按鈕、「?」說明與選單不算外面)。
+  // 這些面板沒有文字欄位,收起來不會丟掉打到一半的內容。設定抽屜不因點外面而關(和原本的設定面板一樣),只用 ✕、⚙、上限膠囊或 Esc 關
+  const quickOpen = topPop !== null;
   useEffect(() => {
-    if (!showMore) return;
-    const close = (e: PointerEvent) => { if (!moreRef.current?.contains(e.target as Node)) setShowMore(false); };
+    if (!quickOpen) return;
+    const close = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('.quick-pop, .topbar-help, [data-top-toggle], .help-pop, .float-menu')) return;
+      setTopPop(null);
+    };
     window.addEventListener('pointerdown', close, true);
     return () => window.removeEventListener('pointerdown', close, true);
-  }, [showMore]);
+  }, [quickOpen]);
 
   const list = useMemo(() => Object.values(agents), [agents]);
   const observedList = useMemo(() => Object.values(observed).sort((a, b) => a.startedAt - b.startedAt), [observed]);
@@ -293,7 +288,7 @@ export function App() {
       if (e.key === 'Escape' && !reviewId && !historyId && !showOld) {
         // 新增節點的面板開著時,Esc 不要關掉底下的對話視窗或會議室(面板要按「取消」關)
         // 套用流程的對話框開著時 Esc 不關(避免打到一半的主題不見),要按「取消」或 ✕
-        if (showMore) setShowMore(false); else if (showKeys) setShowKeys(false); else if (flowApply) return; else if (flowOpen) { if (!flowPanelBusy()) setFlowOpen(null); } else if (showDash) setShowDash(false); else if (adding) return; else if (selectedId) setSelectedId(null); else if (roomId) closeRoom(); else if (boardFull) setBoardFull(false);
+        if (topPop) setTopPop(null); else if (settingsTab) { const f = document.activeElement; if (f instanceof HTMLElement && f.closest('.settings-drawer') && f.matches('input, textarea, select')) f.blur(); else setSettingsTab(null); } else if (showKeys) setShowKeys(false); else if (flowApply) return; else if (flowOpen) { if (!flowPanelBusy()) setFlowOpen(null); } else if (showDash) setShowDash(false); else if (adding) return; else if (selectedId) setSelectedId(null); else if (roomId) closeRoom(); else if (boardFull) setBoardFull(false);
         return;
       }
       if (!e.altKey || e.ctrlKey) return;
@@ -318,7 +313,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [agents, roster, selectedId, roomId, reviewId, historyId, showOld, showKeys, showMore, showDash, adding, flowApply, flowOpen, boardFull]);
+  }, [agents, roster, selectedId, roomId, reviewId, historyId, showOld, showKeys, topPop, settingsTab, showDash, adding, flowApply, flowOpen, boardFull]);
   const reviewTask = reviewId ? tasks.find(t => t.id === reviewId) ?? null : null;
   // 對話視窗的「變更」按鈕:這個節點最近一個有變更資料的任務
   const latestTask = (agentId: string) => tasks.filter(t => t.agentId === agentId && t.changes).sort((a, b) => b.startedAt - a.startedAt)[0]?.id ?? null;
@@ -350,37 +345,18 @@ ${c.note}` : ''}`}>
         <div className="spacer" />
         <span className="stat">節點 <b>{list.filter(a => !a.parentId).length}</b></span>
         <span className={`stat ${needYou ? 'warn' : ''}`}>需要你 <b>{needYou}</b></span>
-        <div className="limits need-full">
-          <label className="limit" title="同時執行中的節點數上限(1 到 32)。計入規劃中、執行中、等待授權的頂層節點;子代理不計。已達上限時,新送出的指令會排進節點的佇列,有名額時自動送出。按右邊的「?」看完整說明。">
-            <span>同時<span className="tb-long">上限</span></span>
-            <input type="number" min={1} max={32} value={maxActive} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 32) void window.nexus.setMaxActive(n); }} />
-          </label>
-          <label className="limit" title="某家後台的額度用到這個百分比,就不再對它的節點送出新指令,排隊中的指令會暫停(0 表示不限制)。按右邊的「?」看完整說明。">
-            <span>額度<span className="tb-long">上限</span></span>
-            <input type="number" min={0} max={100} value={quotaStop} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 100) void window.nexus.setQuotaStop(n); }} />%
-          </label>
-          <button className={`ghost help ${showLimitHelp ? 'on' : ''}`} onClick={() => setShowLimitHelp(v => !v)} title="說明與設定:同時上限、額度上限、閒置休眠" aria-label="說明與設定:同時上限、額度上限、閒置休眠">?</button>
-        </div>
+        <button className="ghost limit-pill need-full" data-top-toggle onClick={() => (settingsTab === 'exec' ? setSettingsTab(null) : openSettings('exec'))} title="同時執行上限與額度上限;按一下到「⚙ 設定 → 執行與額度」調整">
+          上限 <b>{maxActive}</b> · 額度 <b>{quotaStop === 0 ? '不限' : `${quotaStop}%`}</b>
+        </button>
         <span className="topbar-sep" aria-hidden />
         {boardAvailable && <button className={`ghost mute bd-top ${boardFull ? 'on' : ''}`} onClick={() => setBoardFull(v => !v)} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);按一下展開或收合` : '總任務白板:展開或收合'}>白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
         {scheduleAvailable && <button className={`ghost mute need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (sched.panel ? sched.close() : sched.open())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}>排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
-        <button className={`ghost mute need-full ${showVoice ? 'on' : ''}`} onClick={() => setShowVoice(v => !v)} title="語音:朗讀(語音播報)開關,以及語音輸入(實驗性)的設定">語音</button>
-        <button className={`ghost mute need-full ${showRemote ? 'on' : ''}`} onClick={() => setShowRemote(v => !v)} title="遠端:讓手機或另一台電腦的瀏覽器連進來操作,以及觀察在主控台以外執行的 Claude Code">遠端</button>
+        <button className={`ghost mute need-full ${topPop === 'voice' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('voice')} title="語音:朗讀(語音播報)、語音模式等常用開關;完整設定在「⚙ 設定」">語音</button>
+        <button className={`ghost mute need-full ${topPop === 'remote' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('remote')} title="遠端:允許手機或另一台電腦的瀏覽器連進來、總管來電;配對與外部觀察在「⚙ 設定」">遠端</button>
         {speaking && <button className="ghost mute stop-speak" onClick={() => { stopSpeaking(); setSpeaking(false); }} title="停止目前的朗讀(並清空還沒念的)">停止朗讀</button>}
-        {/* 較少用的按鈕:寬度夠時直接排在頂部列;視窗窄的時候收進「更多」選單(同一組按鈕,只是換位置) */}
-        <div className={`topbar-more ${showMore ? 'open' : ''}`} ref={moreRef}>
-          <button className={`ghost mute more-btn ${showMore || showKeys || showView ? 'on' : ''}`} onClick={() => setShowMore(v => !v)} title="更多:快捷鍵、顯示與提示" aria-label="更多" aria-haspopup="menu" aria-expanded={showMore}>⋯</button>
-          <div className="more-items" role="group" aria-label="更多" onClick={e => { if ((e.target as HTMLElement).closest('button')) setShowMore(false); }}>
-            <button className={`ghost mute ${showKeys ? 'on' : ''}`} onClick={() => setShowKeys(v => !v)} title="顯示快捷鍵(F1)">快捷鍵</button>
-            <button className={`ghost mute ${showView ? 'on' : ''}`} onClick={() => setShowView(v => !v)} title="顯示與提示:節點頭像、立繪、紀錄列、提示音">顯示</button>
-            {caps.some(c => c.simulated) && (
-              <label className="toggle need-full" title="假資料節點在待命時自動收到指令">
-                <input type="checkbox" checked={autopilot} onChange={e => void window.nexus.setAutopilot(e.target.checked)} />
-                模擬自動運作
-              </label>
-            )}
-          </div>
-        </div>
+        <span className="topbar-sep" aria-hidden />
+        <button className={`ghost mute settings-btn ${settingsTab ? 'on' : ''}`} data-top-toggle onClick={() => (settingsTab ? setSettingsTab(null) : openSettings(lastTab.current))} title="設定:顯示與提示、執行與額度、語音服務、遠端與觀察、整合與後台" aria-label="設定">⚙<span className="tb-long"> 設定</span></button>
+        <button className={`ghost help ${topPop === 'help' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('help')} title="說明:頂部列與上限、額度、閒置休眠等規則" aria-label="說明">?</button>
       </header>
 
       {flowApply && flows && fullAccess && flowsAvailable && <FlowApply agents={list} onClose={() => setFlowApply(false)} onStarted={id => { setFlowApply(false); setFlowOpen(id); }} />}
@@ -388,105 +364,20 @@ ${c.note}` : ''}`}>
       {showDash && <DashboardFull dispatches={dispatches} tasks={tasks} agents={list} caps={caps} usage={usage} data={dash} quotaStop={quotaStop} observed={observedList} onClose={() => setShowDash(false)} onSelect={setSelectedId} />}
       {boardAvailable && <BoardDrawer ctl={board} agents={list} onOpenAgent={openAgent} />}
       {scheduleAvailable && sched.panel && <SchedulePanel key={JSON.stringify(sched.panel)} ctl={sched} agents={list} />}
-      {showRemote && <RemoteHub onClose={() => setShowRemote(false)} />}
-      {showVoice && <VoicePanel onClose={() => setShowVoice(false)} />}
-      {showView && (
-        <div className="topbar-pop view-pop">
-          <div className="remote-head"><b>顯示與提示</b><span className="spacer" /><button className="ghost" onClick={() => setShowView(false)} aria-label="關閉">✕</button></div>
-          <div className="pop-row">
-            <button className={`ghost mute ${avatarsOn ? 'on' : ''}`} onClick={() => { localStorage.setItem('nexus.avatars', avatarsOn ? '0' : '1'); setAvatarsOn(!avatarsOn); }} title="在節點的六角形裡顯示角色的 Q 版頭像(角色資料夾裡的 avatar.png);關閉時顯示原本的六角形">{avatarsOn ? '頭像 開' : '頭像 關'}</button>
-            <span className="remote-note">節點的六角形裡顯示角色的 Q 版頭像;關閉時顯示原本的六角形。</span>
-          </div>
-          <div className="pop-row">
-            <button className={`ghost mute ${portraitOn ? 'on' : ''}`} onClick={() => { localStorage.setItem('nexus.portrait', portraitOn ? '0' : '1'); setPortraitOn(!portraitOn); }} title="對話視窗與會議室左側的角色立繪">{portraitOn ? '立繪 開' : '立繪 關'}</button>
-            <span className="remote-note">對話視窗與會議室左側的角色立繪;關閉時對話內容佔滿整個寬度。</span>
-          </div>
-          <div className="pop-row">
-            <button className={`ghost mute ${logOn ? 'on' : ''}`} onClick={toggleLog} title="畫面下方的即時紀錄列(狀態變化、工具開始與結束)">{logOn ? '紀錄列 開' : '紀錄列 關'}</button>
-            <span className="remote-note">畫面下方的即時紀錄列;關閉時不佔空間,紀錄照常保存,打開後看得到。</span>
-          </div>
-          <div className="pop-row">
-            <button className={`ghost mute ${muted ? '' : 'on'}`} onClick={() => { setMuted(!muted); setMutedState(!muted); }} title="待授權與異常時的提示音">{muted ? '提示音 關' : '提示音 開'}</button>
-            <span className="remote-note">節點進入待授權或異常時響一聲,其他狀態保持安靜。</span>
-          </div>
-          <p className="remote-note">朗讀(語音播報)的開關在「語音」面板。</p>
-        </div>
-      )}
-      {showLimitHelp && (
-        <div className="topbar-pop limit-pop">
-          <div className="remote-head"><b>同時上限、額度上限與閒置休眠</b><span className="spacer" /><button className="ghost" onClick={() => setShowLimitHelp(false)} aria-label="關閉">✕</button></div>
-          <div className="remote-sub first">同時上限(目前 {maxActive})</div>
-          <p className="remote-note">同時「執行中」的節點最多幾個(1 到 32,預設 4),用來避免一次開太多節點把訂閱額度用完。</p>
-          <ul className="help-list">
-            <li>計入:規劃中、執行中、等待你授權的頂層節點,以及正在送出第一句的節點。子代理不計;待命、休眠、失聯、出錯的節點不計。</li>
-            <li>已達上限時,你再對待命的節點送指令,不會送出,而是排進那個節點的佇列(對話裡會出現「已達同時執行上限」),等有節點停下來空出名額時,依排入時間先後自動送出。</li>
-            <li>已在執行的節點中途插話不受影響。模擬自動運作的指令達上限時直接略過,不排隊。</li>
-          </ul>
-          <div className="remote-sub">額度上限(目前 {quotaStop === 0 ? '不限制' : `${quotaStop}%`})</div>
-          <p className="remote-note">某家後台的額度用到這個百分比,主控台就不再對那家後台的節點送出新指令。0 表示不限制(範圍 0 到 100)。</p>
-          <ul className="help-list">
-            <li>看的是該後台各額度視窗(例如每五小時、每週)裡用量最高的一個;依模型分組的額度只看節點使用的模型所屬的那一組;還沒有額度資料的後台不受限制。</li>
-            <li>已達上限時:你直接送出的指令不會送出,對話裡顯示錯誤;排隊中的指令留在佇列並暫停,調高上限或等額度重置後,按佇列的「繼續」才會恢復。</li>
-            <li>只擋新指令,已經在執行的回合不會被中斷;其他後台不受影響。</li>
-          </ul>
-          <div className="remote-sub">額度恢復後自動繼續({quotaResume ? '開啟' : '關閉'})</div>
-          <p className="remote-note">開啟後,因為額度停下的節點會在額度重置後自動接著做:被額度上限暫停的佇列自動恢復;回合因為後台額度用完而中斷的,自動送一句「接著剛才中斷的工作繼續」。預設關閉。</p>
-          <ul className="help-list">
-            <li>重置時間讀自各後台回報的額度資料(或錯誤訊息);讀不到時,等額度資料更新顯示已恢復,最晚 5 小時後試一次。重置後再等 2 分鐘才動作。</li>
-            <li>只接續你自己交辦、遠端或白板交辦的任務;協作流程、會議、通話、節點互相呼叫的不接。同一家後台一次只放一個節點,並遵守同時執行上限。</li>
-            <li>接續的回合又因額度中斷就不再自動重試。你自己送出下一句、按佇列的「繼續」、鎖定休眠或關掉這個開關,都會取消等待;白板項目已經改派或不在卡住狀態時也不接續。</li>
-          </ul>
-          <label className="limit quota-resume" title="因為額度停下的節點,在額度重置後自動繼續。預設關閉。">
-            <input type="checkbox" className="quota-resume-on" checked={quotaResume} onChange={e => void window.nexus.setQuotaResume(e.target.checked)} />
-            <span>額度恢復後自動繼續</span>
-          </label>
-          {companion && window.nexus.setCompanionAllowed && window.nexus.setDesktopAssistant && <>
-            <div className="remote-sub">桌面助手({COMPANION_STATE[companion.state]})</div>
-            <p className="remote-note">讓 Hoshimi 的桌面角色跟你指定的一個節點對話:桌面上打字或按住說話,節點的回覆顯示在桌面角色的對話視窗並由它念出來。預設關閉。</p>
-            <ul className="help-list">
-              <li>要同時符合:這裡允許連線、指定了節點、Hoshimi 桌面正在執行而且開著 AI 對話與桌面角色。偵測不到 Hoshimi 桌面要連續 30 秒才停用。</li>
-              <li>桌面助手不能同時是總管;節點刪除時自動解除。桌面上不能核准授權,需要核准時請到主控台處理(提示音照常)。</li>
-              <li>啟用時主控台寫出只有你的帳號能讀的連線檔(本機資料夾的 companion.json),停用時刪除;每次啟用都換新的權杖。</li>
-            </ul>
-            <label className="limit companion-allow" title="允許 Hoshimi 的桌面角色連到主控台的桌面助手。預設關閉。">
-              <input type="checkbox" className="companion-allowed" checked={companion.allowed} onChange={e => void window.nexus.setCompanionAllowed?.(e.target.checked)?.catch(err => console.error('桌面助手設定失敗', err))} />
-              <span>允許桌面角色連線</span>
-            </label>
-            <label className="limit companion-node" title="桌面上說的話送給這個節點;總管不能當桌面助手。">
-              <span>桌面助手</span>
-              <select className="companion-node-pick" value={companion.nodeId ?? ''} onChange={e => void window.nexus.setDesktopAssistant?.(e.target.value || null)?.catch(err => console.error('指定桌面助手失敗', err))}>
-                <option value="">(未指定)</option>
-                {list.filter(a => !a.parentId && a.id !== chiefId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </label>
-            {companion.allowed && !companion.serviceReady && <p className="remote-note warn">節點互相呼叫的工具服務沒有在聆聽,桌面助手無法啟用。</p>}
-          </>}
-          {cliAvailable && <>
-            <div className="remote-sub">AI CLI 的安裝與登入</div>
-            <p className="remote-note">檢查三家 CLI 有沒有裝好;沒裝的可以一鍵執行官方安裝腳本,再開視窗自己登入。<button className="ghost cli-open" onClick={() => setCliOpen(true)}>開啟安裝精靈</button></p>
-          </>}
-          {typeof window.nexus.backendList === 'function' && <BackendsPanel />}
-          <AliasPanel />
-          {scheduleAvailable && <>
-            <div className="remote-sub">排程喚醒({sched.nodesAllowed ? '節點可以自行設定' : '只有你能設定'})</div>
-            <p className="remote-note">在頂部的「排程」、節點對話視窗或白板項目詳情設定時間,到時主控台把提示送進節點的佇列(休眠的先喚醒)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。</p>
-            <ul className="help-list">
-              <li>節點(含總管)用 schedule_act 設定:每個節點最多 3 筆待觸發、至少 10 分鐘後、最遠 7 天;在排程喚醒的回合裡再排下一次最多連續 3 次;全主控台每小時最多觸發 10 次。總管替其他節點設定要開著「總管可以喚醒/休眠節點」。</li>
-              <li>排程回合不會改動白板項目的狀態,節點做完仍要自己回報。關聯的白板項目刪除或完成時,排程自動取消。</li>
-            </ul>
-            <label className="limit schedule-nodes" title="關掉後節點與總管不能用 schedule_act 設定排程;你自己仍可以設定。預設開啟。">
-              <input type="checkbox" className="schedule-nodes-on" checked={sched.nodesAllowed} onChange={e => void window.nexus.setScheduleNodes(e.target.checked)} />
-              <span>允許節點自行設定排程喚醒</span>
-            </label>
-          </>}
-          <div className="remote-sub">閒置休眠({idleSleep.on ? `開啟,待命超過 ${idleSleep.minutes} 分鐘` : '關閉'})</div>
-          <p className="remote-note">開啟後,待命超過門檻(分鐘,至少 60)的節點自動休眠,省下常駐的行程。總管、通話或開會中、有排隊指令、等授權、有進行中的節點互相呼叫、終端機模式、被鎖定休眠的節點不會;白板派工會自動喚醒休眠的節點。預設關閉。</p>
-          <label className="limit idle-sleep" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠;總管、通話或開會中、有排隊指令、等授權、終端機模式、被鎖定休眠的節點不會。白板派工會自動喚醒休眠的節點。預設關閉。">
-            <input type="checkbox" className="idle-sleep-on" checked={idleSleep.on} onChange={e => void window.nexus.setIdleSleep({ on: e.target.checked })} />
-            <span>閒置休眠</span>
-            <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? idleSleep.minutes} disabled={!idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={e => commitIdleDraft(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setIdleDraft(null); }} />分
-          </label>
-        </div>
+      {topPop === 'voice' && <VoiceQuick onClose={() => setTopPop(null)} onFull={() => openSettings('voice')} />}
+      {topPop === 'remote' && <RemoteQuick onClose={() => setTopPop(null)} onFull={() => openSettings('remote')} />}
+      {topPop === 'help' && <TopbarHelp onClose={() => setTopPop(null)} schedule={scheduleAvailable} companion={!!companion && !!window.nexus.setCompanionAllowed && !!window.nexus.setDesktopAssistant} maxActive={maxActive} quotaStop={quotaStop} quotaResume={quotaResume} idleSleep={idleSleep} />}
+      {settingsTab && (
+        <SettingsDrawer tab={settingsTab} onTab={openSettings} onClose={() => setSettingsTab(null)}
+          avatarsOn={avatarsOn} onAvatars={() => { localStorage.setItem('nexus.avatars', avatarsOn ? '0' : '1'); setAvatarsOn(!avatarsOn); }}
+          portraitOn={portraitOn} onPortrait={() => { localStorage.setItem('nexus.portrait', portraitOn ? '0' : '1'); setPortraitOn(!portraitOn); }}
+          logOn={logOn} onLog={toggleLog}
+          muted={muted} onMuted={() => { setMuted(!muted); setMutedState(!muted); }}
+          onKeys={() => { setSettingsTab(null); setShowKeys(v => !v); }}
+          maxActive={maxActive} quotaStop={quotaStop} quotaResume={quotaResume} idleSleep={idleSleep}
+          sched={scheduleAvailable ? sched : null} simulated={caps.some(c => c.simulated)} autopilot={autopilot}
+          companion={companion} agents={list} chiefId={chiefId}
+          cliAvailable={cliAvailable} onCli={() => { setSettingsTab(null); setCliOpen(true); }} />
       )}
       {showKeys && (
         <div className="keys">

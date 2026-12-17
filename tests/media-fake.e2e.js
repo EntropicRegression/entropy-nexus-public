@@ -131,7 +131,7 @@
     // ---------- 朗讀回覆
     const voices = speechSynthesis.getVoices().map(v => `${v.name}(${v.lang})`);
     log('可用語音', voices.length, voices.slice(0, 6).join('、'));
-    // 朗讀開關在頂部「語音」面板裡
+    // 朗讀開關在頂部「語音」的快速面板裡
     [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '語音').click();
     await wait(300);
     const toggle = () => document.querySelector('.voice button.speak-switch');
@@ -139,7 +139,9 @@
     toggle().click();
     await wait(100);
     expect('朗讀設定記住', localStorage.getItem('nexus.speak') === '1' && toggle().textContent === '朗讀 開');
-    // 2026-12-06 起角色聲音都沒有時預設不念;這裡驗證的是系統語音的朗讀,所以先在語音面板打開「改用系統語音」
+    // 2026-12-06 起角色聲音都沒有時預設不念;這裡驗證的是系統語音的朗讀,所以先在完整的語音設定打開「改用系統語音」
+    document.querySelector('.voice-quick .quick-full').click();
+    await until('完整語音設定', () => [...document.querySelectorAll('.settings-drawer .voice label.toggle')].some(l => l.textContent.includes('改用系統語音')), 8000).catch(() => null);
     const fallback = [...document.querySelectorAll('.voice label.toggle')].find(l => l.textContent.includes('改用系統語音'))?.querySelector('input');
     if (fallback && !fallback.checked) { fallback.click(); await wait(400); }
     expect('打開改用系統語音', !!fallback?.checked);

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { SPEECH_ENGINES, type SpeechClipKind, type SpeechEngineId, type SpeechLang, type SpeechPronounce, type VoiceProfile, type VoiceStatus } from '../../shared/types';
+import { SPEECH_ENGINES, systemVoiceAllowed, usedSpeechEngines, type SpeechClipKind, type SpeechEngineId, type SpeechLang, type SpeechPronounce, type VoiceProfile, type VoiceStatus } from '../../shared/types';
 import { pauseSpeech, resumeSpeech, setSpeakOn, setSpeechSystemFallback, useSpeakOn } from './sound';
 import { VoicePack } from './VoicePack';
+import { Help } from './Help';
 
 /**
  * 語音模式(實驗性,Phase 1):按住說話 → 錄成 16 kHz 單聲道 WAV → 主控台的語音服務轉成文字 → 填進輸入框。
@@ -10,7 +11,14 @@ import { VoicePack } from './VoicePack';
 
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const STATE_TEXT: Record<VoiceStatus['state'], string> = { off: '未啟用', starting: '啟動中', warming: '模型載入中', ready: '可以使用', error: '異常', unsupported: '不提供' };
+const TTS_TEXT = { off: '沒有設定', warming: '載入中', ready: '可以使用', unloaded: '已卸載', error: '異常' } as const;
 const MIN_MS = 300;
+
+/** 長說明收進「?」(白板 #251):語音面板與頂部的快速面板共用。 */
+const SPEAK_HELP = '打開後,會念出:你從桌面交辦的回合正常完成時的一句重點;節點等你授權、有問題要問你,或你交辦的回合出錯、失聯、排隊的指令被額度上限擋住時的提醒。節點互相呼叫、會議、遠端送來的指令與被中斷的回合不念完成摘要;子代理的回覆不念。朗讀中頂部會出現「停止朗讀」,按下去會停掉目前這則並清空佇列。';
+const VOICE_MODE_HELP = '啟用後,對話視窗的輸入框旁會出現「說話」按鈕:按住說話,放開後由本機的語音服務轉成文字填進輸入框,你確認後再自己送出。語音不會上傳到網路,也不能用來回覆授權。需要這台電腦有 Python 與 faster-whisper:可以用語音套件一鍵下載,或自己準備(見 tools/voice-server/README.md)。';
+const LANG_HELP = "只換播報的語言,介面與節點的回覆不變。英文時:固定語音讀角色資料夾的 clips/en/,語音合成用 voice.en.wav(逐字稿 voice.en.txt、語氣 style.en.txt),節點沒有英文聲音就借總管的,都沒有時用系統的英文語音。英文用節點自己的第一人稱念,開頭先說「I'm 節點名稱.」再接摘要。完成摘要是中文時經本機翻譯;有「不要、不能、未、沒、勿、禁」這類容易被漏翻的否定,譯文帶失敗、錯誤或否定和原文對不上,或沒有翻譯模型、翻譯太慢時,改念「Task complete. Please review the details on screen.」";
+const TTS_POWER_HELP = '暫時需要顯示卡記憶體時可以先「卸載」本機語音合成,播報會改用下一個聲音來源,語音辨識照常;要用時再「載入」(載入要一點時間)。';
 const MAX_MS = 60000;
 
 export function useVoice(): VoiceStatus | null {
@@ -143,8 +151,11 @@ export function MicButton({ disabled, onText, onNote }: { disabled: boolean; onT
   );
 }
 
-/** 頂部「語音」的設定面板。 */
-export function VoicePanel({ onClose }: { onClose: () => void }) {
+/**
+ * 語音的完整設定(「⚙ 設定」的「語音服務與播報」分頁;embedded 時不畫標題列)。
+ * 常用的開關另外在頂部「語音」的快速面板(VoiceQuick)。
+ */
+export function VoicePanel({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
   const st = useVoice();
   const speakOn = useSpeakOn();
   const [command, setCommand] = useState<string | null>(null);
@@ -169,7 +180,6 @@ export function VoicePanel({ onClose }: { onClose: () => void }) {
   };
   const val = (draft: string | null, saved: string | undefined) => (draft !== null && draft !== saved);
   const dirty = !!st && (val(command, st.command) || val(model, st.model) || val(ttsDir, st.ttsDir) || val(ttsModel, st.ttsModel));
-  const TTS_TEXT = { off: '沒有設定', warming: '載入中', ready: '可以使用', unloaded: '已卸載', error: '異常' } as const;
   // 試聽:用這個角色的聲音念一句
   const listen = async (character: string, lang: SpeechLang = 'zh') => {
     setPreview(`${character}|${lang}`); setErr('');
@@ -186,18 +196,17 @@ export function VoicePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="remote voice">
-      <div className="remote-head"><b>語音</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
+    <div className={embedded ? 'voice-pane voice' : 'remote voice'}>
+      {!embedded && <div className="remote-head"><b>語音</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>}
       <div className="remote-sub first">語音播報(朗讀)</div>
       <div className="speak-row">
         <button className={`ghost mute speak-switch ${speakOn ? 'on' : ''}`} aria-pressed={speakOn} onClick={() => setSpeakOn(!speakOn)}>{speakOn ? '朗讀 開' : '朗讀 關'}</button>
         <span className="remote-note">預設關閉,設定會記住。不需要啟用下面的語音模式就能用。</span>
+        <Help title="語音播報念什麼">{SPEAK_HELP}</Help>
       </div>
-      <p className="remote-note">打開後,會念出:你從桌面交辦的回合正常完成時的一句重點;節點等你授權、有問題要問你,或你交辦的回合出錯、失聯、排隊的指令被額度上限擋住時的提醒。節點互相呼叫、會議、遠端送來的指令與被中斷的回合不念完成摘要;子代理的回覆不念。朗讀中頂部會出現「停止朗讀」,按下去會停掉目前這則並清空佇列。</p>
       <SpeechEngines />
-      <div className="remote-sub">語音模式(實驗性)</div>
+      <div className="remote-sub">語音模式(實驗性) <Help title="語音模式">{VOICE_MODE_HELP}</Help></div>
       {!st ?<div className="empty">讀取中…</div> : <>
-        <p className="remote-note">啟用後,對話視窗的輸入框旁會出現「說話」按鈕:按住說話,放開後由本機的語音服務轉成文字填進輸入框,你確認後再自己送出。語音不會上傳到網路,也不能用來回覆授權。需要這台電腦有 Python 與 faster-whisper:可以用下面的語音套件一鍵下載,或自己準備(見 tools/voice-server/README.md)。</p>
         <VoicePack />
         <label className="toggle">
           <input type="checkbox" checked={st.enabled} disabled={busy} onChange={e => act({ enabled: e.target.checked })} />
@@ -214,8 +223,7 @@ export function VoicePanel({ onClose }: { onClose: () => void }) {
           <button className="primary" disabled={busy || !dirty} onClick={() => act({ command: command ?? st.command, model: model ?? st.model, ttsDir: ttsDir ?? st.ttsDir, ttsModel: ttsModel ?? st.ttsModel })}>儲存</button>
           <button className="ghost" disabled={busy || !st.enabled} onClick={() => act({ restart: true })}>重新啟動服務</button>
         </div>
-        <div className="remote-sub">節點自己的聲音(語音合成,選用)</div>
-        <p className="remote-note">填入 CosyVoice 的資料夾後,語音播報會改用各角色的聲音:把一段 3 到 10 秒、只有一個人說話、沒有背景音的 16-bit WAV 存成角色資料夾裡的 voice.wav。可以另外放 voice.txt(錄音說的內容,沒有就自動辨識)與 style.txt(語氣指令,例如「用活潑、甜美的語氣說」)。沒有 voice.wav 的角色仍用系統語音。請只用自己錄的、或取得本人同意的聲音。</p>
+        <div className="remote-sub">節點自己的聲音(語音合成,選用) <Help title="節點自己的聲音">填入 CosyVoice 的資料夾後,語音播報會改用各角色的聲音:把一段 3 到 10 秒、只有一個人說話、沒有背景音的 16-bit WAV 存成角色資料夾裡的 voice.wav。可以另外放 voice.txt(錄音說的內容,沒有就自動辨識)與 style.txt(語氣指令,例如「用活潑、甜美的語氣說」)。沒有 voice.wav 的角色仍用系統語音。請只用自己錄的、或取得本人同意的聲音。</Help></div>
         <div className={st.tts.state === 'ready' ? 'remote-ok' : st.tts.state === 'error' ? 'remote-warn' : 'remote-note'}>
           語音合成:{TTS_TEXT[st.tts.state]}{st.tts.detail ? `:${st.tts.detail}` : ''}{st.tts.vramMB ? `(顯示卡記憶體 ${st.tts.vramMB} MB)` : ''}
           <TtsPower st={st} />
@@ -257,6 +265,7 @@ export function VoicePanel({ onClose }: { onClose: () => void }) {
 const ENGINE_TEXT: Record<SpeechEngineId, { name: string; note: string }> = {
   clips: { name: '固定語音', note: '角色資料夾 clips/ 裡預先錄好的短句(done.wav、approval.wav、question.wav、failed.wav,可另放 lost、quota;同一事件可以放 done-2.wav 等多條隨機播)。不需要語音服務、沒有延遲,但念不出完成的摘要。' },
   local: { name: '本機語音合成', note: '用角色的 voice.wav 即時念出整句,包括完成的摘要;需要啟用下面的語音模式並設定語音合成。' },
+  system: { name: '系統語音', note: '作業系統內建的語音,一定念得出來,但不是角色的聲音。排到它就用它,排在它後面的來源不會用到。' },
 };
 const CLIP_TEXT: Record<SpeechClipKind, string> = { done: '完成', approval: '授權', question: '提問', failed: '出錯', lost: '失聯', quota: '額度' };
 type SpeechInfo = Awaited<ReturnType<typeof window.nexus.speechSettings>>;
@@ -266,7 +275,7 @@ function SpeechEngines() {
   const voice = useVoice();
   const [s, setInfo] = useState<SpeechInfo | null>(null);
   // 播報佇列(sound.ts)也要知道「改用系統語音」的設定
-  const setS = (r: SpeechInfo) => { setSpeechSystemFallback(r.settings.systemFallback === true); setInfo(r); };
+  const setS = (r: SpeechInfo) => { setSpeechSystemFallback(systemVoiceAllowed(r.settings)); setInfo(r); };
   const [err, setErr] = useState('');
   useEffect(() => {
     const load = () => void window.nexus.speechSettings().then(setS, e => setErr(clean(e)));
@@ -277,6 +286,7 @@ function SpeechEngines() {
   }, []);
   // 念法表的草稿:改完按「儲存念法」才寫回;定時重新讀取設定時不覆蓋正在編輯的內容(hook 要在提前 return 之前)
   const [pron, setPron] = useState<SpeechPronounce[] | null>(null);
+  const [dragId, setDragId] = useState<SpeechEngineId | null>(null);
   const [names, setNames] = useState<string[]>([]);
   useEffect(() => { void window.nexus.getSnapshot().then(snap => setNames([...new Set(snap.agents.filter(a => !a.parentId).map(a => a.name))])).catch(() => {}); }, []);
   if (!s) return null;
@@ -294,8 +304,16 @@ function SpeechEngines() {
     u.lang = v?.lang ?? (lang === 'en' ? 'en-US' : 'zh-TW');
     synth.cancel(); synth.speak(u);
   };
-  const toggle = (id: SpeechEngineId) => save(on.includes(id) ? on.filter(x => x !== id) : order.filter(x => x === id || on.includes(x)));
-  const up = (id: SpeechEngineId) => { const list = [...on]; const i = list.indexOf(id); if (i > 0) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; save(list); } };
+  // 新勾選的來源排在系統語音前面(排在它後面不會用到);系統語音是唯一勾選的來源時不能取消(全部不勾等於只用系統語音)
+  const toggle = (id: SpeechEngineId) => {
+    if (on.includes(id)) { save(on.filter(x => x !== id)); return; }
+    const sys = on.indexOf('system');
+    save(id !== 'system' && sys >= 0 ? [...on.slice(0, sys), id, ...on.slice(sys)] : [...on, id]);
+  };
+  // 調整順序(白板 #266):上下移動或拖曳,只排勾選的來源
+  const move = (id: SpeechEngineId, to: number) => { const list = on.filter(x => x !== id); const j = Math.max(0, Math.min(list.length, to)); list.splice(j, 0, id); if (list.join() !== on.join()) save(list); };
+  const up = (id: SpeechEngineId) => move(id, on.indexOf(id) - 1);
+  const down = (id: SpeechEngineId) => move(id, on.indexOf(id) + 1);
   const listen = async (character: string, kind: SpeechClipKind) => {
     try {
       const r = await window.nexus.speechClip(character, kind);
@@ -308,16 +326,14 @@ function SpeechEngines() {
   };
   return (
     <>
-      <div className="remote-sub">播報語言</div>
+      <div className="remote-sub">播報語言 <Help title="播報語言">{LANG_HELP}</Help></div>
       <label className="speech-lang">
         <select value={s.settings.lang} onChange={e => setLang(e.target.value as SpeechLang)}>
           <option value="zh">中文</option>
           <option value="en">英文(English)</option>
         </select>
       </label>
-      <p className="remote-note">只換播報的語言,介面與節點的回覆不變。英文時:固定語音讀角色資料夾的 clips/en/,語音合成用 voice.en.wav(逐字稿 voice.en.txt、語氣 style.en.txt),節點沒有英文聲音就借總管的,都沒有時用系統的英文語音。英文用節點自己的第一人稱念,開頭先說「I'm 節點名稱.」再接摘要。完成摘要是中文時經本機翻譯;有「不要、不能、未、沒、勿、禁」這類容易被漏翻的否定,譯文帶失敗、錯誤或否定和原文對不上,或沒有翻譯模型、翻譯太慢時,改念「Task complete. Please review the details on screen.」</p>
-      <div className="remote-sub">名稱的念法</div>
-      <p className="remote-note">播報時把節點名稱(以及摘要裡出現的同一個名稱)換成這裡的念法,例如「claudia jr」英文念成「Claudia Junior」、中文念成「克勞迪婭」。某個語言留白就照原名念。英文播報時會在翻譯之前替換。「念」用系統語音試念一次。</p>
+      <div className="remote-sub">名稱的念法 <Help title="名稱的念法">播報時把節點名稱(以及摘要裡出現的同一個名稱)換成這裡的念法,例如「claudia jr」英文念成「Claudia Junior」、中文念成「克勞迪婭」。某個語言留白就照原名念。英文播報時會在翻譯之前替換。「念」用系統語音試念一次。</Help></div>
       {(() => {
         const list = pron ?? s.settings.pronounce ?? [];
         const edit = (i: number, patch: Partial<SpeechPronounce>) => setPron(list.map((p, j) => (j === i ? { ...p, ...patch } : p)));
@@ -346,24 +362,30 @@ function SpeechEngines() {
           </div>
         );
       })()}
-      <div className="remote-sub">播報的聲音來源</div>
-      <p className="remote-note">依序嘗試勾選的來源,第一個有聲音的就用它;本機語音合成超過 20 秒沒好就換下一個來源。沒有角色的節點用總管的角色聲音。都沒有聲音時,預設這則不念(畫面上的通知照常);想改念系統語音就勾下面的選項。全部來源都不勾則一律用系統語音。</p>
+      <div className="remote-sub">播報的聲音來源 <Help title="播報的聲音來源">依序嘗試勾選的來源,第一個有聲音的就用它;本機語音合成超過 20 秒沒好就換下一個來源。沒有角色的節點用總管的角色聲音。都沒有聲音時,預設這則不念(畫面上的通知照常);想改念系統語音就勾下面的選項。全部來源都不勾則一律用系統語音。</Help></div>
       {order.map(id => {
         const i = on.indexOf(id);
         const st = s.engines.find(e => e.id === id);
         return (
-          <div key={id} className="speech-engine">
+          <div key={id} className={`speech-engine ${dragId === id ? 'dragging' : ''}`} data-engine={id} draggable={i >= 0}
+            onDragStart={e => { if (i < 0) return; setDragId(id); e.dataTransfer.effectAllowed = 'move'; }}
+            onDragEnd={() => setDragId(null)}
+            onDragOver={e => { if (dragId && i >= 0) e.preventDefault(); }}
+            onDrop={e => { e.preventDefault(); if (dragId && dragId !== id && i >= 0) move(dragId, i); setDragId(null); }}>
             <div className="speech-engine-row">
-              <label className="toggle"><input type="checkbox" checked={i >= 0} onChange={() => toggle(id)} />{i >= 0 ? `${i + 1}. ` : ''}{ENGINE_TEXT[id].name}</label>
+              <label className="toggle" title={id === 'system' && on.length === 1 && i === 0 ? '全部不勾也是只用系統語音;要改用別的來源,先勾選它' : undefined}><input type="checkbox" checked={i >= 0} disabled={id === 'system' && on.length === 1 && i === 0} onChange={() => toggle(id)} />{i >= 0 ? `${i + 1}. ` : ''}{ENGINE_TEXT[id].name}</label>
+              {i >= 0 && id !== 'system' && on.indexOf('system') >= 0 && on.indexOf('system') < i && <em className="pathonly" data-engine-unused>排在系統語音後面,不會用到</em>}
               <em className={st?.ready ? 'embed' : 'pathonly'}>{st?.ready ? '可以使用' : '尚未就緒'}{st?.detail ? `:${st.detail}` : ''}</em>
               {id === 'local' && voice && <TtsPower st={voice} onError={setErr} />}
-              {i > 0 && <button className="ghost" onClick={() => up(id)} title="往前移,先試這個來源" aria-label={`${ENGINE_TEXT[id].name}往前移`}>↑</button>}
+              {i >= 0 && <span className="speech-drag" aria-hidden title="拖曳調整順序">⋮⋮</span>}
+              {i > 0 && <button className="ghost" data-engine-up onClick={() => up(id)} title="往前移,先試這個來源" aria-label={`${ENGINE_TEXT[id].name}往前移`}>↑</button>}
+              {i >= 0 && i < on.length - 1 && <button className="ghost" data-engine-down onClick={() => down(id)} title="往後移,晚一點才試這個來源" aria-label={`${ENGINE_TEXT[id].name}往後移`}>↓</button>}
             </div>
             <div className="remote-note">{ENGINE_TEXT[id].note}</div>
           </div>
         );
       })}
-      <label className="toggle"><input type="checkbox" checked={s.settings.systemFallback === true} onChange={e => { setErr(''); void window.nexus.speechSet({ systemFallback: e.target.checked }).then(setS, er => setErr(clean(er))); }} />角色聲音都沒有時改用系統語音</label>
+      <label className="toggle" title={on.includes('system') ? '來源清單已經排了系統語音,這個選項暫時用不到' : undefined}><input type="checkbox" data-system-fallback checked={s.settings.systemFallback === true} disabled={on.includes('system')} onChange={e => { setErr(''); void window.nexus.speechSet({ systemFallback: e.target.checked }).then(setS, er => setErr(clean(er))); }} />角色聲音都沒有時改用系統語音{on.includes('system') ? '(已排進來源順序)' : ''}</label>
       {s.clips.length > 0 && <div className="voice-chars">
         {s.clips.map(c => (
           <div key={c.character} className="voice-char">
@@ -398,6 +420,64 @@ function TtsPower({ st, onError }: { st: VoiceStatus; onError?: (msg: string) =>
   );
 }
 
+/**
+ * 頂部「語音」的快速面板(白板 #251):朗讀、語音模式、本機語音合成的卸載/載入、播報語言。
+ * 用的都是完整設定裡同一組呼叫;語音套件、服務路徑、念法表、聲音來源順序在「⚙ 設定 → 語音服務與播報」。
+ */
+export function VoiceQuick({ onClose, onFull }: { onClose: () => void; onFull: () => void }) {
+  const st = useVoice();
+  const speakOn = useSpeakOn();
+  const [lang, setLang] = useState<SpeechLang | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { void window.nexus.speechSettings().then(r => setLang(r.settings.lang ?? 'zh')).catch(() => {}); }, []);
+  const setEnabled = (enabled: boolean) => {
+    setErr(''); setBusy(true);
+    void window.nexus.voiceSet({ enabled }).catch(e => setErr(clean(e))).finally(() => setBusy(false));
+  };
+  const changeLang = (v: SpeechLang) => {
+    setErr('');
+    void window.nexus.speechSet({ lang: v }).then(r => { setSpeechSystemFallback(systemVoiceAllowed(r.settings)); setLang(r.settings.lang ?? 'zh'); }, e => setErr(clean(e)));
+  };
+  return (
+    <div className="topbar-pop quick-pop voice voice-quick" role="dialog" aria-label="語音快速控制">
+      <div className="remote-head"><b>語音</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
+      <div className="quick-body">
+        <div className="quick-row">
+          <span className="quick-label">語音播報(朗讀)<Help title="語音播報念什麼">{SPEAK_HELP}</Help></span>
+          <button className={`ghost mute speak-switch ${speakOn ? 'on' : ''}`} aria-pressed={speakOn} onClick={() => setSpeakOn(!speakOn)}>{speakOn ? '朗讀 開' : '朗讀 關'}</button>
+        </div>
+        {st && st.state !== 'unsupported' && <>
+          <div className="quick-row">
+            <span className="quick-label">語音模式(按住說話)<Help title="語音模式">{VOICE_MODE_HELP}</Help></span>
+            <span className={st.state === 'ready' ? 'remote-ok' : st.state === 'error' ? 'quick-warn' : 'muted'} title={st.detail || undefined}>{STATE_TEXT[st.state]}</span>
+            <label className="toggle"><input type="checkbox" className="voice-mode-on" checked={st.enabled} disabled={busy} onChange={e => setEnabled(e.target.checked)} />啟用</label>
+          </div>
+          <div className="quick-row">
+            <span className="quick-label">本機語音合成<Help title="釋放顯示卡記憶體">{TTS_POWER_HELP}</Help></span>
+            <span className={st.tts.state === 'ready' ? 'remote-ok' : st.tts.state === 'error' ? 'quick-warn' : 'muted'} title={st.tts.detail || undefined}>{TTS_TEXT[st.tts.state]}{st.tts.vramMB ? `(${st.tts.vramMB} MB)` : ''}</span>
+            <TtsPower st={st} onError={setErr} />
+          </div>
+        </>}
+        {lang && (
+          <div className="quick-row">
+            <span className="quick-label">播報語言<Help title="播報語言">{LANG_HELP}</Help></span>
+            <select value={lang} onChange={e => changeLang(e.target.value as SpeechLang)} aria-label="播報語言">
+              <option value="zh">中文</option>
+              <option value="en">英文(English)</option>
+            </select>
+          </div>
+        )}
+        {err && <div className="remote-warn">{err}</div>}
+      </div>
+      <div className="quick-foot">
+        <span className="muted">語音套件、服務路徑、念法表、聲音來源</span>
+        <button className="primary quick-full" onClick={onFull}>完整語音設定…</button>
+      </div>
+    </div>
+  );
+}
+
 /** 錄參考錄音時建議念的句子。 */
 const VOICE_SCRIPT = '今天天氣很好,我們一起出去走走吧。我會用這個聲音,幫你念工作的進度。';
 const VOICE_SCRIPT_EN = "The weather is lovely today. Let's take a short walk, and I'll read your progress with this voice.";
@@ -426,7 +506,7 @@ export function VoiceEditor({ character }: { character: string }) {
   const [localOn, setLocalOn] = useState(true);
   useEffect(() => {
     let alive = true;
-    const load = () => void window.nexus.speechSettings().then(r => { if (alive) { setLang(r.settings.lang ?? 'zh'); setLocalOn(r.settings.engines.includes('local')); } }).catch(() => {});
+    const load = () => void window.nexus.speechSettings().then(r => { if (alive) { setLang(r.settings.lang ?? 'zh'); setLocalOn(usedSpeechEngines(r.settings.engines).includes('local')); } }).catch(() => {});
     load();
     // 播報語言或聲音來源在「語音」面板改了之後跟著切換
     const t = setInterval(load, 3000);

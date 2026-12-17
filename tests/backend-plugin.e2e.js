@@ -66,7 +66,9 @@
       log('RESULT', JSON.stringify({ sessionId: sid, note: rm.note.slice(0, 120) }));
     } else {
       // ---- 設定畫面:新增
-      $('button.help').click();
+      // 後台設定在「⚙ 設定 → 整合與後台」
+      $('.topbar .settings-btn').click();
+      (await until('設定抽屜', () => $('.settings-drawer [data-tab="integ"]'))).click();
       const panel = await until('後台設定區', () => $('.backends-panel'));
       $('.bk-add', panel).click();
       await until('表單', () => $('.bk-form', panel));

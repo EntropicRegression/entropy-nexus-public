@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { AgentInfo } from '../../shared/types';
+import { Help } from './Help';
 import { SCHEDULE_STATUS_LABEL, scheduleNeedsUser, scheduleTime, type ScheduleItem } from '../../shared/schedule';
 
 /**
@@ -150,7 +151,10 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
       <section className="sc-panel" role="dialog" aria-label="排程喚醒">
         <header className="sc-head">
           <b>排程喚醒{who ? ` · ${who}` : ''}</b>
-          <span className="muted">到時把提示送進節點的佇列(休眠的先喚醒,在忙的等這一回合結束)。主控台沒開著時到期的不補跑。</span>
+          <Help title="排程喚醒規則">
+            到時把提示送進節點的佇列(休眠的先喚醒,在忙的等這一回合結束)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。
+            節點(含總管)用 schedule_act 設定:每個節點最多 3 筆待觸發、至少 10 分鐘後、最遠 7 天;在排程喚醒的回合裡再排下一次最多連續 3 次;全主控台每小時最多觸發 10 次。
+          </Help>
           <span className="spacer" />
           {!adding && !edit && <button className="primary" onClick={() => setAdding(true)}>+ 新增</button>}
           <button className="ghost" onClick={ctl.close} aria-label="關閉">✕</button>
@@ -161,6 +165,14 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
         <ul className="sc-list">{open.map(s => <Row key={s.id} s={s} onEdit={x => { setAdding(false); setEdit(x); }} />)}</ul>
         {done.length > 0 && <button className="ghost sc-more" onClick={() => setShowDone(v => !v)}>{showDone ? '收起' : `已觸發、已取消(${done.length},保留 7 天)`}</button>}
         {showDone && <ul className="sc-list done">{done.map(s => <Row key={s.id} s={s} onEdit={() => {}} />)}</ul>}
+        {/* 和「⚙ 設定 → 執行與額度」是同一個設定(讀同一份狀態,兩邊同步) */}
+        <div className="sc-foot">
+          <label className="sc-nodes" title="關掉後節點與總管不能用 schedule_act 設定排程;你自己仍可以設定。預設開啟。">
+            <input type="checkbox" className="schedule-nodes-on" checked={ctl.nodesAllowed} onChange={e => void window.nexus.setScheduleNodes(e.target.checked)} />
+            允許節點自行設定排程喚醒
+          </label>
+          <Help title="節點排程權限" align="right">關掉後節點與總管不能用 schedule_act 設定排程,你仍可以在這裡手動新增。總管替其他節點設定要開著白板的「總管可以喚醒/休眠節點」。</Help>
+        </div>
       </section>
     </div>
   );

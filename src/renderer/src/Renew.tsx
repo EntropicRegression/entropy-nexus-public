@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AgentInfo } from '../../shared/types';
+import { Help } from './Help';
 
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -26,14 +27,11 @@ export function RenewPanel({ agent: a, busy, onDone }: { agent: AgentInfo; busy:
   const asleep = !!a.sessionId && a.state === 'sleeping';
   return (
     <div className="dlg-settings dlg-renew need-full">
-      <label>換新對話</label>
+      <label><span className="lbl">換新對話<Help title="換新對話">結束目前這段對話、開一段新的，節點 ID、側寫與統計都不變。{handoff ? '節點會先花一個回合寫交接摘要，寫不出來就不換。' : '不寫交接摘要時，新對話不會知道之前的內容。'}</Help></span></label>
       <label className="fork-check" title="請節點先整理目前的進度、未完成的事與重要決定，存進記憶庫的 nodes/交接/,並帶進新對話的第一則訊息">
         <span><input type="checkbox" checked={handoff} onChange={e => { setHandoff(e.target.checked); setSure(false); }} /> 先寫交接摘要</span>
       </label>
-      <span className="muted">
-        結束目前這段對話、開一段新的，節點 ID、側寫與統計都不變。{handoff ? '節點會先花一個回合寫交接摘要，寫不出來就不換。' : '不寫交接摘要時，新對話不會知道之前的內容。'}
-        {handoff && asleep ? '節點在休眠，要寫交接摘要請先喚醒。' : ''}
-      </span>
+      {handoff && asleep && <span className="note">節點在休眠，要寫交接摘要請先喚醒。</span>}
       {!a.sessionId && <span className="note">這個節點還沒有對話，不需要換。</span>}
       {sure && <span className="note warn">確定要替「{a.name}」換一段新的對話嗎?再按一次執行。</span>}
       {err && <span className="note err">{err}</span>}

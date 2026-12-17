@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AgentInfo, AuditEntry, RemoteAccess, RemoteRole, RemoteStatus, RingSettingsView } from '../../shared/types';
 import { ObservePanel } from './Observe';
+import { Help } from './Help';
 
 const ROLE_LABEL: Record<RemoteRole, string> = { full: '完整', operator: '操作', viewer: '唯讀' };
 const ROLE_HINT: Record<RemoteRole, string> = {
@@ -21,6 +22,9 @@ const ACTION_LABEL: Record<string, string> = {
   remoteStatus: '讀取配對碼', remoteAudit: '讀取操作紀錄', getPersona: '讀取角色卡', oldsessions: '讀取舊 session', oldSessions: '讀取舊 session', dirs: '瀏覽資料夾', inspect: '檢查資料夾',
   inspectDir: '檢查資料夾', persona: '讀取角色卡', termWrite: '終端機輸入', termAttach: '終端機畫面', termResize: '終端機尺寸', observeStatus: '讀取外部觀察',
 };
+/** 來電的長說明(白板 #251 收進「?」;頂部「遠端」的快速面板也用)。 */
+const RING_HELP = '主控台可以「打給」手機。打之前先準備:預約總管(新的指令先排隊,正在跑的回合不打斷)、等總管待命、確認總管的角色語音能合成;都就緒才響,所以接起來一定撥得通。準備超過上限就不響,改用這台電腦的系統通知並寫明原因。手機要開著 App 或開了背景通知(連著主控台)才會響,響 60 秒;只響給完整或操作權限的裝置,通話中不響。';
+const CHIEF_RING_HELP = '開啟後,總管只會在兩種情況打給你:白板項目需要你處理(待驗收、卡住、提議、總管建議),或有節點在等你授權。同一件事 30 分鐘內只響一次,正在響時新的事併進同一通。';
 const time = (ts: number) => new Date(ts).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const summary = (a: RemoteAccess, agents: AgentInfo[]) => {
   if (a.role === 'full') return '完整';
@@ -197,10 +201,8 @@ function RingSection() {
   const test = () => { setMsg(''); window.nexus.ringTest().then(r => setMsg(r.message)).catch(e => setMsg(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))); };
   return (
     <>
-      <div className="remote-sub">來電</div>
-      <p className="remote-note">主控台可以「打給」手機。打之前先準備:預約總管(新的指令先排隊,正在跑的回合不打斷)、等總管待命、確認總管的角色語音能合成;都就緒才響,所以接起來一定撥得通。準備超過上限就不響,改用這台電腦的系統通知並寫明原因。手機要開著 App 或開了背景通知(連著主控台)才會響,響 60 秒;只響給完整或操作權限的裝置,通話中不響。</p>
-      <label className="remote-toggle"><input type="checkbox" checked={s.chiefAllowed} onChange={e => save({ chiefAllowed: e.target.checked })} /><span>允許總管來電</span></label>
-      <p className="remote-note">開啟後,總管只會在兩種情況打給你:白板項目需要你處理(待驗收、卡住、提議、總管建議),或有節點在等你授權。同一件事 30 分鐘內只響一次,正在響時新的事併進同一通。</p>
+      <div className="remote-sub">來電 <Help title="來電">{RING_HELP}</Help></div>
+      <label className="remote-toggle"><input type="checkbox" checked={s.chiefAllowed} onChange={e => save({ chiefAllowed: e.target.checked })} /><span>允許總管來電</span><Help title="總管來電">{CHIEF_RING_HELP}</Help></label>
       <label className="remote-toggle"><input type="checkbox" checked={s.dnd.enabled} onChange={e => save({ dnd: { ...s.dnd, enabled: e.target.checked } })} /><span>勿擾時段</span></label>
       <div className="remote-ring-row">
         <input type="time" value={s.dnd.start} disabled={!s.dnd.enabled} onChange={e => e.target.value && save({ dnd: { ...s.dnd, start: e.target.value } })} aria-label="勿擾開始" />
@@ -224,17 +226,67 @@ function RingSection() {
   );
 }
 
-/** 頂部「遠端」的面板:兩個分頁,手機與瀏覽器遠端、外部觀察(各自的內容與行為和原本的獨立面板相同)。 */
-export function RemoteHub({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<'remote' | 'observe'>('remote');
+/** 「⚙ 設定 → 遠端與觀察」分頁:手機與瀏覽器遠端,下面接外部觀察(各自的內容與行為和原本的面板相同)。 */
+export function RemoteSettings({ onClose }: { onClose: () => void }) {
   return (
-    <div className="remote hub">
-      <div className="remote-head"><b>遠端</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
-      <div className="hub-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'remote'} className={`ghost ${tab === 'remote' ? 'on' : ''}`} onClick={() => setTab('remote')} title="讓手機或另一台電腦的瀏覽器透過 Tailscale 連進來操作">手機與瀏覽器遠端</button>
-        <button role="tab" aria-selected={tab === 'observe'} className={`ghost ${tab === 'observe' ? 'on' : ''}`} onClick={() => setTab('observe')} title="觀察在主控台以外執行的 Claude Code(hooks)">外部觀察</button>
+    <div className="remote-settings">
+      <RemotePanel embedded onClose={onClose} />
+      <div className="remote-sub observe-sub">外部觀察(在主控台以外執行的 Claude Code)</div>
+      <ObservePanel embedded onClose={onClose} />
+    </div>
+  );
+}
+
+/**
+ * 頂部「遠端」的快速面板(白板 #251):允許手機/瀏覽器連線(Tailscale 與已配對裝置的摘要)、允許總管來電與「打給手機」。
+ * 用的都是完整設定裡同一組呼叫;配對、裝置權限、操作紀錄、勿擾與外部觀察在「⚙ 設定 → 遠端與觀察」。
+ */
+export function RemoteQuick({ onClose, onFull }: { onClose: () => void; onFull: () => void }) {
+  const [st, setSt] = useState<RemoteStatus | null>(null);
+  const [ring, setRing] = useState<RingSettingsView | null>(null);
+  const [msg, setMsg] = useState('');
+  const load = useCallback(() => { void window.nexus.remoteStatus().then(setSt).catch(() => {}); }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [load]);
+  useEffect(() => { void window.nexus.ringSettings().then(setRing).catch(() => {}); }, []);
+  const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const saveRing = (patch: Partial<RingSettingsView>) => { setMsg(''); window.nexus.ringSetSettings(patch).then(setRing).catch(e => setMsg(clean(e))); };
+  const test = () => { setMsg(''); window.nexus.ringTest().then(r => setMsg(r.message)).catch(e => setMsg(clean(e))); };
+  return (
+    <div className="topbar-pop quick-pop remote-quick" role="dialog" aria-label="遠端快速控制">
+      <div className="remote-head"><b>遠端與來電</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
+      <div className="quick-body">
+        {!st ? <div className="empty">讀取中…</div> : <>
+          <div className="quick-row">
+            <label className="remote-toggle quick-label"><input type="checkbox" className="remote-enabled" checked={st.enabled} onChange={e => void window.nexus.remoteSet({ enabled: e.target.checked }).then(load)} /><span>允許手機 / 瀏覽器連線</span></label>
+            <Help title="手機與瀏覽器遠端" align="right">配對過的裝置依它的權限看節點、下指令、回應授權。透過 Tailscale(或同一個 Wi-Fi)用手機 App 或另一台電腦的瀏覽器連進來,會看到和這裡相同的介面。QR code 配對、裝置權限與操作紀錄在完整設定。</Help>
+          </div>
+          {st.enabled && (
+            <div className="quick-row">
+              {st.tailscaleIp ? <span className="remote-ok">Tailscale · {st.tailscaleIp}</span> : <span className="quick-warn">沒有偵測到 Tailscale</span>}
+              <span className="spacer" />
+              <span className="muted">已配對 {st.devices.length} 台裝置</span>
+            </div>
+          )}
+          {st.error && <div className="remote-warn">{st.error}</div>}
+        </>}
+        {ring && (
+          <div className="quick-row">
+            <label className="remote-toggle quick-label"><input type="checkbox" className="ring-chief" checked={ring.chiefAllowed} onChange={e => saveRing({ chiefAllowed: e.target.checked })} /><span>允許總管來電</span></label>
+            <Help title="總管來電" align="right">{CHIEF_RING_HELP} 勿擾時段、每小時上限與準備上限在完整設定調整。</Help>
+            <span className="spacer" />
+            <button onClick={test} title="先預約總管、等它待命並確認語音,就緒後響給連著的手機(不受勿擾與上限限制)">打給手機</button>
+          </div>
+        )}
+        {msg && <p className="remote-note">{msg}</p>}
       </div>
-      {tab === 'remote' ? <RemotePanel embedded onClose={onClose} /> : <ObservePanel embedded onClose={onClose} />}
+      <div className="quick-foot">
+        <span className="muted">QR 配對、裝置權限、紀錄、外部觀察</span>
+        <button className="primary quick-full" onClick={onFull}>完整遠端與觀察…</button>
+      </div>
     </div>
   );
 }

@@ -39,14 +39,16 @@
     // ---- 確認畫面:三個選項,取消不會刪除節點
     window.__nexusSelect('AlphaA');
     await until('對話視窗開啟', async () => document.querySelector('.dialog'));
-    await click(document.querySelector('.dialog button.danger'));
+    // 終止在標題列的「⋯ 更多」選單最下面
+    await click(document.querySelector('.dialog .dlg-more-btn')); await click(document.querySelector('.dlg-more-menu .dlg-terminate'));
     const panel = document.querySelector('.dlg-remove');
     ok(panel && btn('.dlg-remove', '先請它寫工作總結再刪除') && btn('.dlg-remove', '直接刪除(只存統計)') && btn('.dlg-remove', '取消'), '終止時出現確認:先寫總結再刪除、直接刪除(只存統計)、取消', panel?.textContent);
     await click(btn('.dlg-remove', '取消'));
     ok(!document.querySelector('.dlg-remove') && !(await gone(A.id)), '取消:確認消失、節點還在');
 
     // ---- 1. 節點自己寫總結(從畫面點「先請它寫工作總結再刪除」)
-    await click(document.querySelector('.dialog button.danger'));
+    // 終止在標題列的「⋯ 更多」選單最下面
+    await click(document.querySelector('.dialog .dlg-more-btn')); await click(document.querySelector('.dlg-more-menu .dlg-terminate'));
     await click(btn('.dlg-remove', '先請它寫工作總結再刪除'));
     // 第二個問題:要不要也寫回憶錄(回憶錄的流程在 tests/memoir.e2e.js 測,這裡選不用)
     ok(btn('.dlg-remove', '寫回憶錄再刪除') && btn('.dlg-remove', '不用寫回憶錄'), '選好總結方式後,再問一次要不要寫回憶錄', document.querySelector('.dlg-remove')?.textContent);

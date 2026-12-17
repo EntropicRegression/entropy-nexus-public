@@ -29,10 +29,10 @@
     await shot('02-dialog');
     document.querySelector('.dialog button[aria-label="關閉"]')?.click();
     await wait(500);
-    [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '語音')?.click();
-    await wait(800);
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="voice"]').click(); await wait(400); }
+    await wait(400);
     await shot('03-voice-panel');
-    [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '語音')?.click();
+    document.querySelector('.settings-drawer button[aria-label="關閉"]')?.click();
     await wait(4000);
     await shot('04-main-after-tasks');
   } catch (err) {

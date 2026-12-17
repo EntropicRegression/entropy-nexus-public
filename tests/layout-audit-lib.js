@@ -5,8 +5,8 @@
 // - 被不能捲動的容器裁掉一部分
 // - 在畫面內但被其他元素蓋住(中心點點下去會點到別的東西)
 // 另外檢查整頁是否出現水平或垂直捲動(本程式的版面設計上不應該捲動整頁)。
-// 浮動面板(頂部的語音、遠端、顯示、快捷鍵、說明)本來就會蓋住底下的東西,被它們蓋住不算問題
-const FLOATING = '.remote, .topbar-pop, .keys, .limit-help, .dash-full, .dash-pick';
+// 浮動面板(頂部的語音、遠端快速面板、⚙ 設定抽屜、快捷鍵、說明、「?」說明與下拉選單)本來就會蓋住底下的東西,被它們蓋住不算問題
+const FLOATING = '.remote, .topbar-pop, .keys, .limit-help, .dash-full, .dash-pick, .help-pop, .float-menu';
 window.__layoutAudit = function layoutAudit() {
   const W = window.innerWidth, H = window.innerHeight;
   const issues = [];
@@ -140,6 +140,64 @@ window.__layoutScene = async function layoutScene(name) {
     return window.__layoutAudit();
   }
   if (name === 'help') { document.querySelector('.topbar button.help')?.click(); await wait(600); return window.__layoutAudit(); }
+  // 快捷鍵表:從「⚙ 設定 → 顯示與提示」的「快捷鍵」打開(也可以按 F1)
+  if (name === 'keys') {
+    const gear = document.querySelector('.topbar button.settings-btn');
+    if (!gear || gear.offsetParent === null) return ['頂部找不到「⚙ 設定」按鈕(可能被擠出畫面或被隱藏)'];
+    if (!document.querySelector('.settings-drawer')) { gear.click(); await wait(300); }
+    document.querySelector('.settings-drawer [data-tab="display"]')?.click();
+    await wait(300);
+    const k = document.querySelector('.settings-drawer button.keys-open');
+    if (!k) return ['設定抽屜的「顯示與提示」沒有「快捷鍵」按鈕'];
+    k.click();
+    await wait(900);
+    const out = [];
+    if (!document.querySelector('.keys')) out.push('按了「快捷鍵」沒有打開快捷鍵表');
+    if (document.querySelector('.settings-drawer')) out.push('打開快捷鍵表後設定抽屜沒有收起來');
+    return [...out, ...window.__layoutAudit()];
+  }
+  // 對話視窗的「⋯ 更多」選單:選項都在、可以用鍵盤操作,Esc 只關選單不關對話視窗
+  if (name === 'dialog-more') {
+    window.__nexusSelect('節點01');
+    await wait(1500);
+    const more = document.querySelector('.dialog .dlg-more-btn');
+    if (!more) return ['對話視窗沒有「⋯ 更多」按鈕'];
+    more.click();
+    await wait(500);
+    const menu = document.querySelector('.dlg-more-menu');
+    if (!menu) return ['按了「⋯ 更多」沒有打開選單'];
+    const out = [];
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const texts = items.map(b => b.textContent.trim());
+    for (const want of ['原始輸出', '分支對話', '終止…']) if (!texts.some(t => t.startsWith(want))) out.push(`「⋯ 更多」選單少了「${want}」(有:${texts.join('、')})`);
+    if (!menu.querySelector('.dlg-terminate')) out.push('「⋯ 更多」選單沒有終止按鈕');
+    const enabled = items.filter(b => !b.disabled);
+    if (document.activeElement !== enabled[0]) out.push(`打開選單後焦點不在第一個可用的選項(在 ${document.activeElement?.textContent?.trim()})`);
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    await wait(100);
+    if (document.activeElement !== enabled[enabled.length - 1]) out.push('按 End 焦點沒有到最後一個選項');
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await wait(100);
+    if (document.activeElement !== enabled[0]) out.push('在最後一個選項按下鍵沒有回到第一個');
+    out.push(...window.__layoutAudit());
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(300);
+    if (document.querySelector('.dlg-more-menu')) out.push('Esc 沒有關掉「⋯ 更多」選單');
+    if (!document.querySelector('.dialog')) out.push('Esc 關選單時連對話視窗也關了');
+    if (document.activeElement !== document.querySelector('.dialog .dlg-more-btn')) out.push('Esc 關選單後焦點沒有回到「⋯ 更多」按鈕');
+    return out;
+  }
+  // 「⚙ 設定」抽屜的各分頁(白板 #251):視窗窄的時候齒輪按鈕只剩圖示,用 class 找
+  if (name.startsWith('settings-')) {
+    const gear = document.querySelector('.topbar button.settings-btn');
+    if (!gear || gear.offsetParent === null) return ['頂部找不到「⚙ 設定」按鈕(可能被擠出畫面或被隱藏)'];
+    if (!document.querySelector('.settings-drawer')) { gear.click(); await wait(300); }
+    const tab = document.querySelector(`.settings-drawer [data-tab="${name.slice(9)}"]`);
+    if (!tab) return [`設定抽屜沒有「${name.slice(9)}」分頁`];
+    tab.click();
+    await wait(900);
+    return window.__layoutAudit();
+  }
   // 總覽儀表:精簡版常駐在右側欄最上面,不能把任務面板和新增節點的按鈕擠出畫面;完整內容是浮動面板,要整個在畫面內
   if (name === 'dash' || name === 'dash-full') {
     const out = [];
@@ -168,21 +226,10 @@ window.__layoutScene = async function layoutScene(name) {
   }
   const b = btn(name, document.querySelector('.topbar'));
   if (!b) return [`頂部找不到「${name}」按鈕(可能被擠出畫面或被隱藏)`];
-  // 視窗窄的時候「快捷鍵、顯示」收在「更多」選單裡:先打開選單,確認選單裡的按鈕點得到,再點它
-  const pre = [];
-  if (b.offsetParent === null) {
-    const more = document.querySelector('.topbar button.more-btn');
-    if (!more || more.offsetParent === null) return [`頂部的「${name}」按鈕被隱藏,也沒有「更多」選單`];
-    more.click();
-    await wait(300);
-    const r = b.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    if (b.offsetParent === null || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || !hit || !b.contains(hit)) pre.push(`「更多」選單裡的「${name}」點不到`);
-  }
+  if (b.offsetParent === null) return [`頂部的「${name}」按鈕被隱藏`];
   b.click();
   await wait(900);
-  if (document.querySelector('.topbar-more.open')) pre.push('點了選單項目後「更多」選單沒有收起來');
-  return [...pre, ...window.__layoutAudit()];
+  return window.__layoutAudit();
 };
 
 window.__layoutClose = async function layoutClose() {
@@ -195,10 +242,11 @@ window.__layoutClose = async function layoutClose() {
   }
   const cancel = [...(document.querySelector('.addform')?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === '取消');
   if (cancel) { cancel.click(); await wait(250); }
-  const keys = [...document.querySelectorAll('.topbar button.on')].find(b => b.textContent.trim() === '快捷鍵');
-  if (keys) { keys.click(); await wait(200); }
+  // 快捷鍵表沒有關閉按鈕:用 Esc(或 F1)關
+  if (document.querySelector('.keys')) { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await wait(200); }
   const help = document.querySelector('.topbar button.help.on');
   if (help) { help.click(); await wait(200); }
 };
 
-window.__LAYOUT_SCENES = [['board', '主畫面(14 個節點,13 個在待命區)'], ['dash', '總覽儀表(精簡版)'], ['dash-full', '總覽儀表(展開)'], ['dialog', '對話視窗'], ['addnode', '新增節點(選了角色)'], ['語音', '頂部「語音」'], ['遠端', '頂部「遠端」'], ['顯示', '頂部「顯示」'], ['快捷鍵', '頂部「快捷鍵」'], ['help', '頂部「?」說明']];
+window.__LAYOUT_SCENES = [['board', '主畫面(14 個節點,13 個在待命區)'], ['dash', '總覽儀表(精簡版)'], ['dash-full', '總覽儀表(展開)'], ['dialog', '對話視窗'], ['addnode', '新增節點(選了角色)'], ['語音', '頂部「語音」快速面板'], ['遠端', '頂部「遠端」快速面板'],
+  ['settings-display', '「⚙ 設定」顯示與提示'], ['settings-exec', '「⚙ 設定」執行與額度'], ['settings-voice', '「⚙ 設定」語音服務與播報'], ['settings-remote', '「⚙ 設定」遠端與觀察'], ['settings-integ', '「⚙ 設定」整合與後台'], ['keys', '快捷鍵表(從設定打開)'], ['dialog-more', '對話視窗的「⋯ 更多」選單'], ['help', '頂部「?」說明']];

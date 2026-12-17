@@ -168,14 +168,27 @@
     ok(true, '再勾回自動成員');
     btn(panel, '✕').click();
 
+    // 專案的「⋯」選單(白板 #251):有沒完成的項目時「關閉專案」不能按,並寫出原因;鍵盤焦點在選項上,Esc 只關選單
+    sec().querySelector('.bd-proj-more').click();
+    const pm = await until('專案選單', async () => document.querySelector('.bd-proj-menu'), 5000);
+    await wait(200);
+    const closeBtn = pm.querySelector('[data-close-project]');
+    ok(!!closeBtn && closeBtn.getAttribute('role') === 'menuitem' && closeBtn.disabled && (pm.querySelector('.bd-close-why')?.textContent ?? '').includes('沒完成') && closeBtn.title.includes('沒完成'), '專案「⋯」選單有「關閉專案」,有未完成項目時停用並寫出原因', pm.textContent);
+    ok(document.activeElement === pm, '只有停用的選項時焦點在選單本身', document.activeElement?.className);
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(300);
+    ok(!document.querySelector('.bd-proj-menu') && !!document.querySelector('.bd-full') && document.activeElement === sec().querySelector('.bd-proj-more'), 'Esc 關專案選單,大白板還在,焦點回到「⋯」');
+
     // 全域選項
-    const optBox = await until('總管權限選項', async () => full.querySelector('.bd-option input'), 5000);
+    // 全域選項收在工具列的「⚙ 白板設定」
+    btn(full.querySelector('.bd-toolbar'), '⚙ 白板設定').click();
+    const optBox = await until('總管權限選項', async () => document.querySelector('.bd-opts-pop .bd-option input'), 5000);
     ok(optBox.checked === true, '「總管可以喚醒/休眠節點」預設開啟');
     optBox.click();
     await until('關閉總管權限', async () => (await window.nexus.boardOptions()).chiefPower === false, 5000);
-    await until('勾選框跟著取消', async () => full.querySelector('.bd-option input')?.checked === false, 5000);
+    await until('勾選框跟著取消', async () => document.querySelector('.bd-opts-pop .bd-option input')?.checked === false, 5000);
     ok(true, '關閉「總管可以喚醒/休眠節點」');
-    full.querySelector('.bd-option input').click();
+    document.querySelector('.bd-opts-pop .bd-option input').click();
     await until('開啟總管權限', async () => (await window.nexus.boardOptions()).chiefPower === true, 5000);
     await T('silenceNotify', {});
     btn(full.querySelector('.bd-toolbar'), '✕').click();
@@ -245,7 +258,10 @@
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     await until('預定承辦 Calliope', async () => (await item(UB.id)).plannedAssigneeId === C.id, 5000);
     // 白板 #151:「自動派下游預設開啟」預設開,選了預定承辦後勾選框依預設已勾上,項目本身沒有明確設定
-    ok((await window.nexus.boardOptions()).autoDispatchDefault === true && !!document.querySelector('.bd-full [data-auto-dispatch-default]')?.checked, '大白板選項列有「自動派下游預設開啟」,預設開');
+    if (!document.querySelector('.bd-opts-pop')) btn(document.querySelector('.bd-full .bd-toolbar'), '⚙ 白板設定').click();
+    const dflt = await until('白板設定的自動派下游', async () => document.querySelector('.bd-opts-pop [data-auto-dispatch-default]'), 5000);
+    ok((await window.nexus.boardOptions()).autoDispatchDefault === true && !!dflt.checked, '大白板「⚙ 白板設定」有「自動派下游預設開啟」,預設開');
+    btn(document.querySelector('.bd-full .bd-toolbar'), '⚙ 白板設定').click();
     const box = await until('勾選框依預設勾上', async () => { const x = document.querySelector('.bd-drawer input[data-auto-dispatch]'); return x?.checked ? x : null; }, 5000);
     ok(!!box && (await item(UB.id)).autoDispatch === undefined, '選了預定承辦後依白板預設開啟(項目沒有明確設定)');
     // 取消再勾回:明確存 false / true

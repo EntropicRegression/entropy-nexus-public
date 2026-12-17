@@ -4,8 +4,10 @@ import { backendLabel, STATE_LABEL, type AgentInfo, type BoardOptions } from '..
 import {
   BOARD_PRIORITY_LABEL, BOARD_STATUS_LABEL, DEFAULT_PROJECT, autoDispatchOn, blockedBy, needsUser, sortItems,
   type BoardActor, type BoardItem, type BoardPriority, type BoardProject, type BoardProjectSettings, type BoardState, type BoardStatus,
+  closeBlockers,
 } from '../../shared/board';
 import { backendColorNum, hex } from './theme';
+import { Help, MenuButton } from './Help';
 import './taskboard.css';
 
 /**
@@ -301,7 +303,8 @@ export function BoardSide({ ctl, agents, tabs, onExpand, onOpenAgent }: { ctl: B
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const items = ctl.state?.items ?? [];
   const projects = ctl.state?.projects ?? [];
-  const open = items.filter(i => i.status !== 'done' && i.status !== 'shelved');
+  const closedIds = new Set(projects.filter(p => p.closed).map(p => p.id));
+  const open = items.filter(i => i.status !== 'done' && i.status !== 'shelved' && !closedIds.has(i.projectId));
   const shown = filter === 'pending' ? items.filter(needsUser) : open;
   const groups = useMemo(() => {
     const ids = [...new Set(shown.map(i => i.projectId))];
@@ -395,6 +398,18 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
         </span>
         <button className={`bd-pause ${project.paused ? 'on' : ''}`} onClick={() => setProject(project.paused ? { paused: false } : { paused: true, pauseReason: '' })} title={project.paused ? '恢復運作' : '暫停這個專案的白板:總管不分派、不收到通知'}>{project.paused ? '▶ 已暫停' : '⏸ 暫停'}</button>
         <button className="bd-add" onClick={() => ctl.setDrawer({ kind: 'new', projectId: project.id })} title={`在「${project.name}」新增項目`}>+ 新增</button>
+        {/* 較少用的專案操作收進「⋯」(白板 #251) */}
+        <MenuButton className="bd-pause bd-proj-more" menuClass="bd-proj-menu" width={260} title="更多專案操作" ariaLabel={`「${project.name}」的更多操作`} label="⋯">
+          {(() => {
+            // 關閉專案(白板 #265):只有沒有未完成項目才能關,資料都保留,從工具列「已關閉的專案」叫回
+            const blockers = closeBlockers(project.id, all);
+            const why = blockers.length ? `還有 ${blockers.length} 項沒完成(含提議、待驗收),完成、擱置或婉拒後才能關閉` : '';
+            return <>
+              <button role="menuitem" className="bd-close-proj" data-close-project disabled={blockers.length > 0} onClick={() => setProject({ closed: true })} title={why || '關閉這個專案:不顯示在白板、總管不能再發布;項目都保留,可以從「已關閉的專案」叫回'}>關閉專案<em>保留資料</em></button>
+              {why && <p className="menu-note bd-close-why">{why}</p>}
+            </>;
+          })()}
+        </MenuButton>
       </header>
       {project.paused && (
         <div className={`bd-banner ${project.pauseReason ? 'auto' : ''}`}>
@@ -485,6 +500,7 @@ function MembersPanel({ project, agents, onSet, onClose }: { project: BoardProje
 /** 展開的大白板:蓋住左側主面板,保留頂部列、右側欄與底部紀錄。 */
 export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl; agents: AgentInfo[]; onClose: () => void; onOpenAgent: (id: string) => void }) {
   const [onlyPending, setOnlyPending] = useState(false);
+  const [closedOpen, setClosedOpen] = useState(false);
   // 全域選項:打開大白板時讀一次(主行程不推送,改了以回傳值為準)
   const [opts, setOpts] = useState<BoardOptions | null>(null);
   const [optErr, setOptErr] = useState('');
@@ -498,7 +514,9 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
   const setOptions = (patch: { chiefPower?: boolean; notifyQuiet?: boolean; resumeNotify?: boolean; caseLegacy?: boolean; autoDispatchDefault?: boolean }) => { setOptErr(''); window.nexus.boardSetOptions(patch).then(o => { setOpts(o); window.dispatchEvent(new CustomEvent('nexus:board-options', { detail: o })); }).catch(e => setOptErr(errText(e))); };
   const items = ctl.state?.items ?? [];
   // 只列出有任務(沒刪除的項目)的專案;沒有任務的專案(歷史上用過的工作目錄)不佔版面,要發布第一件時從「+ 新增」選專案
-  const projects = allProjects(ctl.state).filter(p => items.some(i => i.projectId === p.id));
+  const projects = allProjects(ctl.state).filter(p => !p.closed && items.some(i => i.projectId === p.id));
+  const closed = allProjects(ctl.state).filter(p => p.closed).sort((a, b) => b.closedAt - a.closedAt);
+  const reopen = (id: string) => { setOptErr(''); window.nexus.boardSetProject(id, { closed: false }).catch(e => setOptErr(errText(e))); };
   const ordered = [...projects].sort((a, b) => a.name.localeCompare(b.name));
   const shown = onlyPending ? ordered.filter(p => items.some(i => i.projectId === p.id && needsUser(i))) : ordered;
   return (
@@ -506,34 +524,50 @@ export function BoardFull({ ctl, agents, onClose, onOpenAgent }: { ctl: BoardCtl
       <div className="bd-toolbar">
         <span className="bd-full-title">總任務白板 <em>BOARD</em></span>
         <button className={`bd-toggle ${onlyPending ? 'on' : ''}`} onClick={() => setOnlyPending(v => !v)} title="只顯示等你處理的項目(提議、總管建議、待驗收、卡住)">只看待處理{ctl.pending ? ` ${ctl.pending}` : ''}</button>
+        {closed.length > 0 && <button className={`bd-toggle ${closedOpen ? 'on' : ''}`} data-closed-toggle onClick={() => setClosedOpen(v => !v)} aria-expanded={closedOpen} title="已關閉的專案:不顯示在白板、總管不能發布;可以在這裡叫回">已關閉的專案 {closed.length}</button>}
         <span className="spacer" />
         {opts?.notifySilenced && (
           <span className="bd-silenced">通知總管已暫停<button onClick={() => setOptions({ resumeNotify: true })}>恢復通知總管</button></span>
         )}
+        {/* 全域選項收進「⚙ 白板設定」(白板 #251);長說明在各項旁邊的「?」 */}
         {opts && (
-          <label className="bd-option" title="開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)">
-            <input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點
-          </label>
-        )}
-        {opts && (
-          <label className="bd-option" title="預設:任務耗時超過 30 分鐘、或節點回覆至少 15 則,還要真的改了檔案(或中途失敗後成功)才自動請節點寫判例,其餘改在任務卡顯示「建議記成判例」。開啟時回到舊規則:只憑耗時或回覆數就自動請節點寫。">
-            <input type="checkbox" checked={opts.caseLegacy} onChange={e => setOptions({ caseLegacy: e.target.checked })} />判例沿用舊的自動觸發規則
-          </label>
-        )}
-        {opts && (
-          <label className="bd-option" title="開啟時,設了「預定承辦」的項目在前置項目都完成後自動派給它(只在共同管理的專案;項目上明確勾選或取消的照項目的設定)。關掉時只有在項目上明確勾選「解鎖後自動派出」的才會自動派出。">
-            <input type="checkbox" data-auto-dispatch-default checked={opts.autoDispatchDefault} onChange={e => setOptions({ autoDispatchDefault: e.target.checked })} />自動派下游預設開啟
-          </label>
-        )}
-        {opts && (
-          <label className="bd-option" title="開啟時,承辦節點的純進度回報不叫醒總管、同樣的變化不重複通知,待驗收與卡住會更快通知(最新回報仍可在白板與 board_view 看到)。關掉就回到每個變化都通知。">
-            <input type="checkbox" checked={opts.notifyQuiet} onChange={e => setOptions({ notifyQuiet: e.target.checked })} />精簡通知總管
-          </label>
+          <MenuButton className="bd-toggle bd-opts-btn" menuClass="bd-opts-pop" width={320} closeOnClick={false} kind="panel" title="白板的全域選項:總管權限、判例規則、自動派下游預設、精簡通知" label="⚙ 白板設定">
+            <div className="menu-head">白板全域設定</div>
+            <div className="bd-opt-row">
+              <label className="bd-option"><input type="checkbox" checked={opts.chiefPower} onChange={e => setOptions({ chiefPower: e.target.checked })} />總管可以喚醒/休眠節點</label>
+              <Help title="總管可以喚醒/休眠節點" align="right">開啟時,總管可以為了派工作喚醒休眠的節點、讓閒置的節點休眠(有防呆:執行中、待授權的節點不會被休眠)。</Help>
+            </div>
+            <div className="bd-opt-row">
+              <label className="bd-option"><input type="checkbox" checked={opts.caseLegacy} onChange={e => setOptions({ caseLegacy: e.target.checked })} />判例沿用舊的自動觸發規則</label>
+              <Help title="判例的自動觸發規則" align="right">預設:任務耗時超過 30 分鐘、或節點回覆至少 15 則,還要真的改了檔案(或中途失敗後成功)才自動請節點寫判例,其餘改在任務卡顯示「建議記成判例」。開啟時回到舊規則:只憑耗時或回覆數就自動請節點寫。</Help>
+            </div>
+            <div className="bd-opt-row">
+              <label className="bd-option"><input type="checkbox" data-auto-dispatch-default checked={opts.autoDispatchDefault} onChange={e => setOptions({ autoDispatchDefault: e.target.checked })} />自動派下游預設開啟</label>
+              <Help title="自動派下游" align="right">開啟時,設了「預定承辦」的項目在前置項目都完成後自動派給它(只在共同管理的專案;項目上明確勾選或取消的照項目的設定)。關掉時只有在項目上明確勾選「解鎖後自動派出」的才會自動派出。</Help>
+            </div>
+            <div className="bd-opt-row">
+              <label className="bd-option"><input type="checkbox" checked={opts.notifyQuiet} onChange={e => setOptions({ notifyQuiet: e.target.checked })} />精簡通知總管</label>
+              <Help title="精簡通知總管" align="right">開啟時,承辦節點的純進度回報不叫醒總管、同樣的變化不重複通知,待驗收與卡住會更快通知(最新回報仍可在白板與 board_view 看到)。關掉就回到每個變化都通知。</Help>
+            </div>
+          </MenuButton>
         )}
         {optErr && <span className="bd-err">{optErr}</span>}
         <button className="bd-add" onClick={() => ctl.setDrawer({ kind: 'new' })} title="新增白板項目">+ 新增</button>
         <button className="ghost bd-close" onClick={onClose} title="收合大白板(Esc)" aria-label="收合大白板">✕</button>
       </div>
+      {closedOpen && closed.length > 0 && (
+        <div className="bd-closed-list" data-closed-list>
+          {closed.map(p => {
+            const n = items.filter(i => i.projectId === p.id && !i.deleted).length;
+            return (
+              <span key={p.id} className="bd-closed-item" data-project={p.id}>
+                <b title={p.id}>{p.name}</b><em>{n ? `${n} 項已保留` : '沒有項目'}{p.closedAt ? ` · ${new Date(p.closedAt).toLocaleDateString()} 關閉` : ''}</em>
+                <button onClick={() => reopen(p.id)} title={`叫回「${p.name}」:重新顯示在白板,總管可以再發布`}>叫回</button>
+              </span>
+            );
+          })}
+        </div>
+      )}
       <div className="bd-full-body">
         {!ctl.state && <div className="empty">讀取中…</div>}
         {shown.map(p => <ProjectSection key={p.id} project={p} items={items.filter(i => i.projectId === p.id)} all={items} agents={agents} ctl={ctl} onlyPending={onlyPending} onOpenAgent={onOpenAgent} />)}
@@ -768,7 +802,7 @@ function NewItem({ ctl, state, agents, projectId }: { ctl: BoardCtl; state: Boar
         <label className="bd-field"><span>專案 <em>必填</em></span>
           <select value={project} onChange={e => { setProject(e.target.value); setDeps([]); }}>
             <option value="">選擇專案…</option>
-            {state.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {state.projects.filter(p => !p.closed || p.id === project).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           {state.projects.length === 0 && <span className="bd-note">還沒有專案:先新增節點,它的工作目錄就是一個專案。</span>}
         </label>

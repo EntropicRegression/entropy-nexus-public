@@ -32,6 +32,8 @@
     await window.nexus.setMaxActive(4);
     await wait(500);
     const after = (await agents()).find(a => a.id === list[1].id);
+    // 上限欄位在「⚙ 設定 → 執行與額度」
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="exec"]').click(); await wait(400); }
     log('上限 4:第二個節點狀態', after.state, '| 排隊中', after.queued.length, '| 畫面上的上限欄位', document.querySelector('.limit input').value);
 
     // 失聯偵測:NEXUS_STALL_MS 設得很短,執行中只要一段時間沒有事件就會被標成失聯

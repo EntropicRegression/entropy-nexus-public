@@ -707,8 +707,11 @@ a.md-link.md-web:hover, a.md-link.md-web:focus-visible { background: rgba(63, 21
 .role-viewer .dlg-input, .role-viewer .queue-item button, .role-viewer .queue-paused button, .role-viewer .q-actions, .role-viewer .q-head button { display: none !important; }
 .role-viewer .dlg-inputwrap::after { content: '唯讀權限:只能觀看這個節點,不能下指令。'; display: block; padding: 8px 12px; font-size: 12px; color: var(--dim); border-top: 1px solid var(--line-soft); }
 
-/* 頂部列整理:上限欄位合成一組、「?」說明、分隔線與小面板 */
-.topbar .limits { display: inline-flex; align-items: center; gap: 10px; }
+/* 頂部列整理:上限與額度的摘要、「?」說明、分隔線與小面板 */
+.topbar button.limit-pill { padding: 2px 8px; font-size: 12px; color: var(--dim); border: 1px solid var(--line-soft); background: rgba(255, 255, 255, 0.02); }
+.topbar button.limit-pill b { font: 600 12px var(--mono); color: var(--accent); }
+.topbar button.limit-pill:hover { color: var(--text); border-color: var(--line); }
+.topbar button.settings-btn { padding: 2px 6px; }
 .topbar button.help { width: 18px; height: 18px; padding: 0; line-height: 16px; border: 1px solid var(--line); border-radius: 50%; font: 600 11px var(--mono); text-align: center; }
 .topbar-sep { width: 1px; height: 18px; background: var(--line); }
 .topbar button.stop-speak { color: var(--warn); }
@@ -725,24 +728,73 @@ a.md-link.md-web:hover, a.md-link.md-web:focus-visible { background: rgba(63, 21
 .speech-engine-row { display: flex; align-items: center; gap: 10px; }
 .speech-engine-row em { font-style: normal; font-size: 11px; }
 .speech-engine-row button { padding: 0 8px; }
+.speech-engine[draggable="true"] .speech-drag { cursor: grab; color: var(--dim); user-select: none; }
+.speech-engine.dragging { opacity: 0.5; }
 .tts-power { margin-left: 8px; padding: 0 8px; font-size: 12px; }
 .speech-engine .remote-note { margin: 2px 0 0 22px; }
 button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px solid var(--line); }
-.hub-tabs { display: flex; gap: 6px; margin-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
-.hub-tabs button { padding: 4px 10px; font-size: 12px; border-bottom: 2px solid transparent; }
-.hub-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .remote-section { }
+
+/* 頂部「語音」「遠端」的快速面板(白板 #251):常用開關,下方是到完整設定的按鈕 */
+.topbar-pop.quick-pop { width: 380px; max-width: calc(100vw - 32px); padding: 12px 0 0; display: flex; flex-direction: column; }
+.quick-pop .remote-head { padding: 0 16px; }
+.quick-body { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 10px; }
+.quick-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; font-size: 12.5px; border: 1px solid var(--line-soft); background: rgba(63, 216, 230, 0.03); }
+.quick-row .spacer { flex: 1; }
+.quick-label { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+.quick-row select { font: inherit; color: var(--text); background: rgba(6, 10, 18, 0.85); border: 1px solid var(--line); padding: 2px 6px; }
+.quick-row .toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.quick-row .remote-ok { font-size: 11.5px; }
+.quick-warn { font-size: 11.5px; color: var(--warn); }
+.quick-row .tts-power { margin-left: 0; }
+.quick-foot { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--line-soft); background: rgba(63, 216, 230, 0.04); }
+.quick-foot .muted { flex: 1; min-width: 0; font-size: 11px; }
+.quick-foot button { padding: 3px 10px; font-size: 12px; }
+
+/* 「⚙ 設定」抽屜:五個分頁,內容在自己的區塊裡捲動 */
+.topbar-pop.settings-drawer { width: 620px; max-width: calc(100vw - 32px); padding: 12px 0 0; overflow: hidden; display: flex; flex-direction: column; }
+/* 看過的分頁留著、藏起來(打到一半的欄位不會因切換分頁而不見);快速面板與說明蓋在抽屜上面 */
+.settings-drawer .d-pane[hidden] { display: none !important; }
+.topbar-pop.quick-pop, .topbar-pop.topbar-help { z-index: 42; }
+.settings-drawer .remote-head { padding: 0 16px; }
+.drawer-tabs { flex: none; display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); overflow-x: auto; }
+.drawer-tabs button.d-tab { flex: none; padding: 6px 10px; font-size: 12px; color: var(--dim); border-bottom: 2px solid transparent; white-space: nowrap; }
+.drawer-tabs button.d-tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 16px 14px; }
+.drawer-body .remote-sub { display: flex; align-items: center; gap: 6px; }
+.drawer-body .pop-row { padding: 4px 0; }
+.set-label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
+.set-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 7px 8px; margin: 0 0 6px; border: 1px solid var(--line-soft); background: rgba(63, 216, 230, 0.03); }
+.set-row .remote-note { flex: 1; min-width: 200px; margin: 0; }
+.set-row .limit { color: var(--text); }
+.remote-settings .observe-sub { margin-top: 20px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+
+/* 「?」說明(Help)與下拉選單(MenuButton):放在 body 上,位置由程式依按鈕算好 */
+button.help-q { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; min-width: 0; padding: 0; margin: 0 2px; font: 600 10px/1 var(--mono); color: var(--dim); background: none; border: 1px solid rgba(111, 143, 156, 0.5); border-radius: 50%; cursor: pointer; letter-spacing: 0; vertical-align: middle; }
+button.help-q:hover, button.help-q.open { color: var(--accent); border-color: var(--accent); background: rgba(63, 216, 230, 0.12); }
+.help-pop { position: fixed; z-index: 1200; max-height: min(60vh, 420px); overflow-y: auto; padding: 9px 12px; font-size: 12px; line-height: 1.6; color: var(--text); white-space: normal; letter-spacing: 0; text-transform: none; background: #0a1422; border: 1px solid var(--line); border-top: 2px solid var(--accent); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7); user-select: text; }
+.help-pop b { display: block; margin-bottom: 4px; font: 600 12px var(--font); color: var(--accent); }
+.float-menu { position: fixed; z-index: 1150; display: flex; flex-direction: column; gap: 1px; max-height: 70vh; overflow-y: auto; padding: 5px; background: #0a1422; border: 1px solid var(--line); border-top: 2px solid var(--accent); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7); }
+.float-menu > button, .float-menu > span > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 9px; font-size: 12.5px; text-align: left; color: var(--text); background: none; border: 1px solid transparent; white-space: nowrap; }
+.float-menu > span { display: block; }
+.float-menu > button:hover:not(:disabled), .float-menu > span > button:hover:not(:disabled) { color: var(--accent); background: rgba(63, 216, 230, 0.1); }
+.float-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
+.float-menu button.on { color: var(--accent); }
+.float-menu button em { font-style: normal; font-size: 11px; color: var(--dim); }
+.float-menu > button.danger-item { color: var(--bad); }
+.float-menu > button.danger-item:hover:not(:disabled) { color: var(--bad); background: rgba(255, 77, 94, 0.12); }
+.menu-sep { height: 1px; margin: 4px 2px; background: var(--line-soft); }
+.menu-head { padding: 2px 4px 6px; font: 600 11px var(--mono); letter-spacing: 2px; color: var(--accent); border-bottom: 1px solid var(--line-soft); margin-bottom: 4px; }
+.menu-note { margin: 2px 9px 4px; font-size: 11px; line-height: 1.5; color: var(--warn); white-space: normal; }
+i.active-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 
 /* 頂部列:視窗窄的時候逐步精簡,維持一列、不撐出整頁的水平捲動。
    1. 1340 以下:後台標籤不顯示狀態(模擬、版本);1220 以下縮成圓點(名稱與狀態看提示文字)
-   2. 980 以下:快捷鍵、顯示、模擬自動運作收進「更多」(⋯)選單
-   3. 860 以下:縮小間距與品牌字距,「同時上限、額度上限」縮成「同時、額度」 */
+   2. 980 以下:「⚙ 設定」只留齒輪
+   3. 860 以下:縮小間距與品牌字距 */
 .topbar { min-width: 0; }
 /* 還是放不下時(例如版本字串很長)由後台標籤讓位,不把右邊的按鈕擠出畫面 */
 .topbar > .caps { flex: 0 1 auto; min-width: 0; overflow: hidden; }
-.topbar-more, .more-items { display: contents; }
-.topbar .more-items > * { flex: none; white-space: nowrap; }
-.topbar button.more-btn { display: none; padding: 2px 6px; font-size: 14px; line-height: 18px; }
 @media (max-width: 1340px) {
   .chip em { display: none; }
   .chip.off { opacity: 0.55; }
@@ -756,26 +808,19 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
   .chip.off i { background: none !important; border: 1px solid var(--dim); box-shadow: none; }
 }
 @media (max-width: 980px) {
-  .topbar-more { display: block; position: relative; }
-  .topbar button.more-btn { display: inline-block; }
-  .more-items { display: none; position: absolute; right: -6px; top: calc(100% + 12px); z-index: 45; flex-direction: column; align-items: stretch; gap: 2px; min-width: 150px; padding: 6px; background: #070d16; border: 1px solid var(--line); border-top: 2px solid var(--accent); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
-  .topbar-more.open .more-items { display: flex; }
-  .topbar .more-items button.mute { padding: 5px 10px; text-align: left; }
-  .topbar .more-items button.mute:hover { background: rgba(63, 216, 230, 0.1); }
-  .more-items .toggle { padding: 5px 10px; }
+  .topbar .tb-long { display: none; }
+  .topbar button.limit-pill { padding: 2px 5px; }
 }
 @media (max-width: 860px) {
   .topbar { gap: 7px; padding: 0 10px; }
   .brand { letter-spacing: 1px; }
-  .topbar .limits { gap: 7px; }
-  .topbar .tb-long { display: none; }
 }
 
 /* 頂部列兼標題列(Windows 隱藏原生標題列,見 main/index.ts 的 TITLEBAR_OVERLAY):
    空白處可拖曳視窗、雙擊最大化或還原;按鈕、輸入框、選單與有提示文字的標籤不拖曳。
    右邊讓出系統視窗按鈕的位置:env(titlebar-area-*) 只有桌面視窗有,瀏覽器的完整介面(遠端)退回原本的 16px / 10px */
 .topbar { -webkit-app-region: drag; app-region: drag; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--topbar-pad, 16px)); }
-.topbar button, .topbar input, .topbar select, .topbar textarea, .topbar a, .topbar label, .topbar .chip, .topbar-more, .topbar .limits { -webkit-app-region: no-drag; app-region: no-drag; }
+.topbar button, .topbar input, .topbar select, .topbar textarea, .topbar a, .topbar label, .topbar .chip { -webkit-app-region: no-drag; app-region: no-drag; }
 .brand { display: inline-flex; align-items: center; gap: 8px; user-select: none; }
 .brand img { width: 18px; height: 18px; flex: none; filter: drop-shadow(0 0 6px rgba(63, 216, 230, 0.45)); }
 @media (max-width: 860px) { .topbar { --topbar-pad: 10px; } }
@@ -1162,3 +1207,30 @@ button.speak-switch { flex: none; min-width: 72px; padding: 3px 8px; border: 1px
 .gh-subject { font-weight: 600; }
 .gh-body { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; color: var(--dim); }
 .gh-files { display: flex; flex-direction: column; max-height: 30vh; overflow: auto; }
+
+/* ---------- 介面重製(白板 #251):對話視窗標題列的「⋯ 更多」與設定的三張卡片 */
+.dlg-id > .state { padding: 0 8px; border-radius: 999px; background: rgba(63, 216, 230, 0.1); }
+.dlg-sep { width: 1px; height: 16px; background: var(--line-soft); }
+.dlg-cards { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+@media (max-width: 1180px) { .dlg-cards { grid-template-columns: minmax(0, 1fr); } }
+.s-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.s-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line-soft); background: rgba(63, 216, 230, 0.04); }
+.s-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); font: 600 11px var(--mono); letter-spacing: 2px; color: var(--accent); }
+.s-card .dlg-settings { padding: 0; border: none; background: none; }
+.s-card .dlg-basic { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; align-items: end; }
+.s-card .dlg-basic input, .s-card .dlg-basic select { width: 100%; box-sizing: border-box; }
+.s-card .dlg-basic .sleep-lock { display: flex; align-items: center; gap: 4px; }
+.s-card .dlg-basic .sleep-lock input { width: auto; }
+.s-card .dlg-basic > .note { grid-column: 1 / -1; }
+.s-card .s-card-foot { align-items: center; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.s-card .agy-allow { margin: 0; }
+.dlg-settings .lbl { display: inline-flex; align-items: center; gap: 4px; }
+.s-maint .dlg-settings { flex-wrap: wrap; align-items: flex-end; padding: 8px; border: 1px solid var(--line-soft); background: rgba(6, 10, 18, 0.45); }
+.s-maint .dlg-settings input, .s-maint .dlg-settings select { width: auto; max-width: 100%; }
+.s-maint .dlg-move label:nth-of-type(2) { flex: 1 1 160px; }
+.s-maint .dlg-move label:nth-of-type(2) input { width: 100%; box-sizing: border-box; }
+.s-persona .persona-edit { margin: 0; }
+/* 排程面板底部:允許節點自行設定排程(和「⚙ 設定」同一個設定) */
+.sc-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.sc-nodes { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); cursor: pointer; }
+.sc-nodes input { accent-color: var(--accent); margin: 0; }
