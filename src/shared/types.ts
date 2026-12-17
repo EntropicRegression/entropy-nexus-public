@@ -674,7 +674,10 @@ export function needsRestoreOf(message: string): { 時間: string; 大小: numbe
  * 轉移工作區的目的地(docs/工作區轉移規劃.md):既有的資料夾,或在某個 git 版本庫開一個新的獨立工作區。
  * 節點用同一個 session 在新資料夾續接,對話內容保留。
  */
-export type MoveTarget = { kind: 'folder'; path: string } | { kind: 'worktree'; repo: string };
+export type MoveTarget = ({ kind: 'folder'; path: string } | { kind: 'worktree'; repo: string }) & {
+  /** 實驗功能(白板 #253):Antigravity 節點改寫對話檔記住的工作區再續接(先備份),shell 才會在新資料夾執行。 */
+  agyRewrite?: boolean;
+};
 /** 轉移工作區的結果:節點,以及寫進對話的說明。 */
 export interface MoveResult { agent: AgentInfo; note: string }
 

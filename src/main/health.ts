@@ -113,7 +113,7 @@ export function diagnose(i: HealthInput): HealthIssue[] {
   if (!i.cwdExists) {
     out.push(i.worktreeRebuildable
       ? { kind: 'cwd-missing', title: '工作目錄不見了', detail: `原本的獨立工作區「${i.cwd}」已經不在,可以在原位置重建(從原本的分支重新建立,不會動到版本庫裡的其他東西)。`, fix: 'rebuild-worktree' }
-      : { kind: 'cwd-missing', title: '工作目錄不見了', detail: `原本的工作目錄「${i.cwd}」已經不在。請用「轉移工作區」換到別的資料夾${i.backend === 'antigravity' ? '(Antigravity 換資料夾後仍以原本的資料夾為主,建議換新對話)' : ''}。`, fix: null });
+      : { kind: 'cwd-missing', title: '工作目錄不見了', detail: `原本的工作目錄「${i.cwd}」已經不在。請用「轉移工作區」換到別的資料夾${i.backend === 'antigravity' ? '(Antigravity 要勾選實驗功能「改寫對話檔記住的工作區」,否則仍以原本的資料夾為主)' : ''}。`, fix: null });
   }
   if (!i.simulated && i.sessionId && i.sessionFileExists === false) {
     out.push(i.savepointLocked

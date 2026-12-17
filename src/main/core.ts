@@ -39,6 +39,7 @@ import { mergeProfiles, undoMerge, type MergeRecord } from './alias-merge';
 import { heatOf, renameHeatKeys, splitHeatKey } from './vault-sidecar';
 import { diagnose, FIX_LABEL, StuckTracker } from './health';
 import { countAgyConversationMedia, stripAgyConversationMedia } from './agy-media';
+import { relocateAgyConversation, restoreAgyConversation } from './agy-relocate';
 import { HANDOFF_PROMPT, handoffNotice, writeHandoff } from './handoff';
 import { cleanStaleSavepointTemps, createSavepoint, defaultSessionRoots, savepointNote, restoreSavepoint, savepointSummaries, sessionIndex, sessionMainExists, verifySavepoint, SAVEPOINT_MANIFEST, type SavepointResult, type SessionRoots } from './session-savepoint';
 import { writeMeetingRecord, type MeetingRecordInput } from './meeting-record';
@@ -844,17 +845,19 @@ export class Core {
   /**
    * 轉移工作區(docs/工作區轉移規劃.md W1):停下 session、換工作目錄(與獨立工作區資訊),用同一個 session 在新資料夾續接。
    * 各家工具的對話檔不搬、不改:實驗證明 Claude Code 的 --resume、Codex 的 thread/resume 換資料夾續接都會保留記憶並在新資料夾工作。
-   * Antigravity 續接後仍以舊資料夾為主要工作目錄,工具行為還沒驗證,暫不開放(使用者裁示,W3 再做)。
+   * Antigravity 續接後仍以舊資料夾為主要工作目錄(W3);勾選實驗功能(agyRewrite,白板 #253)時先備份、改寫它的對話檔記住的工作區再續接。
    * 移出獨立工作區時,舊的 worktree 照終止時的規則:乾淨且已合併才移除,否則保留並說明。
    */
   async moveWorkspace(id: string, target: MoveTarget): Promise<MoveResult> {
     const a = this.agents.get(id);
     if (!a || a.parentId) throw new Error('找不到這個節點(子代理不能轉移工作區)。');
     // Antigravity 換到別的資料夾後 shell 仍在原本的資料夾執行(W3 實測),只允許「同一個實際資料夾換個路徑」(例如資料夾改名後留 junction)
-    if (a.backend === 'antigravity' && target?.kind === 'worktree') throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,不支援轉移到新的獨立工作區。');
+    const agyRewrite = a.backend === 'antigravity' && target?.agyRewrite === true;
+    if (a.backend === 'antigravity' && !agyRewrite && target?.kind === 'worktree') throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,不支援轉移到新的獨立工作區。');
     if (a.terminal) throw new Error('節點在終端機模式,請先回到主控台模式。');
     if (BUSY.has(a.state) || this.starting.has(id) || a.pendingApproval || a.pendingQuestion) throw new Error('節點正在執行或等待回應,請等它停下來再轉移。');
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) throw new Error('這個節點正在轉移或終止中。');
+    if (this.renewing.has(id)) throw new Error('這個節點正在換新對話,請稍後再試。');
     if (this.fixing.has(id)) throw new Error('這個節點正在修復,請稍後再試。');
     const flow = this.flowHolding?.(id);
     if (flow) throw new Error(`協作流程「${flow}」正在使用這個節點,流程結束後才能轉移。`);
@@ -864,6 +867,7 @@ export class Core {
     this.moving.add(id);
     let made: { info: WorktreeInfo; cwd: string; setup: string } | null = null;
     let placed = false;
+    let agyRelocated: { sessionId: string; backupDir: string } | null = null;
     try {
       const from = a.cwd;
       const oldWt = a.worktree;
@@ -894,17 +898,30 @@ export class Core {
       const literal = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
       if (literal(cwd) === literal(from) && !worktree) throw new Error('目的地和目前的工作目錄相同。');
       const samePlace = !worktree && normalizePath(cwd) === normalizePath(from);
-      if (a.backend === 'antigravity' && !samePlace) throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,只能換成指向同一個資料夾的路徑(例如資料夾改名後留下的 junction)。');
+      if (a.backend === 'antigravity' && !agyRewrite && !samePlace) throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,只能換成指向同一個資料夾的路徑(例如資料夾改名後留下的 junction)。');
       // 同一個資料夾:獨立工作區的資訊照舊保留(合併、開 PR 仍可用),舊工作區當然也不移除
       if (samePlace) worktree = oldWt;
 
       // 建立工作區可能要好幾秒:這段期間節點被終止、開始執行或有了排隊指令,就放棄這次轉移(剛建的工作區會清掉)
       if (this.agents.get(id) !== a || this.terminating.has(id) || this.removing.has(id)) throw new Error('節點在轉移途中被終止了,已取消轉移。');
+      if (this.renewing.has(id)) throw new Error('節點在轉移途中開始換新對話,已取消轉移。');
       if (BUSY.has(a.state) || this.starting.has(id) || a.pendingApproval || a.pendingQuestion || a.queued.length) throw new Error('節點在轉移途中開始執行或有了排隊指令,已取消轉移,請等它停下來再試。');
 
       // 停下 session(休眠中的節點本來就沒有 session),換工作目錄;原本醒著的才用同一個 session 在新資料夾續接
       const wasAwake = this.sessions.has(id);
+      const oldSession = this.sessions.get(id) as { processExited?: boolean } | undefined;
       if (wasAwake) await this.stopSession(id);
+      // Antigravity 實驗功能:session 停下後(agy 行程已結束)備份並改寫對話檔記住的工作區;失敗就留在原地、照原樣續接
+      if (agyRewrite && !samePlace && a.sessionId && !this.capabilities.get(a.backend)?.simulated) {
+        try {
+          if (oldSession?.processExited === false) throw new Error('Antigravity 的行程還沒結束,沒有改寫對話檔;請稍後再試。');
+          agyRelocated = { sessionId: a.sessionId, ...relocateAgyConversation(this.sessionRoots.agy, a.sessionId, cwd) };
+        } catch (e) {
+          this.moving.delete(id);
+          if (wasAwake && this.agents.get(id) === a) this.startSession(a);
+          throw e;
+        }
+      }
       a.cwd = cwd;
       a.worktree = worktree;
       this.store.updateAgentPlace(a);
@@ -915,6 +932,7 @@ export class Core {
       const notes = [samePlace
         ? `工作目錄的路徑從「${from}」改成「${cwd}」(實際是同一個資料夾),用同一個 session 續接,對話內容保留。`
         : `工作目錄已從「${from}」換到「${cwd}」,用同一個 session 續接,對話內容保留。下一則指令會先通知節點以新的資料夾為準。`];
+      if (agyRelocated) notes.push(`(實驗功能)已改寫 Antigravity 對話檔記住的工作區,原本的對話檔備份在 ${agyRelocated.backupDir}。`);
       if (setup) notes.push(setup);
       // 舊的獨立工作區照終止時的規則處理;新的工作目錄在舊工作區裡面時一律保留(前面已擋下,這裡再保險一次)
       if (oldWt && oldWt.path !== worktree?.path && !inside(cwd, oldWt.path)) {
@@ -933,6 +951,8 @@ export class Core {
       return { agent: { ...a }, note };
     } catch (e) {
       // 還沒換過去就失敗:剛建立的工作區沒有任何修改,整個移除
+      // 對話檔已改寫、但登記新工作目錄失敗:把對話檔放回備份,免得它指向被清掉的工作區
+      if (agyRelocated && !placed) { try { restoreAgyConversation(this.sessionRoots.agy, agyRelocated.sessionId, agyRelocated.backupDir); } catch { /* 備份仍在,說明裡有位置 */ } }
       if (made && !placed) await removeWorktree(made.info, true).catch(() => false);
       throw e;
     } finally {

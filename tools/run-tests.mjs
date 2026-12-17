@@ -35,6 +35,7 @@ const SUITES = [
   { name: 'voice-summary', group: 'unit', min: 0.1, ...node('tests/voice-summary.test.mjs') },
   { name: 'agy-allow', group: 'unit', min: 0.1, ...node('tests/agy-allow.test.mjs') },
   { name: 'agy-media', group: 'unit', min: 0.1, ...node('tests/agy-media.test.mjs') },
+  { name: 'agy-relocate', group: 'unit', min: 0.1, ...node('tests/agy-relocate.test.mjs') },
   { name: 'mcp-schema', group: 'unit', min: 0.1, ...node('tests/mcp-schema.test.mjs') },
   { name: 'memory-write', group: 'unit', min: 0.1, ...node('tests/memory-write.test.mjs') },
   { name: 'meeting-record', group: 'unit', min: 0.1, ...node('tests/meeting-record.test.mjs') },

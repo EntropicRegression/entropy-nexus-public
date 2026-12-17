@@ -45,6 +45,11 @@
     expect('Antigravity 換成同一個資料夾的另一條路徑可以', gAlias.ok, gAlias.err);
     await until('Antigravity 轉移後待命', idle(g.id));
     expect('Antigravity 登記的工作目錄更新', (await snapOf(g.id)).cwd.toLowerCase() === alias.toLowerCase());
+    // 實驗功能(白板 #253):勾了改寫對話檔就能換到別的資料夾(假後台沒有對話檔,只檢查放行與登記)
+    const gRw = await tryMove(g.id, { kind: 'folder', path: other, agyRewrite: true });
+    expect('Antigravity 勾實驗功能可以換到別的資料夾', gRw.ok, gRw.err);
+    await until('Antigravity 實驗轉移後待命', idle(g.id));
+    expect('Antigravity 實驗轉移後登記的工作目錄更新', (await snapOf(g.id)).cwd.toLowerCase() === other.toLowerCase());
 
     const x = await mk('轉移-codex', 'codex');
     const xOther = await tryMove(x.id, { kind: 'folder', path: other });

@@ -341,6 +341,9 @@ class AntigravitySession implements AdapterSession {
     // 這個後台不會送出授權請求
   }
 
+  /** 子行程是否已確實結束(收到 exit);改寫 agy 對話檔前要確認(白板 #253)。 */
+  get processExited(): boolean { return this.exited; }
+
   stop(): Promise<void> {
     this.stopping = true;
     if (this.exited) return Promise.resolve();
@@ -348,7 +351,7 @@ class AntigravitySession implements AdapterSession {
       const done = () => { clearTimeout(timer); resolve(); };
       this.child.once('exit', done);
       this.child.stdin.end();
-      const timer = setTimeout(() => { this.kill(); setTimeout(done, 1500); }, 2500);
+      const timer = setTimeout(() => { this.kill(); setTimeout(done, 5000); }, 2500);
     });
   }
 
