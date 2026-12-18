@@ -23,6 +23,8 @@ import { ScheduleContext, SchedulePanel, scheduleAvailable, useSchedules } from 
 import { BoardScene, type BoardMore } from './board';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
 import { backendColorNum, registerCaps, ZONE_TITLE, hex } from './theme';
+import { setPortraitMode, usePortraitMode } from './portrait-mode';
+import { nextPortraitMode } from '../../shared/l2d';
 import appIcon from './assets/icon-64.png';
 
 const MAX_EVENTS = 80;
@@ -111,8 +113,8 @@ export function App() {
   const [avatarsOn, setAvatarsOn] = useState(() => localStorage.getItem('nexus.avatars') !== '0');
   // 畫面下方的即時紀錄列:預設開啟,設定會記住。關閉時事件照收進 eventsRef(不遺失),但不更新 state、不重繪,打開時再一次補上
   const [logOn, setLogOn] = useState(() => localStorage.getItem('nexus.log') !== '0');
-  // 對話視窗(與會議室)左側的立繪:預設開啟,設定會記住。關閉時對話內容佔滿整個寬度
-  const [portraitOn, setPortraitOn] = useState(() => localStorage.getItem('nexus.portrait') !== '0');
+  // 對話視窗(與會議室)左側的立繪:關/靜態/動態(自動),預設動態,設定會記住(portrait-mode.ts)。關閉時對話內容佔滿整個寬度
+  const portraitMode = usePortraitMode();
   const logOnRef = useRef(logOn);
   const eventsRef = useRef<NexusEvent[]>([]);
   const toggleLog = () => {
@@ -324,7 +326,7 @@ export function App() {
 
   return (
     <ScheduleContext.Provider value={scheduleAvailable ? sched : null}>
-    <div className={`shell ${logOn ? '' : 'log-off'} ${portraitOn ? '' : 'portrait-off'}`}>
+    <div className={`shell ${logOn ? '' : 'log-off'} ${portraitMode === 'off' ? 'portrait-off' : ''}`}>
       {cliOpen && <CliSetup onClose={() => setCliOpen(false)} />}
       <header className="topbar">
         <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
@@ -370,7 +372,7 @@ ${c.note}` : ''}`}>
       {settingsTab && (
         <SettingsDrawer tab={settingsTab} onTab={openSettings} onClose={() => setSettingsTab(null)}
           avatarsOn={avatarsOn} onAvatars={() => { localStorage.setItem('nexus.avatars', avatarsOn ? '0' : '1'); setAvatarsOn(!avatarsOn); }}
-          portraitOn={portraitOn} onPortrait={() => { localStorage.setItem('nexus.portrait', portraitOn ? '0' : '1'); setPortraitOn(!portraitOn); }}
+          portraitMode={portraitMode} onPortrait={() => setPortraitMode(nextPortraitMode(portraitMode))}
           logOn={logOn} onLog={toggleLog}
           muted={muted} onMuted={() => { setMuted(!muted); setMutedState(!muted); }}
           onKeys={() => { setSettingsTab(null); setShowKeys(v => !v); }}

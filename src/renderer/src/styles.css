@@ -197,6 +197,11 @@ button.mute { font-size: 12px; }
 .portrait-frame { width: 100%; height: 100%; max-height: 100%; border: 1px solid; border-bottom-width: 2px; background: linear-gradient(180deg, rgba(63, 216, 230, 0.06), rgba(6, 10, 18, 0.6)); overflow: hidden; clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
 .portrait-frame img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; filter: drop-shadow(0 0 12px rgba(63, 216, 230, 0.25)); }
 .portrait-frame.mood-asleep img { filter: grayscale(0.7) brightness(0.6); }
+/* L2D 動態立繪(白板 #252):canvas 疊在靜態圖上面;播放中才把靜態圖藏起來,載入中、排隊、失敗時看到的都是靜態圖 */
+.portrait-frame { position: relative; }
+.portrait-frame .l2d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.portrait-frame.l2d-on img { visibility: hidden; }
+.portrait-frame.mood-asleep .l2d-canvas { filter: brightness(0.75); }
 .dlg-portrait { align-items: stretch; }
 .dlg-portrait .portrait { align-self: flex-end; }
 

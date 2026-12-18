@@ -320,7 +320,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); const dropped = [...e.dataTransfer.files]; if (window.nexus.uploadFile) uploadAll(dropped); else addFiles(dropped.map(f => window.nexus.pathForFile(f))); }}>
       <div className="dlg-portrait">
-        <Portrait backend={a.backend} state={a.state} character={a.character} />
+        <Portrait backend={a.backend} state={a.state} character={a.character} agentId={a.id} />
       </div>
       <div className="dlg-main">
         <header className="dlg-id">
@@ -627,7 +627,7 @@ export function MeetingDialog({ meeting: m, agents, ended, onClose }: { meeting:
     <section className={`dialog meeting-dialog ${full ? 'full' : ''} ${ended ? 'ended' : ''}`} data-meeting={m.id} aria-label={`會議室:${m.topic}`}>
       <div className="dlg-portrait meeting-portrait" data-speaker={shownId}>
         {/* 換發言者時重新掛載,沒有立繪就退回預設圖 */}
-        <Portrait key={shownId} backend={shown?.backend ?? 'claude'} state={shown?.state ?? 'idle'} character={shown?.character ?? ''} />
+        <Portrait key={shownId} backend={shown?.backend ?? 'claude'} state={shown?.state ?? 'idle'} character={shown?.character ?? ''} place="meeting" agentId={shownId} />
         <div className="mp-caption">
           <span className={`mp-role ${isHost ? 'host' : ''}`}>{isHost ? '主持人' : '與會節點'}</span>
           <b title={nameOf(shownId)}>{nameOf(shownId)}</b>

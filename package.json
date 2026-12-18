@@ -78,6 +78,21 @@
           "*.md",
           "*.json"
         ]
+      },
+      {
+        "from": "resources/portraits",
+        "to": "sample-portraits",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "src/renderer/src/vendor/p2l",
+        "to": "licenses/psd2live-player",
+        "filter": [
+          "LICENSE",
+          "THIRD_PARTY_NOTICES.txt"
+        ]
       }
     ],
     "asarUnpack": [

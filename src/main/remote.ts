@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import QRCode from 'qrcode';
@@ -12,7 +12,7 @@ import { allowAttachments } from './attachments';
 import type { Core } from './core';
 import { ringTargets, type CallRing, type RingPush, type RingSettings } from './call-ring';
 import { IMAGE_HEADERS, readAllowed } from './media';
-import { portraitFile } from './portraits';
+import { l2dFile, l2dManifestBody, portraitFile } from './portraits';
 import page from './remote-page.html?raw';
 import shim from './remote-shim.js?raw';
 import type { Store } from './store';
@@ -51,7 +51,8 @@ const ASSET_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
 };
 const PORTRAIT_TYPES: Record<string, string> = { '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
-const FULL_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'";
+// 'wasm-unsafe-eval':L2D 立繪的播放器(WebAssembly,白板 #252)
+const FULL_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'";
 
 let methods: Methods = {};
 let fullCache: { mtime: number; html: string } | null = null;
@@ -399,7 +400,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (!path.startsWith('/api/')) { res.writeHead(404).end(); return; }
-  const device = deviceOf(req, req.method === 'GET' && (path === '/api/file' || path === '/api/portrait'));
+  const device = deviceOf(req, req.method === 'GET' && (path === '/api/file' || path === '/api/portrait' || path === '/api/portrait-l2d'));
   if (!device) { json(res, 401, { error: '尚未配對或配對已被撤銷。' }); return; }
 
   // ---------- 權限:每個請求先對照 access.ts 的規則;不通過就回 403,會改變狀態的嘗試寫進操作紀錄
@@ -459,6 +460,32 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!file || !body) { res.writeHead(404).end(); return; }
     res.writeHead(200, { ...IMAGE_HEADERS, 'Content-Type': PORTRAIT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': body.length });
     res.end(body);
+    return;
+  }
+  // L2D 立繪(白板 #252):manifest、模型、poster;角色必須在清單裡,檔名只用 manifest 裡檢查過的名稱。
+  // 模型可能很大(上限 160 MB):用串流送,不整個讀進主行程的記憶體;網址帶模型版本(v),讓瀏覽器快取一段時間
+  if (req.method === 'GET' && path === '/api/portrait-l2d') {
+    const c = url.searchParams.get('c') ?? '';
+    const f = url.searchParams.get('f') ?? '';
+    if (f === 'manifest') {
+      const body = l2dManifestBody(c);
+      if (!body) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { ...IMAGE_HEADERS, 'Cache-Control': 'no-cache', 'Content-Type': 'application/json' });
+      res.end(body);
+      return;
+    }
+    const file = l2dFile(c, f);
+    let size = -1;
+    if (file) { try { size = statSync(file).size; } catch { /* 讀不到 */ } }
+    if (!file || size < 0) { res.writeHead(404).end(); return; }
+    const type = f === 'model' ? 'application/octet-stream' : PORTRAIT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+    const stream = createReadStream(file);
+    stream.once('error', () => { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); });
+    stream.once('open', () => {
+      res.writeHead(200, { ...IMAGE_HEADERS, 'Cache-Control': 'private, max-age=3600', 'Content-Type': type, 'Content-Length': size });
+      stream.pipe(res);
+    });
+    res.once('close', () => stream.destroy());
     return;
   }
   if (req.method === 'GET' && path === '/api/dirs') { json(res, 200, listDirs(url.searchParams.get('path') ?? '')); return; }

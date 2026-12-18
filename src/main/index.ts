@@ -658,7 +658,10 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     initProcs(dir);
     const reaped = await reapStale();
     if (reaped) console.log(`已清除上次留下的 ${reaped} 個 CLI 子行程`);
-    initPortraits(dir);
+    // 內建的角色資料夾(L2D 範例角色,白板 #252):開發模式在專案的 resources/portraits,打包版由 extraResources 放在 resources/sample-portraits。
+    // 假資料模式(測試)預設不列出,免得改變既有測試的角色清單;NEXUS_SAMPLE_PORTRAITS=1 時列出。
+    const sampleOn = process.env.NEXUS_FAKE !== '1' || process.env.NEXUS_SAMPLE_PORTRAITS === '1';
+    initPortraits(dir, sampleOn ? [join(app.getAppPath(), 'resources', 'portraits'), join(process.resourcesPath ?? '', 'sample-portraits')] : []);
     initWorktrees(dir);
     initAttachments(dir);
     handlePortraitRequests();

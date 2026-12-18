@@ -154,7 +154,48 @@ function pump(): void {
 /** 正在播放的合成語音(Phase 3:節點自己的聲音)。 */
 let audio: { el: HTMLAudioElement; url: string } | null = null;
 
+// L2D 立繪的嘴型同步(白板 #252):有動態立繪在等這個節點的聲音時,播放的語音多接一個 AnalyserNode,立繪每幀讀音量。
+// 只在 AudioContext 已經在執行時接(接上之後聲音改經過 AudioContext,暫停中的 context 會讓語音沒聲音)。
+let lip: { agentId: string; src: MediaElementAudioSourceNode; analyser: AnalyserNode; buf: Uint8Array<ArrayBuffer> } | null = null;
+const lipWanted = new Map<string, number>();
+
+/** 動態立繪掛載時登記要這個節點的嘴型;回傳取消登記的函式。 */
+export function wantLipSync(agentId: string): () => void {
+  lipWanted.set(agentId, (lipWanted.get(agentId) ?? 0) + 1);
+  return () => { const n = (lipWanted.get(agentId) ?? 1) - 1; if (n > 0) lipWanted.set(agentId, n); else lipWanted.delete(agentId); };
+}
+
+/** 這個節點的語音目前的音量(0..1);沒有在念它的語音就是 0。 */
+export function speechLevel(agentId: string): number {
+  if (!lip || lip.agentId !== agentId) return 0;
+  lip.analyser.getByteTimeDomainData(lip.buf);
+  let sum = 0;
+  for (const v of lip.buf) { const d = (v - 128) / 128; sum += d * d; }
+  return Math.min(1, Math.sqrt(sum / lip.buf.length) * 5);
+}
+
+function attachLip(el: HTMLAudioElement, agentId: string): void {
+  if (!lipWanted.has(agentId)) return;
+  try {
+    ctx ??= new AudioContext();
+    if (ctx.state !== 'running') return;
+    const src = ctx.createMediaElementSource(el);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    analyser.connect(ctx.destination);
+    lip = { agentId, src, analyser, buf: new Uint8Array(analyser.fftSize) };
+  } catch { /* 接不上就不做嘴型,聲音照常 */ }
+}
+
+function detachLip(): void {
+  if (!lip) return;
+  try { lip.src.disconnect(); lip.analyser.disconnect(); } catch { /* 已經斷開 */ }
+  lip = null;
+}
+
 function stopAudio(): void {
+  detachLip();
   if (!audio) return;
   audio.el.onended = null;
   audio.el.onerror = null;
@@ -209,6 +250,7 @@ function playAudio(item: Item, r: { audio: ArrayBuffer; mime: string; engine: st
   const url = URL.createObjectURL(new Blob([r.audio], { type: r.mime || 'audio/wav' }));
   const el = new Audio(url);
   audio = { el, url };
+  attachLip(el, item.n.agentId);
   el.onended = finish;
   // onerror 與 play() 失敗可能都會觸發:只處理一次
   let handled = false;

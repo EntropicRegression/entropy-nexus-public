@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "runtime": "3.9.1",
+  "name": "Anima",
+  "model": "model.p2lrt",
+  "poster": "poster.png",
+  "canvas": [1664, 2496],
+  "view": {
+    "focus": {
+      "dialog": [434, 90, 796, 1421],
+      "meeting": [494, 90, 676, 1207]
+    }
+  },
+  "states": {
+    "neutral": {},
+    "thinking": { "look": [0.45, 0.55] },
+    "busy": { "look": [0, -0.35] },
+    "asking": { "expression": "surprised" },
+    "troubled": { "expression": "sad" },
+    "asleep": { "expression": "sleepy", "params": { "ParamEyeLOpen": 0, "ParamEyeROpen": 0 } }
+  }
+}
