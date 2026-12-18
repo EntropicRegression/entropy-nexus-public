@@ -296,8 +296,11 @@ export function nextPortraitMode(m: PortraitMode): PortraitMode {
 
 // ---------- 動畫名額
 
-/** 同時最多幾個即時動畫(目前選取的對話視窗、會議室正在發言的人)。其他立繪顯示靜態圖,不建立 player。 */
-export const LIVE_SLOTS = 2;
+/**
+ * 同時最多幾個即時動畫。畫面上同時只有一個立繪:App 只會顯示選取節點的對話視窗或會議室其中一個(room && !selected),
+ * 會議室也只顯示正在發言的那一位;換角色時舊元件先清理(釋放名額)再掛新的,所以 1 個就夠。其他立繪顯示靜態圖,不建立 player。
+ */
+export const LIVE_SLOTS = 1;
 /** 即時動畫的幀率上限(預設);manifest 的 fpsCap 可以調低,範圍 FPS_RANGE。 */
 export const LIVE_FPS = 30;
 export const FPS_RANGE: readonly [number, number] = [10, 30];

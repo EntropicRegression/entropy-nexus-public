@@ -184,9 +184,26 @@ await test('顯示設定:舊的開關換成三段,依序切換', () => {
   assert.equal(nextPortraitMode('off'), 'live');
 });
 
-await test('動畫名額:最多 2 個,其他排隊,釋放後依序補上', () => {
-  assert.equal(LIVE_SLOTS, 2);
-  const s = new LiveSlots();
+await test('動畫名額:預設 1 個;換角色時先釋放舊的再要新的,新的馬上拿到', () => {
+  assert.equal(LIVE_SLOTS, 1);
+  const d = new LiveSlots();
+  const late = [];
+  // React 換 key 或從對話視窗切到會議室:同一次提交先跑舊元件的清理(release),再跑新元件的 effect(request)
+  assert.equal(d.request('dialog-1', () => late.push('dialog-1')), true);
+  d.release('dialog-1');
+  assert.equal(d.request('meeting-2', () => late.push('meeting-2')), true, '交接時不必排隊');
+  assert.deepEqual(d.holders(), ['meeting-2']);
+  // 舊的還沒釋放就有人要:排隊,舊的釋放後補上(不會卡住)
+  assert.equal(d.request('meeting-3', () => late.push('meeting-3')), false);
+  d.release('meeting-2');
+  assert.deepEqual(late, ['meeting-3']);
+  assert.deepEqual(d.holders(), ['meeting-3']);
+  d.release('meeting-3');
+  assert.deepEqual(d.holders(), []);
+});
+
+await test('動畫名額:上限 2 時,其他排隊,釋放後依序補上', () => {
+  const s = new LiveSlots(2);
   const granted = [];
   assert.equal(s.request('dialog-1', () => granted.push('dialog-1')), true);
   assert.equal(s.request('meeting-2', () => granted.push('meeting-2')), true);

@@ -80,7 +80,7 @@ export function SettingsDrawer(p: SettingsProps) {
           <div className="pop-row">
             <button className={`ghost mute portrait-mode ${p.portraitMode === 'off' ? '' : 'on'}`} data-mode={p.portraitMode} onClick={p.onPortrait} title="對話視窗與會議室左側的角色立繪;按一下依序切換 動態(自動)→ 靜態 → 關">立繪 {PORTRAIT_MODE_LABEL[p.portraitMode]}</button>
             <span className="set-label">對話視窗的角色立繪</span>
-            <Help title="角色立繪">對話視窗與會議室左側的角色立繪,按鈕依序切換三段。動態(自動):角色資料夾有 l2d 模型時,目前選取的對話視窗與會議室的發言者播放動畫(同時最多 2 個),其他、或載入失敗時顯示靜態圖。靜態:只顯示圖檔。關:不顯示立繪;關閉時對話內容佔滿整個寬度。</Help>
+            <Help title="角色立繪">對話視窗與會議室左側的角色立繪,按鈕依序切換三段。動態(自動):角色資料夾有 l2d 模型時,目前開著的對話視窗或會議室的發言者播放動畫(同時只有一個),載入失敗時顯示靜態圖。靜態:只顯示圖檔。關:不顯示立繪;關閉時對話內容佔滿整個寬度。</Help>
           </div>
           <div className="pop-row">
             <button className={`ghost mute ${p.logOn ? 'on' : ''}`} onClick={p.onLog} title="畫面下方的即時紀錄列(狀態變化、工具開始與結束)">{p.logOn ? '紀錄列 開' : '紀錄列 關'}</button>

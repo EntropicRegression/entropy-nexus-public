@@ -19,7 +19,7 @@ const MOOD: Record<AgentState, Mood> = {
 
 // ---------- L2D 動態立繪(白板 #252)
 
-/** 動畫名額:同時最多 2 個(選取的對話視窗、會議室的發言者),其他顯示靜態圖。 */
+/** 動畫名額:畫面上同時只有一個立繪(對話視窗或會議室的發言者),名額 1 個;換角色時舊的先釋放再交給新的。 */
 const slots = new LiveSlots(LIVE_SLOTS);
 let serial = 0;
 
