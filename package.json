@@ -80,10 +80,10 @@
         ]
       },
       {
-        "from": "resources/portraits",
-        "to": "sample-portraits",
+        "from": "docs",
+        "to": "docs",
         "filter": [
-          "**/*"
+          "L2D立繪匯入與角色格式.md"
         ]
       },
       {

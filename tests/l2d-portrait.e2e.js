@@ -1,6 +1,7 @@
 // L2D 動態立繪(白板 #252)。假資料模式,由 tests/l2d-portrait.sh 啟動。
 // 檢查:nexus-portrait://l2d/ 的檔案與路徑防護、沒有靜態圖時退回 poster、動態(自動)模式下範例角色播放動畫
 // (這台電腦沒有 WebGL 時改成檢查退回靜態圖)、沒有 L2D 或 L2D 壞掉的角色顯示靜態圖、卸載後釋放名額、三段設定。
+// 範例角色(anima)要本機有測試用的範例模型才會放進立繪資料夾;沒有時需要真模型的檢查印出「略過」。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -8,7 +9,7 @@
   const until = async (what, fn, timeout = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(200); } throw new Error(`等不到:${what}`); };
   let bad = 0;
   const expect = (label, ok, detail = '') => { if (!ok) bad++; log(`${ok ? '通過' : '不符'}:${label}${detail ? ` → ${detail}` : ''}`); };
-  const SAMPLE = '範例-Anima';
+  const SAMPLE = 'anima';
   const enc = encodeURIComponent;
   const status = async url => { try { return (await fetch(url)).status; } catch { return 'error'; } };
   const frame = () => document.querySelector('.dlg-portrait .portrait-frame');
@@ -19,31 +20,36 @@
     localStorage.removeItem('nexus.portrait');
     const cwd = window.__TEST_CWD__;
     const chars = (await window.nexus.getSnapshot()).characters;
-    expect('角色清單有內建範例與測試角色', [SAMPLE, 'plain', 'broken', 'badmodel'].every(c => chars.includes(c)), JSON.stringify(chars));
+    const has = chars.includes(SAMPLE);
+    expect('角色清單有測試角色(只有 l2d 的角色也算)', ['plain', 'broken', 'badmodel', 'posteronly'].every(c => chars.includes(c)), JSON.stringify(chars));
+    if (!has) log('略過:本機沒有測試用的範例模型(tests/fixtures/l2d-sample/model.p2lrt),不檢查實際播放');
 
     // ---- 協定與路徑防護
-    const r = await fetch(`nexus-portrait://l2d/${enc(SAMPLE)}/manifest`);
+    const r = await fetch('nexus-portrait://l2d/posteronly/manifest');
     const m = r.ok ? await r.json() : null;
-    expect('範例角色的 manifest 讀得到', r.status === 200 && m?.format === 1 && m?.model === 'model.p2lrt', String(r.status));
+    expect('manifest 讀得到,附上模型版本', r.status === 200 && m?.format === 1 && m?.model === 'model.p2lrt' && /^4096-\d+$/.test(m?.__modelVersion ?? ''), `${r.status} ${m?.__modelVersion}`);
     expect('manifest 寫了跳出資料夾的模型 → 整個 L2D 不算', (await status(`nexus-portrait://l2d/broken/manifest`)) === 404 && (await status(`nexus-portrait://l2d/broken/model`)) === 404);
     expect('沒有 L2D 的角色、不認得的檔案種類、不在清單的角色都是 404',
-      (await status('nexus-portrait://l2d/plain/manifest')) === 404 && (await status(`nexus-portrait://l2d/${enc(SAMPLE)}/secret`)) === 404
+      (await status('nexus-portrait://l2d/plain/manifest')) === 404 && (await status('nexus-portrait://l2d/posteronly/secret')) === 404
       && (await status(`nexus-portrait://l2d/${enc('..\\..')}/manifest`)) === 404 && (await status('nexus-portrait://l2d/nobody/model')) === 404);
-    const head = await fetch(`nexus-portrait://l2d/${enc(SAMPLE)}/model`).then(x => x.arrayBuffer()).then(b => new TextDecoder().decode(new Uint8Array(b, 0, 5)));
-    expect('模型讀成位元組', head === 'P2LRT', head);
-    const poster = await fetch(`nexus-portrait://c/${enc(SAMPLE)}/asleep`);
-    expect('沒有靜態立繪的角色退回 poster', poster.status === 200 && (await poster.blob()).size > 100000, String(poster.status));
+    const size = await fetch('nexus-portrait://l2d/posteronly/model').then(x => x.arrayBuffer()).then(b => b.byteLength);
+    expect('模型讀成位元組', size === 4096, String(size));
+    if (has) {
+      const head = await fetch(`nexus-portrait://l2d/${enc(SAMPLE)}/model`).then(x => x.arrayBuffer()).then(b => new TextDecoder().decode(new Uint8Array(b, 0, 5)));
+      expect('範例模型的檔頭', head === 'P2LRT', head);
+    }
+    const poster = await fetch('nexus-portrait://c/posteronly/asleep');
+    expect('沒有靜態立繪的角色退回 poster', poster.status === 200 && (await poster.blob()).size > 1000, String(poster.status));
 
     // ---- 動態(自動):範例角色播放動畫
     const gl = (() => { const c = document.createElement('canvas').getContext('webgl'); c?.getExtension('WEBGL_lose_context')?.loseContext(); return !!c; })();
     log('這台電腦的 WebGL:', gl ? '有' : '沒有');
-    for (const [name, character] of [['Sample', SAMPLE], ['Plain', 'plain'], ['Broken', 'broken'], ['BadModel', 'badmodel']]) {
+    for (const [name, character] of [...(has ? [['Sample', SAMPLE]] : []), ['Plain', 'plain'], ['Broken', 'broken'], ['BadModel', 'badmodel'], ['PosterOnly', 'posteronly']]) {
       await window.nexus.createAgent({ name, character, model: '', backend: 'claude', cwd, permissionMode: 'ask' });
     }
     await wait(800);
-    window.__nexusSelect('Sample');
-    const s1 = await until('範例角色的立繪載入完成', () => (['live', 'failed'].includes(l2d()) ? l2d() : null));
-    if (gl) {
+    const s1 = has ? (window.__nexusSelect('Sample'), await until('範例角色的立繪載入完成', () => (['live', 'failed'].includes(l2d()) ? l2d() : null))) : '';
+    if (!has) { /* 沒有範例模型:不檢查實際播放 */ } else if (gl) {
       expect('範例角色播放動畫', s1 === 'live', s1);
       const cv = frame().querySelector('canvas.l2d-canvas');
       const rect = cv?.getBoundingClientRect();
@@ -95,10 +101,13 @@
     window.__nexusSelect('BadModel');
     const s2 = await until('壞掉的模型有結果', () => (['live', 'failed'].includes(l2d()) ? l2d() : null));
     expect('模型不是 .p2lrt → 退回靜態圖、不佔名額', s2 === 'failed' && frame().querySelector('img')?.naturalWidth > 0 && holders().length === 0, `${s2} ${JSON.stringify(holders())}`);
+    window.__nexusSelect('PosterOnly');
+    const s4 = await until('只有 poster 的角色有結果', () => (['live', 'failed'].includes(l2d()) ? l2d() : null));
+    expect('沒有靜態圖、模型壞掉 → 顯示 poster', s4 === 'failed' && frame().querySelector('img')?.naturalWidth > 0, s4);
     await shot('l2d-2-fallback');
 
     // ---- 反覆掛載與卸載:名額每次都釋放
-    if (gl) {
+    if (gl && has) {
       for (let i = 0; i < 4; i++) {
         window.__nexusSelect('Sample');
         await until(`第 ${i + 1} 次載入`, () => l2d() === 'live');
@@ -114,7 +123,7 @@
     expect('預設是動態(自動)', btn()?.dataset.mode === 'live' && btn().textContent.includes('動態'), btn()?.textContent);
     btn().click(); await wait(500);
     expect('切成靜態並記住', btn().dataset.mode === 'static' && localStorage.getItem('nexus.portrait') === 'static');
-    window.__nexusSelect('Sample');
+    window.__nexusSelect(has ? 'Sample' : 'PosterOnly');
     await wait(1500);
     expect('靜態模式不建立動畫、顯示 poster', l2d() === 'off' && !frame().querySelector('canvas') && frame().querySelector('img')?.naturalWidth > 0 && holders().length === 0, l2d());
     await shot('l2d-3-static');
@@ -122,7 +131,7 @@
     expect('切成關:不顯示立繪', btn().dataset.mode === 'off' && localStorage.getItem('nexus.portrait') === '0' && document.querySelector('.shell').classList.contains('portrait-off'));
     btn().click(); await wait(500);
     expect('再切回動態', btn().dataset.mode === 'live' && localStorage.getItem('nexus.portrait') === '1');
-    if (gl) {
+    if (gl && has) {
       await until('切回動態後重新播放', () => l2d() === 'live');
       expect('切回動態後重新播放', true);
     }

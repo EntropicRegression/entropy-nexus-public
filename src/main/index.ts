@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, session, shell } from 'electron';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { backendLabel, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CliSetupView, type CreateAgentInput, type ForkAgentInput, type HealthFix, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
 import { allowAttachments, attachmentPreview, initAttachments, savePastedImage } from './attachments';
@@ -9,7 +9,7 @@ import { backendsDir, BACKEND_FILE_MAX, descriptorOf, loadCustomBackends, parseD
 import { AcpAdapter } from './adapters/acp';
 import { BACKEND_PALETTE, isBuiltinBackend, parseCustomBackend, type CustomBackend } from '../shared/backends';
 import { CallVoice, fakeWav } from './call-voice';
-import { avatarDataUrl, handlePortraitRequests, initPortraits, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
+import { avatarDataUrl, handlePortraitRequests, initPortraits, L2D_GUIDE_FILE, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
 import { FILE_SCHEME, handleFileRequests, initMedia } from './media';
 import { Interop } from './interop';
 import { initProcs, reapStale } from './procs';
@@ -658,10 +658,9 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     initProcs(dir);
     const reaped = await reapStale();
     if (reaped) console.log(`已清除上次留下的 ${reaped} 個 CLI 子行程`);
-    // 內建的角色資料夾(L2D 範例角色,白板 #252):開發模式在專案的 resources/portraits,打包版由 extraResources 放在 resources/sample-portraits。
-    // 假資料模式(測試)預設不列出,免得改變既有測試的角色清單;NEXUS_SAMPLE_PORTRAITS=1 時列出。
-    const sampleOn = process.env.NEXUS_FAKE !== '1' || process.env.NEXUS_SAMPLE_PORTRAITS === '1';
-    initPortraits(dir, sampleOn ? [join(app.getAppPath(), 'resources', 'portraits'), join(process.resourcesPath ?? '', 'sample-portraits')] : []);
+    // L2D 立繪的使用說明(白板 #252):開發模式在專案的 docs/,打包版由 extraResources 放在 resources/docs/;啟動時複製進立繪資料夾
+    const guide = [join(app.getAppPath(), 'docs', L2D_GUIDE_FILE), join(process.resourcesPath ?? '', 'docs', L2D_GUIDE_FILE)].find(p => existsSync(p)) ?? '';
+    initPortraits(dir, guide);
     initWorktrees(dir);
     initAttachments(dir);
     handlePortraitRequests();

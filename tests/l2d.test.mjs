@@ -1,6 +1,6 @@
 // 驗收:L2D 立繪(白板 #252)的純邏輯:manifest 檢查與路徑防護、版本相容、模型檔頭、狀態對應與退回 neutral、
 // 靜態圖的退回順序、裁切範圍換算、顯示設定的三段值與舊設定、動畫名額與幀率上限;
-// 另外用打包的 p2l_runtime.wasm 在 Node 裡載入內建範例角色的模型,確認範例 manifest 用到的名稱模型裡都有。
+// 另外用打包的 p2l_runtime.wasm 檢查 ABI;本機有測試用的範例模型(tests/fixtures/l2d-sample/,不進版本庫)時再實際載入,確認範例 manifest 用到的名稱模型裡都有。
 // 用法:在 app 資料夾執行 node tests/l2d.test.mjs(Node 22.18 以上可直接載入 .ts)
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -12,7 +12,7 @@ import {
 } from '../src/shared/l2d.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const SAMPLE = join(ROOT, 'resources', 'portraits', '範例-Anima', 'l2d');
+const SAMPLE = join(ROOT, 'tests', 'fixtures', 'l2d-sample');
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log('[ok]', name); };
 
@@ -237,18 +237,29 @@ await test('幀率上限 30fps:60Hz 的 rAF 每兩次畫一次', () => {
   assert.equal(dueFrame(132, 100), true);
 });
 
-// 範例角色的模型不在版本庫裡(例如還沒決定能不能公開)時略過這兩項
-const hasSample = existsSync(join(SAMPLE, 'model.p2lrt'));
-if (!hasSample) console.log('[略過] 沒有內建範例角色的模型(resources/portraits/範例-Anima/l2d/model.p2lrt)');
-if (hasSample) await test('內建範例角色:manifest 通過檢查,檔案齊全', () => {
+// 測試用的範例 manifest 在版本庫裡;模型與 poster 很大、不公開,只放在本機(tests/fixtures/l2d-sample/,見 .gitignore)
+await test('測試用的範例 manifest 通過檢查', () => {
   const r = parseL2dManifest(JSON.parse(readFileSync(join(SAMPLE, 'manifest.json'), 'utf8')));
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(r.warnings, []);
   assert.equal(runtimeCompatible(r.manifest.runtime), true);
-  assert.ok(existsSync(join(SAMPLE, r.manifest.model)) && existsSync(join(SAMPLE, r.manifest.poster)));
   assert.deepEqual(r.manifest.view.dialog, [434, 90, 796, 1421]);
   assert.deepEqual(r.manifest.view.meeting, [494, 90, 676, 1207]);
-  assert.equal(checkModelHeader(new Uint8Array(readFileSync(join(SAMPLE, r.manifest.model)).subarray(0, 64))), true);
+});
+
+await test('打包的播放器 wasm:ABI 相容、支援 v1 與 v2 模型', async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(join(ROOT, 'src', 'renderer', 'src', 'vendor', 'p2l', 'p2l_runtime.wasm')), {});
+  const rt = instance.exports;
+  const str = p => { const b = new Uint8Array(rt.memory.buffer, p); let e = 0; while (b[e]) e++; return new TextDecoder().decode(b.subarray(0, e)); };
+  assert.ok(abiCompatible(rt.p2l_abi_version()), `ABI ${rt.p2l_abi_version().toString(16)}`);
+  const head = v => { const b = new Uint8Array(64); b.set([...'P2LRT'].map(c => c.charCodeAt(0))); new DataView(b.buffer).setUint32(8, v, true); return b; };
+  assert.ok(formatSupported(str(rt.p2l_format_support()), head(1)) && formatSupported(str(rt.p2l_format_support()), head(2)), str(rt.p2l_format_support()));
+});
+
+const hasSample = existsSync(join(SAMPLE, 'model.p2lrt'));
+if (!hasSample) console.log('[略過] 本機沒有測試用的範例模型(tests/fixtures/l2d-sample/model.p2lrt),略過實際載入模型的兩項');
+if (hasSample) await test('本機的範例模型:檔頭正確', () => {
+  assert.equal(checkModelHeader(new Uint8Array(readFileSync(join(SAMPLE, 'model.p2lrt')).subarray(0, 64))), true);
 });
 
 if (hasSample) await test('打包的播放器 wasm 載得了範例模型,manifest 用到的名稱模型裡都有', async () => {

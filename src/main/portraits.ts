@@ -14,8 +14,10 @@ const EXTS = ['png', 'webp', 'jpg', 'jpeg'];
 export const PORTRAIT_SCHEME = 'nexus-portrait';
 
 let root = '';
-/** 主控台內建的角色資料夾(唯讀,例如 L2D 範例角色);同名時使用者自己的資料夾優先。 */
-let bundled: string[] = [];
+/** 放進立繪資料夾的 L2D 說明檔名(主控台啟動時從安裝資料夾複製過來,內容有更新就覆蓋)。 */
+export const L2D_GUIDE_NAME = 'L2D立繪匯入說明.md';
+/** 安裝資料夾(打包版 resources/docs/、開發模式 docs/)裡的 L2D 使用說明檔名。 */
+export const L2D_GUIDE_FILE = 'L2D立繪匯入與角色格式.md';
 
 const README = `立繪資料夾
 
@@ -41,18 +43,14 @@ Q 版頭像(選用):在角色資料夾裡放 avatar.png(也接受 chibi_avatar.p
 動態立繪(L2D,選用):在角色資料夾裡建立 l2d 子資料夾,放 psd2live 輸出的模型(.p2lrt)、
 manifest.json(狀態對應表)與 poster.png。顯示設定的「立繪」選「動態(自動)」時,
 目前選取的對話視窗與會議室的發言者會播放動畫;其他情況、或載入失敗時顯示靜態圖
-(該表情的圖 → neutral → l2d 的 poster)。manifest 的寫法見主控台內建的範例角色。
+(該表情的圖 → neutral → l2d 的 poster)。完整的做法與 manifest.json 的寫法
+見這個資料夾裡的「L2D立繪匯入說明.md」。
 `;
 
-/**
- * 角色的資料夾:使用者的立繪資料夾裡有這個角色就只用它(不和內建的混用,使用者的 manifest 壞掉也不會偷偷改用內建模型);
- * 沒有才用內建的角色資料夾。
- */
+/** 角色的資料夾(立繪資料夾底下一層);不存在時是空陣列。 */
 function dirsOf(character: string): string[] {
   const mine = join(root, character);
-  if (existsSync(mine)) return [mine];
-  const b = bundled.map(r => join(r, character)).find(d => existsSync(d));
-  return b ? [b] : [];
+  return existsSync(mine) ? [mine] : [];
 }
 
 function find(character: string, mood: string): string | null {
@@ -70,13 +68,22 @@ function staticFile(character: string, mood: string): string | null {
   return staticFallback(mood as L2dMood, m => find(character, m), () => l2dPath(character, 'poster'));
 }
 
-/** bundledDirs:主控台內建的角色資料夾(唯讀),找不到的略過。 */
-export function initPortraits(dir: string, bundledDirs: string[] = []): void {
-  bundled = bundledDirs.filter(d => existsSync(d));
+/**
+ * guide:安裝資料夾裡的 L2D 使用說明(docs/L2D立繪匯入與角色格式.md)。有的話複製進立繪資料夾(L2D_GUIDE_NAME),
+ * 使用者按「資料夾」打開立繪資料夾就看得到;內容和現有的不同才覆蓋。
+ */
+export function initPortraits(dir: string, guide = ''): void {
   root = join(dir, 'portraits');
   mkdirSync(root, { recursive: true });
   const readme = join(root, '說明.txt');
   if (!existsSync(readme)) writeFileSync(readme, README);
+  if (guide && existsSync(guide)) {
+    try {
+      const body = readFileSync(guide);
+      const target = join(root, L2D_GUIDE_NAME);
+      if (!existsSync(target) || !readFileSync(target).equals(body)) writeFileSync(target, body);
+    } catch { /* 複製不了就算了,說明.txt 仍然在 */ }
+  }
 }
 
 export function portraitsDir(): string {
@@ -85,29 +92,21 @@ export function portraitsDir(): string {
 
 /** 資料夾裡有 neutral 圖檔或角色卡的才算一個可用的角色;只有角色卡的,畫面改用預設圖。 */
 export function listCharacters(): string[] {
-  let mine: string[] = [];
   try {
-    mine = readdirSync(root, { withFileTypes: true })
+    return readdirSync(root, { withFileTypes: true })
       .filter(d => d.isDirectory() && (find(d.name, 'neutral') || personaFile(d.name) || existsSync(join(root, d.name, 'voice.wav')) || existsSync(join(root, d.name, 'voice.en.wav')) || existsSync(join(root, d.name, 'clips')) || existsSync(join(root, d.name, 'l2d', 'manifest.json'))))
-      .map(d => d.name);
-  } catch { /* 資料夾讀不到 */ }
-  // 內建的角色(L2D 範例):有 l2d/manifest.json 或 neutral 圖檔的才列出
-  const extra: string[] = [];
-  for (const b of bundled) {
-    try {
-      for (const d of readdirSync(b, { withFileTypes: true })) {
-        if (d.isDirectory() && (existsSync(join(b, d.name, 'l2d', 'manifest.json')) || EXTS.some(e => existsSync(join(b, d.name, `neutral.${e}`))))) extra.push(d.name);
-      }
-    } catch { /* 讀不到就略過 */ }
+      .map(d => d.name)
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
   }
-  return [...new Set([...mine, ...extra])].sort((a, b) => a.localeCompare(b));
 }
 
 // ---------- L2D(白板 #252):角色資料夾的 l2d/ 子資料夾
 
 export type L2dKind = 'manifest' | 'model' | 'poster';
 
-/** 讀角色的 l2d/manifest.json 並檢查;使用者的資料夾優先。格式不對、太大、讀不到都回傳 null。 */
+/** 讀角色的 l2d/manifest.json 並檢查。格式不對、太大、讀不到都回傳 null。 */
 function l2dManifest(character: string): { dir: string; manifest: L2dManifest } | null {
   for (const d of dirsOf(character)) {
     const dir = join(d, 'l2d');

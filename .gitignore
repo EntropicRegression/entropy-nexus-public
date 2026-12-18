@@ -49,9 +49,9 @@ __pycache__/
 # 記憶寶庫管理 App 的互動原型:引用未公開的角色美術,只留在本機
 docs/memory-vault-app/互動原型.html
 
-# L2D 範例角色的模型與 poster(白板 #252):檔案大,只隨安裝檔散布(extraResources 從工作目錄打包),不進版本庫
-resources/portraits/範例-Anima/l2d/model.p2lrt
-resources/portraits/範例-Anima/l2d/poster.png
+# L2D 測試用的範例模型與 poster(白板 #252):檔案大、不公開,只留在本機;沒有時相關測試自動略過,也不放進安裝檔
+tests/fixtures/l2d-sample/model.p2lrt
+tests/fixtures/l2d-sample/poster.png
 
 # 英文語音播報的本機翻譯模型(見 tools/voice-server/mt_opus.py),不進版本庫
 tools/voice-server/mt/
