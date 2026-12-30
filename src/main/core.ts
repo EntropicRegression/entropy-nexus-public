@@ -853,7 +853,7 @@ export class Core {
     if (!a || a.parentId) throw new Error('找不到這個節點(子代理不能轉移工作區)。');
     // Antigravity 換到別的資料夾後 shell 仍在原本的資料夾執行(W3 實測),只允許「同一個實際資料夾換個路徑」(例如資料夾改名後留 junction)
     const agyRewrite = a.backend === 'antigravity' && target?.agyRewrite === true;
-    if (a.backend === 'antigravity' && !agyRewrite && target?.kind === 'worktree') throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,不支援轉移到新的獨立工作區。');
+    if (a.backend === 'antigravity' && !agyRewrite && target?.kind === 'worktree') throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,要轉移到新的獨立工作區請先勾選「實驗:改寫對話檔(先備份)」。');
     if (a.terminal) throw new Error('節點在終端機模式,請先回到主控台模式。');
     if (BUSY.has(a.state) || this.starting.has(id) || a.pendingApproval || a.pendingQuestion) throw new Error('節點正在執行或等待回應,請等它停下來再轉移。');
     if (this.moving.has(id) || this.terminating.has(id) || this.removing.has(id)) throw new Error('這個節點正在轉移或終止中。');
@@ -898,7 +898,7 @@ export class Core {
       const literal = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
       if (literal(cwd) === literal(from) && !worktree) throw new Error('目的地和目前的工作目錄相同。');
       const samePlace = !worktree && normalizePath(cwd) === normalizePath(from);
-      if (a.backend === 'antigravity' && !agyRewrite && !samePlace) throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,只能換成指向同一個資料夾的路徑(例如資料夾改名後留下的 junction)。');
+      if (a.backend === 'antigravity' && !agyRewrite && !samePlace) throw new Error('Antigravity 換資料夾續接後仍以原本的資料夾為主要工作目錄,沒勾選「實驗:改寫對話檔(先備份)」時只能換成指向同一個資料夾的路徑(例如資料夾改名後留下的 junction)。');
       // 同一個資料夾:獨立工作區的資訊照舊保留(合併、開 PR 仍可用),舊工作區當然也不移除
       if (samePlace) worktree = oldWt;
 
@@ -915,11 +915,11 @@ export class Core {
       if (agyRewrite && !samePlace && a.sessionId && !this.capabilities.get(a.backend)?.simulated) {
         try {
           if (oldSession?.processExited === false) throw new Error('Antigravity 的行程還沒結束,沒有改寫對話檔;請稍後再試。');
-          agyRelocated = { sessionId: a.sessionId, ...relocateAgyConversation(this.sessionRoots.agy, a.sessionId, cwd) };
+          agyRelocated = { sessionId: a.sessionId, ...relocateAgyConversation(this.sessionRoots.agy, a.sessionId, from, cwd) };
         } catch (e) {
           this.moving.delete(id);
           if (wasAwake && this.agents.get(id) === a) this.startSession(a);
-          throw e;
+          throw new Error(`沒有轉移,節點仍在原本的資料夾「${from}」。原因:${(e as Error).message}`);
         }
       }
       a.cwd = cwd;

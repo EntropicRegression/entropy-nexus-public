@@ -25,10 +25,13 @@
       const r1 = await turn(a.id, `這是一個測試。請記住這個暗號:${code}。不需要使用任何工具,只要回覆「記住了」。`);
       expect('第一回合正常結束', (await snapOf(a.id)).state === 'idle', r1);
       const before = (await snapOf(a.id)).sessionId;
-      const mv = await window.nexus.moveWorkspace(a.id, { kind: 'folder', path: dest });
+      const mv = await window.nexus.moveWorkspace(a.id, { kind: 'folder', path: dest, ...(backend === 'antigravity' ? { agyRewrite: true } : {}) });
       expect('轉移成功,工作目錄換成目的資料夾', mv.agent.cwd.toLowerCase() === dest.toLowerCase(), mv.note);
       await until('轉移後待命', idle(a.id), 120000);
-      const r2 = await turn(a.id, '剛才請你記住的暗號是什麼?請在你目前的工作目錄建立一個檔案 moved.txt,內容只寫暗號;完成後回覆暗號,以及你目前的工作目錄完整路徑。');
+      // Antigravity 要驗的是 run_command 的預設目錄(改寫對話檔有沒有生效),所以指定用相對路徑、不給 Cwd
+      const r2 = await turn(a.id, backend === 'antigravity'
+        ? '剛才請你記住的暗號是什麼?請用 run_command 執行 Set-Content -Path moved.txt -Value 暗號(把「暗號」換成那個暗號,相對路徑,不要指定 Cwd),再用 run_command 執行 Get-Location(同樣不要指定 Cwd);完成後回覆暗號與 Get-Location 印出的路徑。'
+        : '剛才請你記住的暗號是什麼?請在你目前的工作目錄建立一個檔案 moved.txt,內容只寫暗號;完成後回覆暗號,以及你目前的工作目錄完整路徑。');
       const s = await snapOf(a.id);
       expect('同一個 session 續接', s.sessionId === before, `${before} → ${s.sessionId}`);
       expect('記得原本對話裡的暗號', r2.includes(code), `${s.state} ${r2}`);
