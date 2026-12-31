@@ -24,13 +24,13 @@ const STATUS: Array<{ kind: StatusKind; label: string; hint: string }> = [
 ];
 
 /** 額度條的顏色:快到提醒門檻時轉成琥珀色,到了門檻轉成紅色。 */
-const usedLevel = (used: number, warnAt: number) => (used * 100 >= warnAt ? 'crit' : used * 100 >= warnAt - 15 ? 'low' : 'ok');
+export const usedLevel = (used: number, warnAt: number) => (used * 100 >= warnAt ? 'crit' : used * 100 >= warnAt - 15 ? 'low' : 'ok');
 
 /**
  * 精簡版每家後台只列最多兩個額度:不分模型的額度優先;全部都依模型分組時(Antigravity),每種視窗取用量最高的那一組。
  * 完整的清單(含各模型專屬的額度)在展開後的完整內容裡。
  */
-function compactWindows(windows: UsageWindow[]): UsageWindow[] {
+export function compactWindows(windows: UsageWindow[]): UsageWindow[] {
   const plain = windows.filter(w => !w.group);
   if (plain.length) return byLength(plain).slice(0, 2);
   const worst = new Map<string, UsageWindow>();
@@ -51,11 +51,11 @@ function windowHours(label: string): number {
 const byLength = (list: UsageWindow[]): UsageWindow[] => [...list].sort((a, b) => windowHours(a.label) - windowHours(b.label));
 
 /** 額度條像血量:沒用過是滿的,用光是空的(剩餘百分比 = 100 − 已用,和節點資訊卡的血量條一致)。 */
-const leftPct = (w: UsageWindow) => 100 - Math.round(Math.max(0, Math.min(1, w.used)) * 100);
+export const leftPct = (w: UsageWindow) => 100 - Math.round(Math.max(0, Math.min(1, w.used)) * 100);
 
-const winTitle = (backend: Backend, w: UsageWindow) => `${backendLabel(backend)} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度:剩餘 ${leftPct(w)}%(已用 ${Math.round(w.used * 100)}%)${w.resetsAt ? `,${when(w.resetsAt)} 重置` : ''}`;
+export const winTitle = (backend: Backend, w: UsageWindow) => `${backendLabel(backend)} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度:剩餘 ${leftPct(w)}%(已用 ${Math.round(w.used * 100)}%)${w.resetsAt ? `,${when(w.resetsAt)} 重置` : ''}`;
 
-function Bar({ value, level }: { value: number; level: string }) {
+export function Bar({ value, level }: { value: number; level: string }) {
   return <span className={`dash-bar ${level}`}><span style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></span>;
 }
 
@@ -73,13 +73,13 @@ interface DashProps {
 }
 
 /** 要顯示哪幾家後台:可以使用的(含假資料),以及已經有額度資料的。 */
-function shownBackends(caps: Capability[], usage: Partial<Record<Backend, BackendUsage>>): Backend[] {
+export function shownBackends(caps: Capability[], usage: Partial<Record<Backend, BackendUsage>>): Backend[] {
   const list = BACKENDS.filter(b => caps.some(c => c.backend === b && c.available) || (usage[b]?.windows.length ?? 0) > 0);
   return list.length ? list : BACKENDS;
 }
 
 /** 提醒每半分鐘重算一次(「異常太久」是看時間的)。 */
-function useWarnings(agents: AgentInfo[], usage: Partial<Record<Backend, BackendUsage>>, data: DashboardData | null, quotaStop: number): DashWarning[] {
+export function useWarnings(agents: AgentInfo[], usage: Partial<Record<Backend, BackendUsage>>, data: DashboardData | null, quotaStop: number): DashWarning[] {
   const [now, setNow] = useState(Date.now());
   const faulty = agents.some(a => a.state === 'error' || a.state === 'lost');
   useEffect(() => {

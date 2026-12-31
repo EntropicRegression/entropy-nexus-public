@@ -127,6 +127,7 @@ const SUITES = [
   { name: 'attachments', group: 'e2e', min: 2, ...bash('tests/attachments.sh') },
   { name: 'avatar', group: 'e2e', min: 1, ...bash('tests/avatar.sh') },
   { name: 'dialog-expand', group: 'e2e', min: 1, ...bash('tests/dialog-expand.sh') },
+  { name: 'echelon', group: 'e2e', min: 1, ...bash('tests/echelon.sh') },
   { name: 'l2d-portrait', group: 'e2e', min: 1.5, ...bash('tests/l2d-portrait.sh') },
   { name: 'git-graph-ui', group: 'e2e', min: 1, ...bash('tests/git-graph-ui.sh') },
   { name: 'media', group: 'e2e', min: 2, ...bash('tests/media.sh') },

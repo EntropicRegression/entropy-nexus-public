@@ -11,6 +11,7 @@
     while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(250); }
     throw new Error(`等不到:${what}`);
   };
+  window.__nexusPage('map'); await wait(900); // 節點的面板在「地圖」頁
   const card = () => document.querySelector('.hovercard');
   const readCard = () => card() ? `${card().querySelector('.hc-head b').textContent}:` + ([...card().querySelectorAll('.hp')].map(h => `${h.querySelector('.hp-head span').textContent}=${h.querySelector('.hp-head b').textContent}[${h.className.replace('hp ', '')},亮 ${h.querySelectorAll('.hp-bar i.on').length}/20]${h.querySelector('.hp-note') ? `(${h.querySelector('.hp-note').textContent})` : ''}`).join(' ') || card().querySelector('.hc-none')?.textContent) : '(沒有資訊卡)';
   // 在主面板上移動游標,直到停在名稱相符的節點上

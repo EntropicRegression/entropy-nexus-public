@@ -25,6 +25,8 @@
   const setInput = (el, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(value)); el.dispatchEvent(new Event('input', { bubbles: true })); };
   try {
     await window.nexus.setAutopilot(false);
+    // 右側抽屜平常收合,先打開要檢查的那一種
+    window.__nexusDrawer('overview');
     const cwd = window.__TEST_CWD__;
     const mk = (name, backend, permissionMode) => window.nexus.createAgent({ name, character: '', model: '', backend, cwd, permissionMode });
     const A = await mk('甲-Claude', 'claude', 'auto');
@@ -38,9 +40,12 @@
     // ---------- 1. 節點清單拿掉了,儀表在右側欄最上面,任務面板與新增按鈕還在下面
     const side = $('.sidebar');
     ok(!$('.roster-list') && !$$('.panel-title').some(e => text(e) === '節點清單') && $$('.sidebar > *').every(e => !e.matches('.row')), '右側的節點清單已經拿掉');
-    ok(side?.firstElementChild?.matches('.dash') && !!$('.sidebar .tasks') && !!$('.sidebar button.add') && !!$('.sidebar button.add.old'), '儀表在右側欄最上面,任務面板、新增節點與開啟舊 session 還在');
-    const dashBox = $('.dash').getBoundingClientRect(), taskBox = $('.tasks').getBoundingClientRect(), addBox = $('button.add').getBoundingClientRect();
-    ok(dashBox.bottom <= taskBox.top + 1 && taskBox.height >= 200 && addBox.bottom <= innerHeight, '儀表沒有把任務面板與新增按鈕擠出畫面', { dash: dashBox.height, tasks: taskBox.height, add: addBox.bottom, h: innerHeight });
+    ok(side?.firstElementChild?.matches('.dash') && !!$('.sidebar .tasks') && !!$('.commbar button.add:not(.old)') && !!$('.commbar button.add.old'), '儀表與任務在右側抽屜,新增節點與開啟舊 session 在底部列');
+    const dashBox = $('.dash').getBoundingClientRect(), addBox = $('button.add').getBoundingClientRect(), hiddenTasks = $('.tasks').getBoundingClientRect().height;
+    $('[data-drawer="tasks"]').click(); await wait(200);
+    const taskBox = $('.tasks').getBoundingClientRect(), hiddenDash = $('.dash').getBoundingClientRect().height;
+    $('[data-drawer="overview"]').click(); await wait(200);
+    ok(dashBox.height > 100 && hiddenTasks === 0 && hiddenDash === 0 && taskBox.height >= 200 && addBox.bottom <= innerHeight, '總覽與任務一次顯示一種,新增按鈕在畫面內', { dash: dashBox.height, tasks: taskBox.height, add: addBox.bottom, h: innerHeight });
     ok($$('.dash .dq').length === 3 && $$('.dash .dq-none').length === 3 && $$('.dash .dq-none').every(e => text(e).includes('尚未取得額度')), '還沒有額度資料時,三家後台都顯示「尚未取得額度」', $$('.dash .dq').map(text));
     ok(['running', 'waiting', 'queued', 'fault'].every(k => count(k) === 0 && $(`.dash .ds[data-kind="${k}"]`).disabled), '沒有節點在跑時四個狀態數字都是 0,而且不能點', $$('.dash .ds').map(e => `${text(e)}/${e.disabled}`));
     ok(!$('.dash .dash-warn'), '一開始沒有提醒');
@@ -238,7 +243,10 @@
     // ---------- 13. 小視窗:儀表精簡成每家後台一列,任務面板與新增按鈕還看得到
     document.title = 'SIZE:960,540';
     await wait(1800);
-    const dh = $('.dash').getBoundingClientRect(), th = $('.tasks').getBoundingClientRect(), ah = $('button.add').getBoundingClientRect();
+    const dh = $('.dash').getBoundingClientRect(), ah = $('button.add').getBoundingClientRect();
+    window.__nexusDrawer('tasks'); await wait(200);
+    const th = $('.tasks').getBoundingClientRect();
+    window.__nexusDrawer('overview'); await wait(200);
     ok(dh.height <= 230 && th.height >= 150 && ah.bottom <= innerHeight + 1, '960×540:儀表不高於 230,任務面板至少 150 高,新增按鈕在畫面內', { dash: dh.height, tasks: th.height, add: ah.bottom, h: innerHeight });
     ok(text($('.dq-pct', quota('claude', '每週'))) === '93%' && quota('claude', '每週').title.includes('重置'), '小視窗仍顯示百分比,重置時間在提示文字');
     await shot('6-small');

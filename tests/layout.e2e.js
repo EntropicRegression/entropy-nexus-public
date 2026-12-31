@@ -11,6 +11,10 @@
   const SIZES = [[1440, 900, '大螢幕'], [1100, 700, '最小視窗'], [1280, 650, '1080p-150%'], [1090, 540, '768p-125%'], [960, 540, '最小視窗-小螢幕']];
   let total = 0;
   try {
+    // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
+    localStorage.setItem('nexus.dlgHalf', '1');
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const backends = ['claude', 'codex', 'antigravity'];
@@ -80,6 +84,8 @@
     const states = async () => { const c = {}; for (const a of (await window.nexus.getSnapshot()).agents) c[a.state] = (c[a.state] ?? 0) + 1; return c; };
     const settled = await until(async () => { const s = await states(); return s.awaiting === 8 && !s.planning && !s.working ? s : null; }, 20000);
     check(!!settled, '第二輪:30 個節點,8 個待授權、其餘待命或休眠', JSON.stringify(await states()));
+    // 打開任務抽屜:面板變窄,節點才會排不下(抽屜收著時 30 個節點幾乎都放得下)
+    window.__layoutDrawer = 'tasks';
     let sawMore = 0;
     for (const [w, h, label] of SIZES) {
       const size = `30 個節點 ${label} ${w}×${h}`;

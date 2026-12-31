@@ -22,6 +22,9 @@
   const card = (scope, id) => document.querySelector(`${scope} [data-item="${id}"]`);
   try {
     await window.nexus.setAutopilot(false);
+    // 右側抽屜平常收合,先打開要檢查的那一種
+    window.__nexusDrawer('tasks');
+    localStorage.setItem('nexus.dlgHalf', '1'); // 對話縮成下半部,檢查大白板會讓出位置
     const cwd = window.__TEST_CWD__;
     const mk = (name, dir, backend = 'claude') => window.nexus.createAgent({ name, character: '', model: '', backend, cwd: `${cwd}\\${dir}`, permissionMode: 'auto' });
     const A = await mk('小白', 'anima'), B = await mk('小青', 'anima', 'codex'), C = await mk('小紫', 'nexus-ui', 'antigravity');
@@ -122,8 +125,8 @@
     btn(fc1b, '✓ 驗收').click();
     await until('驗收完成', async () => (await item(i1.id))?.status === 'done', 8000);
     await wait(300);
-    ok(!full.querySelector(`[data-col="review"] [data-item="${i1.id}"]`) && /白板●1/.test(document.querySelector('.bd-tab-board').textContent.replace(/\s/g, '')), '驗收後卡片離開待驗收,等你處理的筆數回到 1');
-    ok(!card('.bd-side', i3.id)?.querySelector('.bd-lock'), '前置項目完成後解鎖');
+    ok(!full.querySelector(`[data-col="review"] [data-item="${i1.id}"]`) && document.querySelector('.bd-top .bd-badge')?.textContent === '1' && !document.querySelector('.bd-side'), '驗收後卡片離開待驗收,等你處理的筆數回到 1');
+    ok(!!card('.bd-full', i3.id) && !card('.bd-full', i3.id).querySelector('.bd-lock'), '前置項目完成後解鎖');
 
     // 詳情抽屜
     full.querySelector(`[data-item="${i2.id}"]`).click();

@@ -8,6 +8,10 @@
   // 截圖前等面板上的節點與會議室滑到定位
   const shot = async name => { const t0 = Date.now(); while (!window.__nexusBoard.settled() && Date.now() - t0 < 3000) await wait(100); document.title = `SHOT:${name}`; await wait(600); document.title = 'Entropy Nexus'; };
   try {
+    // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
+    localStorage.setItem('nexus.dlgHalf', '1');
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, backend, character = '') => window.nexus.createAgent({ name, character, model: '', backend, cwd, permissionMode: 'auto' });

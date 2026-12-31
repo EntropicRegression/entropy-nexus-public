@@ -26,6 +26,7 @@ app.whenReady().then(async () => {
     await wait(800);
     await js(`document.querySelector('form button').click()`);
     await wait(5000);
+    await js(`window.__nexusPage('map'); new Promise(r => setTimeout(r, 1500))`);
     const info = await js(`({ role: window.nexus.access?.role, agents: window.nexus.access?.agents, cls: document.body.className, board: window.__nexusBoard?.total() })`);
     const data = await js(`window.nexus.getSnapshot().then(s => ({ agents: s.agents.map(a => a.id), spend: s.dashboard.spend.map(r => r.agentId), tasks: s.dashboard.tasks.map(r => r.agentId), budgets: s.dashboard.budgets.length }))`);
     check('完整介面知道自己是唯讀', info.role === 'viewer' && info.agents?.[0] === agentId && info.cls.includes('role-viewer'), JSON.stringify(info));
@@ -36,7 +37,7 @@ app.whenReady().then(async () => {
     const dash = await js(`({ full: !!document.querySelector('.dash-full'), rows: [...document.querySelectorAll('.dash-full .df-spend tr.df-agent')].map(r => r.dataset.row), input: !!document.querySelector('.dash-full .df-budget-input'), reset: !!document.querySelector('.dash-full .df-budget-reset'), ext: document.querySelector('.dash-full').textContent.includes('外部觀察') })`);
     check('唯讀裝置的儀表:花費表只列這個節點,不能改預算,沒有外部觀察區塊', dash.full && dash.rows.every(r => r === 'agent:' + agentId) && !dash.input && !dash.reset && !dash.ext, JSON.stringify(dash));
     await js(`document.querySelector('.dash-full button[aria-label="關閉"]').click(); 0`);
-    const top = await visibleButtons('.topbar button, .topbar label, .sidebar button.add');
+    const top = await visibleButtons('.topbar button, .topbar label, .commbar button.add');
     check('頂部沒有設定類的按鈕', !top.some(t => /手機|遠端|語音|外部觀察|同時上限|額度上限|新增節點|開啟舊/.test(t)), JSON.stringify(top));
     await js(`window.__nexusSelect(${JSON.stringify(agentId)}); 0`);
     await wait(1500);

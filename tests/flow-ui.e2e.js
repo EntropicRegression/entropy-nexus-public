@@ -54,6 +54,7 @@
 
   try {
     await N.setAutopilot(false);
+    window.__nexusDrawer('tasks'); // 右側抽屜平常收合
     await N.setMaxActive(40);
 
     // =========== 第一段:套用流程對話框與 ui 情境 ===========

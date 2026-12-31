@@ -10,20 +10,22 @@
   try {
     await window.nexus.setAutopilot(false);
     await wait(2500);
-    log('起始狀態', JSON.stringify({ stored: localStorage.getItem('nexus.dlgFull'), dialogOpen: !!document.querySelector('.dialog'), origin: location.origin }));
-    localStorage.removeItem('nexus.dlgFull');
+    log('起始狀態', JSON.stringify({ stored: localStorage.getItem('nexus.dlgHalf'), dialogOpen: !!document.querySelector('.dialog'), origin: location.origin }));
+    localStorage.removeItem('nexus.dlgHalf');
     const a = (await window.nexus.getSnapshot()).agents.find(x => !x.parentId);
     const open = async () => { window.__nexusSelect(a.name); await wait(900); };
     await open();
     const stage = document.querySelector('.stage').getBoundingClientRect();
     const dlg = () => document.querySelector('.dialog').getBoundingClientRect();
+    expect('預設全畫面', document.querySelector('.dialog').classList.contains('full') && dlg().height > stage.height - 40, `${Math.round(dlg().height)}/${Math.round(stage.height)}`);
+    document.querySelector('.dlg-full').click(); await wait(500);
     const h0 = dlg().height;
-    expect('預設佔下半部', h0 < stage.height * 0.7, `${Math.round(h0)}/${Math.round(stage.height)}`);
+    expect('縮小後佔下半部', h0 < stage.height * 0.7, `${Math.round(h0)}/${Math.round(stage.height)}`);
 
     // 展開到滿
     document.querySelector('.dlg-full').click(); await wait(1200);
     expect('展開後佔滿面板', dlg().height > stage.height - 40 && dlg().top - stage.top <= 20, `高 ${Math.round(dlg().height)}/${Math.round(stage.height)},上緣 ${Math.round(dlg().top)}/${Math.round(stage.top)}`);
-    expect('按鈕變成還原', document.querySelector('.dlg-full').textContent.includes('還原'));
+    expect('按鈕變成縮小', document.querySelector('.dlg-full').textContent.includes('縮小'));
     await shot('expand-1-full');
     // 設定會記住:關掉再開、換節點都維持展開
     document.querySelector('.dlg-id button[aria-label="關閉"]').click(); await wait(400);
@@ -58,7 +60,7 @@
     expect('Alt+E 展開輸入框', document.querySelector('.dlg-input').classList.contains('tall'));
     key(window, { key: 'e', altKey: true }); await wait(300);
     expect('Alt+E 收回輸入框', !document.querySelector('.dlg-input').classList.contains('tall'));
-    localStorage.removeItem('nexus.dlgFull');
+    localStorage.removeItem('nexus.dlgHalf');
     log(bad ? `有 ${bad} 項不符` : '全部通過');
   } catch (err) {
     log('失敗', err.message);

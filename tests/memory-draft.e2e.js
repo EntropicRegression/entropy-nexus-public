@@ -30,6 +30,8 @@
   const button = () => [...document.querySelectorAll('.dlg-draft button')].find(b => b.textContent === '儲存這段記憶');
 
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const a = await window.nexus.createAgent({ name: '甲號', character: '', model: '', backend: 'claude', cwd: window.__TEST_CWD__, permissionMode: 'auto' });
     await until('甲號待命', async () => (await snap()).agents.find(x => x.id === a.id)?.state === 'idle');

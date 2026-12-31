@@ -8,6 +8,8 @@
   let bad = 0;
   const expect = (label, ok, detail = '') => { if (!ok) bad++; log(`${ok ? '通過' : '不符'}:${label}${detail ? ` → ${detail}` : ''}`); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     expect('有頭像的角色回傳圖片', String(await window.nexus.getAvatar('alpha')).startsWith('data:image/') && String(await window.nexus.getAvatar('beta')).startsWith('data:image/'));

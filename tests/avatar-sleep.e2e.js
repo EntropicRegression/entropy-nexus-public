@@ -6,6 +6,8 @@
   const shot = async name => { document.title = `SHOT:${name}`; await wait(900); document.title = `SHOT:${name}-b`; await wait(900); };
   const until = async (what, fn, timeout = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(200); } throw new Error(`等不到:${what}`); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, character, backend) => window.nexus.createAgent({ name, character, model: '', backend, cwd, permissionMode: 'auto' });

@@ -12,6 +12,8 @@
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const text = el => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, backend) => window.nexus.createAgent({ name, character: '', model: '', backend, cwd, permissionMode: 'auto' });

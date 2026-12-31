@@ -23,6 +23,8 @@
   try {
     ok(typeof T === 'function', '測試模式有 boardTest');
     await window.nexus.setAutopilot(false);
+    // 右側抽屜平常收合,先打開要檢查的那一種
+    window.__nexusDrawer('tasks');
     const cwd = window.__TEST_CWD__;
     const mk = (name, dir, backend = 'claude') => window.nexus.createAgent({ name, character: '', model: '', backend, cwd: `${cwd}\\${dir}`, permissionMode: 'auto' });
     const H = await mk('Hestia', 'command'), A = await mk('Imare', 'anima'), B = await mk('Hagemi', 'anima', 'codex'), C = await mk('Calliope', 'nexus-ui', 'antigravity');

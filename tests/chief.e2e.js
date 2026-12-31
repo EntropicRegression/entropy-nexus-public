@@ -9,6 +9,8 @@
   const shot = async name => { document.title = `SHOT:${name}`; await wait(600); };
   const click = async (x, y) => { document.title = `INPUT:${Date.now()}|${JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) })}`; await wait(400); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     // 假資料節點偶爾會要求授權(每次詢問模式):測試期間一律允許,回合才不會卡住
     const approver = setInterval(async () => { for (const x of (await window.nexus.getSnapshot()).agents) if (x.pendingApproval) void window.nexus.respondApproval(x.id, x.pendingApproval.requestId, 'allow'); }, 300);
@@ -39,9 +41,9 @@
     const chief1 = await until(async () => (await window.nexus.getSnapshot()).chiefId);
     ok(chief1 === b.id, '指定現有節點為總管', chief1);
     // 節點會以動畫移過去
-    const r = board.rect('chief');
-    const inside = () => { const p = board.positions().find(x => x.id === b.id); return p && p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h ? p : null; };
-    ok(await until(inside, 6000), '總管節點放在總管區塊裡', JSON.stringify({ pos: board.positions().find(x => x.id === b.id), r }));
+    // 新增面板收起後面板變寬,區塊位置會跟著變,所以每次都重新讀
+    const inside = () => { const r = board.rect('chief'); const p = board.positions().find(x => x.id === b.id); return p && p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h ? p : null; };
+    ok(await until(inside, 6000), '總管節點放在總管區塊裡', JSON.stringify({ pos: board.positions().find(x => x.id === b.id), r: board.rect('chief') }));
     ok(!board.chiefPlus().visible, '有總管時不顯示「+」');
     await shot('3-chief');
 

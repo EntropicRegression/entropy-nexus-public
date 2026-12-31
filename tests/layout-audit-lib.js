@@ -124,6 +124,18 @@ window.__boardIssues = function boardIssues() {
 window.__layoutScene = async function layoutScene(name) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const btn = (text, root = document) => root && [...root.querySelectorAll('button')].find(b => b.textContent.trim() === text);
+  // 面板在「地圖」頁
+  if ((name === 'board' || name === 'dialog') && !document.querySelector('.board')) { window.__nexusPage('map'); await wait(900); }
+  // 基地、編隊與全畫面對話:檢查完回到地圖頁
+  if (name === 'page-base' || name === 'page-echelon') { window.__nexusPage(name.slice(5)); await wait(900); return window.__layoutAudit(); }
+  if (name === 'dialog-full') {
+    window.__nexusSelect('節點01');
+    await wait(700);
+    if (!document.querySelector('.dialog.full')) { document.querySelector('.dlg-full').click(); await wait(500); }
+    const issues = window.__layoutAudit();
+    if (!document.querySelector('.topbar .need-you')?.getBoundingClientRect().width) issues.push('全畫面對話時看不到頂部的待處理警示');
+    return issues;
+  }
   if (name === 'board') { await wait(1200); return [...window.__layoutAudit(), ...window.__boardIssues()]; }
   if (name === 'dialog') {
     window.__nexusSelect('節點01');
@@ -131,7 +143,7 @@ window.__layoutScene = async function layoutScene(name) {
     return [...window.__layoutAudit(), ...window.__boardIssues()];
   }
   if (name === 'addnode') {
-    document.querySelector('button.add')?.click();
+    document.querySelector('button.add:not(.old)')?.click();
     await wait(600);
     const sel = document.querySelector('.addform select');
     if (sel && [...sel.options].some(o => o.value === 'Layout')) {
@@ -200,20 +212,22 @@ window.__layoutScene = async function layoutScene(name) {
     await wait(900);
     return window.__layoutAudit();
   }
-  // 總覽儀表:精簡版常駐在右側欄最上面,不能把任務面板和新增節點的按鈕擠出畫面;完整內容是浮動面板,要整個在畫面內
+  // 總覽與任務是右側抽屜,一次開一種;總覽的完整內容是浮動面板,要整個在畫面內
   if (name === 'dash' || name === 'dash-full') {
     const out = [];
+    window.__nexusDrawer('tasks'); await wait(300);
+    const tasks = document.querySelector('.sidebar .tasks')?.getBoundingClientRect();
+    window.__nexusDrawer('overview'); await wait(300);
     const dash = document.querySelector('.sidebar .dash');
-    if (!dash) return ['右側欄沒有總覽儀表'];
+    if (!dash) return ['右側抽屜沒有總覽儀表'];
     if (name === 'dash-full') { dash.querySelector('.dash-expand')?.click(); await wait(700); }
     const H = window.innerHeight, W = window.innerWidth;
     const d = dash.getBoundingClientRect();
-    const tasks = document.querySelector('.sidebar .tasks')?.getBoundingClientRect();
-    const add = document.querySelector('.sidebar button.add')?.getBoundingClientRect();
+    const add = document.querySelector('.commbar button.add:not(.old)')?.getBoundingClientRect();
     if (dash.scrollWidth > dash.clientWidth + 1) out.push(`儀表的內容比右側欄寬(${dash.scrollWidth} > ${dash.clientWidth})`);
     for (const el of dash.querySelectorAll('.dq-head, .dq-win, .ds')) { const r = el.getBoundingClientRect(); if (r.right > d.right + 1 || r.left < d.left - 1) out.push(`儀表的內容超出右側欄:${el.className}`); }
     if (dash.querySelectorAll('.dq').length < 1 || dash.querySelectorAll('.ds').length !== 4) out.push('儀表缺少額度列或狀態數字');
-    if (!tasks || tasks.height < 120) out.push(`任務面板被儀表擠到只剩 ${Math.round(tasks?.height ?? 0)} 高`);
+    if (!tasks || tasks.height < 120) out.push(`任務抽屜只有 ${Math.round(tasks?.height ?? 0)} 高`);
     if (!add || add.bottom > H + 1 || add.height < 10) out.push(`「新增節點」按鈕被擠出畫面(底邊 ${Math.round(add?.bottom ?? 0)} / ${H})`);
     if (name === 'dash-full') {
       const full = document.querySelector('.dash-full');
@@ -236,6 +250,9 @@ window.__layoutScene = async function layoutScene(name) {
 
 window.__layoutClose = async function layoutClose() {
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  window.__nexusDrawer(window.__layoutDrawer ?? null);
+  if (document.querySelector('[data-page="base"], [data-page="echelon"]')) { window.__nexusPage('map'); await wait(900); }
+  localStorage.setItem('nexus.dlgHalf', '1');
   for (let i = 0; i < 4; i++) {
     const x = document.querySelector('.dialog button[aria-label="關閉"], .remote button[aria-label="關閉"], .topbar-pop button[aria-label="關閉"], .dash-full button[aria-label="關閉"]');
     if (!x) break;
@@ -251,4 +268,4 @@ window.__layoutClose = async function layoutClose() {
 };
 
 window.__LAYOUT_SCENES = [['board', '主畫面(14 個節點,13 個在待命區)'], ['dash', '總覽儀表(精簡版)'], ['dash-full', '總覽儀表(展開)'], ['dialog', '對話視窗'], ['addnode', '新增節點(選了角色)'], ['語音', '頂部「語音」快速面板'], ['遠端', '頂部「遠端」快速面板'],
-  ['settings-display', '「⚙ 設定」顯示與提示'], ['settings-exec', '「⚙ 設定」執行與額度'], ['settings-voice', '「⚙ 設定」語音服務與播報'], ['settings-remote', '「⚙ 設定」遠端與觀察'], ['settings-integ', '「⚙ 設定」整合與後台'], ['keys', '快捷鍵表(從設定打開)'], ['dialog-more', '對話視窗的「⋯ 更多」選單'], ['help', '頂部「?」說明']];
+  ['settings-display', '「⚙ 設定」顯示與提示'], ['settings-exec', '「⚙ 設定」執行與額度'], ['settings-voice', '「⚙ 設定」語音服務與播報'], ['settings-remote', '「⚙ 設定」遠端與觀察'], ['settings-integ', '「⚙ 設定」整合與後台'], ['keys', '快捷鍵表(從設定打開)'], ['dialog-more', '對話視窗的「⋯ 更多」選單'], ['help', '頂部「?」說明'], ['page-base', '基地首頁'], ['page-echelon', '節點編隊與編組庫'], ['dialog-full', '全畫面對話']];

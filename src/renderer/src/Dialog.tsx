@@ -111,10 +111,10 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
   // 生成中的回覆片段;整段回覆到齊後清掉
   const [live, setLive] = useState('');
   const streamed = useRef(false);
-  // 對話視窗向上展開到佔滿面板(設定會記住);輸入框展開成多行編輯(送出後收回)
-  const [full, setFull] = useState(() => localStorage.getItem('nexus.dlgFull') === '1');
+  // 對話視窗預設佔滿中央畫面,可以縮成下半部(設定會記住);輸入框展開成多行編輯(送出後收回)
+  const [full, setFull] = useState(() => localStorage.getItem('nexus.dlgHalf') !== '1');
   const [tall, setTall] = useState(() => loadDraft(a.id).tall);
-  const toggleFull = () => setFull(v => { localStorage.setItem('nexus.dlgFull', v ? '0' : '1'); return !v; });
+  const toggleFull = () => setFull(v => { localStorage.setItem('nexus.dlgHalf', v ? '1' : '0'); return !v; });
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -358,7 +358,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
               : <button role="menuitem" className="danger-item dlg-terminate need-full" onClick={() => setRm(r => r ?? 'ask')} disabled={rm === 'busy'}>終止…</button>}
           </MenuButton>
           <span className="dlg-sep" aria-hidden />
-          <button className={`ghost dlg-full ${full ? 'on' : ''}`} onClick={toggleFull} title={full ? '還原成下半部(Alt+F)' : '向上展開到佔滿面板(Alt+F)'} aria-label={full ? '還原對話視窗' : '展開對話視窗'}>{full ? '▼ 還原' : '▲ 展開'}</button>
+          <button className={`ghost dlg-full ${full ? 'on' : ''}`} onClick={toggleFull} title={full ? '縮成下半部,上方看得到原本的頁面(Alt+F)' : '展開成全畫面(Alt+F)'} aria-label={full ? '縮小對話視窗' : '展開對話視窗'}>{full ? '▼ 縮小' : '▲ 全畫面'}</button>
           <button className="ghost" onClick={onClose} aria-label="關閉">✕</button>
         </header>
 
@@ -597,8 +597,8 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
  * 唯讀:會議只由主持節點控制,這裡不能插話、不能結束會議,也沒有設定、休眠、終止等節點操作。
  */
 export function MeetingDialog({ meeting: m, agents, ended, onClose }: { meeting: MeetingView; agents: Record<string, AgentInfo>; ended: boolean; onClose: () => void }) {
-  const [full, setFull] = useState(() => localStorage.getItem('nexus.dlgFull') === '1');
-  const toggleFull = () => setFull(v => { localStorage.setItem('nexus.dlgFull', v ? '0' : '1'); return !v; });
+  const [full, setFull] = useState(() => localStorage.getItem('nexus.dlgHalf') !== '1');
+  const toggleFull = () => setFull(v => { localStorage.setItem('nexus.dlgHalf', v ? '1' : '0'); return !v; });
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFull(); }
@@ -640,7 +640,7 @@ export function MeetingDialog({ meeting: m, agents, ended, onClose }: { meeting:
           <span className="muted meeting-who" title={[m.hostName, ...m.participants.map(p => p.name)].join('、')}>主持 {m.hostName} · 與會 {m.participants.map(p => p.name).join('、')}</span>
           <span className="spacer" />
           <span className="state meeting-progress">{progress}</span>
-          <button className={`ghost dlg-full ${full ? 'on' : ''}`} onClick={toggleFull} title={full ? '還原成下半部(Alt+F)' : '向上展開到佔滿面板(Alt+F)'} aria-label={full ? '還原對話視窗' : '展開對話視窗'}>{full ? '▼ 還原' : '▲ 展開'}</button>
+          <button className={`ghost dlg-full ${full ? 'on' : ''}`} onClick={toggleFull} title={full ? '縮成下半部,上方看得到原本的頁面(Alt+F)' : '展開成全畫面(Alt+F)'} aria-label={full ? '縮小對話視窗' : '展開對話視窗'}>{full ? '▼ 縮小' : '▲ 全畫面'}</button>
           <button className="ghost" onClick={onClose} aria-label="關閉">✕</button>
         </header>
         <div className="dlg-stream" ref={scroller} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>

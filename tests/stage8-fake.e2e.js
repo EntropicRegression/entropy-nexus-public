@@ -14,6 +14,8 @@
   const results = [];
   const check = (name, ok, extra = '') => { results.push([name, ok]); log(ok ? '通過' : '失敗', name, extra); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const list = await until('假資料節點待命', async () => { const s = await snap(); return s.agents.length >= 6 && s.agents.every(a => a.state === 'idle') ? s.agents : null; });
 

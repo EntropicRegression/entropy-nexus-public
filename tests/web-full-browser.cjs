@@ -46,8 +46,8 @@ app.whenReady().then(async () => {
     check('只帶 cookie 不能呼叫', (await rpc({ Cookie: `nexus_token=${token}` }, { method: 'snapshot', args: [] })).status === 401);
     check('不存在的方法', (await rpc({ Authorization: `Bearer ${token}` }, { method: 'constructor', args: [] })).status === 404);
 
-    const ui = await js(`({ topbar: !!document.querySelector('.topbar'), canvas: !!document.querySelector('canvas'), web: typeof window.nexus.uploadFile, title: document.title, text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160) })`);
-    check('載入桌面介面', ui.topbar && ui.canvas && ui.web === 'function', JSON.stringify(ui));
+    const ui = await js(`({ topbar: !!document.querySelector('.topbar'), base: !!document.querySelector('.hq-tiles'), web: typeof window.nexus.uploadFile, title: document.title, text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160) })`);
+    check('載入桌面介面', ui.topbar && ui.base && ui.web === 'function', JSON.stringify(ui));
     const snap = await js(`window.nexus.getSnapshot().then(s => ({ agents: s.agents.length, caps: s.capabilities.length, observed: Array.isArray(s.observed) }))`);
     check('節點數與桌面相同', snap.agents === Number(agentCount) && snap.observed, JSON.stringify(snap));
     // 畫面會直接呼叫的方法瀏覽器版都要有(少了會在 effect 裡丟例外讓畫面變空白);協作流程只在桌面畫面

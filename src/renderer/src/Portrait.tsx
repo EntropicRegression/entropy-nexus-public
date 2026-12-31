@@ -73,9 +73,10 @@ subscribePortraitMode(() => { if (getPortraitMode() !== 'live') liveModule?.clea
  * 任何一步失敗(manifest 不對、版本不相容、沒有 WebGL、載入失敗、沒有名額、WebGL 被收回)都留在靜態圖
  * (這個表情的圖 → neutral → poster,由主行程依序找)。
  */
-export function Portrait({ backend, state, character, place = 'dialog', agentId = '' }: { backend: Backend; state: AgentState; character: string; place?: L2dPlace; agentId?: string }) {
+export function Portrait({ backend, state, character, place = 'dialog', agentId = '', still = false }: { backend: Backend; state: AgentState; character: string; place?: L2dPlace; agentId?: string; /** 只用靜態圖(同時會出現很多張的地方),不佔動態立繪的名額。 */ still?: boolean }) {
   const mood = MOOD[state] ?? 'neutral';
-  const mode = usePortraitMode();
+  const setting = usePortraitMode();
+  const mode = still && setting === 'live' ? 'still' : setting;
   const [broken, setBroken] = useState(false);
   const [live, setLive] = useState<LiveState>('none');
   const canvas = useRef<HTMLCanvasElement>(null);

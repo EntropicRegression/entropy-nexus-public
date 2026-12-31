@@ -164,8 +164,6 @@ button.add:hover, button.add:active:not(:disabled) { background: repeating-linea
 .insp-actions { display: flex; gap: 8px; }
 
 /* 底部事件紀錄 */
-/* 「顯示」裡關掉紀錄列:下方那一列高度歸零,主面板撐滿(右側欄本來就跨兩列) */
-.shell.log-off { grid-template-rows: var(--bar) minmax(0, 1fr) 0; }
 .log { position: relative; grid-area: log; border-top: 1px solid var(--line); padding: 8px 104px 8px 14px; font: 12px/1.55 var(--mono); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; background: var(--void); }
 .log::after { content: 'COMM LOG'; position: absolute; right: 10px; top: 6px; padding: 0 6px; font: 600 10px/14px var(--font); letter-spacing: 2px; color: var(--mute); background: var(--void); pointer-events: none; }
 .log-line { display: flex; gap: 12px; white-space: nowrap; color: var(--dim); }
@@ -182,13 +180,11 @@ button.add:hover, button.add:active:not(:disabled) { background: repeating-linea
 
 /* 對話視窗:從主面板下方升起,主面板變暗但仍在運作 */
 .stage.dim .board { opacity: 0.45; transition: opacity 0.25s; }
-.dialog { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 16px; padding: 14px 16px; background: var(--panel-solid); border: 1px solid var(--line); border-top: 3px solid var(--accent); animation: shutter-up 0.18s var(--ease); }
+.dialog { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 16px; padding: 14px 16px; background: var(--panel-solid); border: 1px solid var(--line); border-top: 3px solid var(--accent); animation: panel-in 0.18s var(--ease); }
 .dialog.s-awaiting { border-top-color: var(--warn); }
 .dialog.s-error, .dialog.s-lost { border-top-color: var(--bad); }
-/* 快門式展開:沿一個方向拉開,不位移、不彈跳 */
-@keyframes shutter-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
-@keyframes shutter-down { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
-@keyframes shutter-side { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+/* 開場:只由半透明變清楚。不裁切、不位移:視窗在背景被系統降頻、動畫停在第一格時,面板仍看得到也點得到 */
+@keyframes panel-in { from { opacity: 0.35; } to { opacity: 1; } }
 .dlg-portrait { flex: none; width: 168px; display: flex; align-items: flex-end; }
 .portrait { width: 100%; height: auto; max-height: 100%; }
 .mood-asleep { opacity: 0.5; }
@@ -343,7 +339,7 @@ button.mute { font-size: 12px; }
 .task.gone { opacity: 0.6; cursor: default; }
 .task-changes { align-self: flex-start; margin-top: 1px; padding: 1px 7px; font: 12px var(--mono); color: var(--accent); border: 1px solid var(--line); cursor: pointer; }
 .task-changes:hover { background: var(--tint-4); }
-.review { position: absolute; inset: 12px; z-index: 20; display: flex; flex-direction: column; background: var(--float); border: 1px solid var(--line); border-top: 2px solid var(--edge); box-shadow: 0 0 50px rgba(0, 0, 0, 0.7); animation: shutter-down 0.16s var(--ease); }
+.review { position: absolute; inset: 12px; z-index: 20; display: flex; flex-direction: column; background: var(--float); border: 1px solid var(--line); border-top: 2px solid var(--edge); box-shadow: 0 0 50px rgba(0, 0, 0, 0.7); animation: panel-in 0.16s var(--ease); }
 .rv-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); }
 .rv-head > * { flex: none; white-space: nowrap; }
 .rv-head b { font: 600 13px var(--mono); letter-spacing: 2px; color: var(--head); }
@@ -1323,7 +1319,7 @@ i.active-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px;
   background-size: 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px;
   background-position: left 3px top 3px, left 3px top 3px, right 3px top 3px, right 3px top 3px, left 3px bottom 3px, left 3px bottom 3px, right 3px bottom 3px, right 3px bottom 3px;
 }
-.topbar-pop, .remote, .keys { animation: shutter-down 0.14s var(--ease); }
+.topbar-pop, .remote, .keys { animation: panel-in 0.14s var(--ease); }
 /* 沒有另外指定樣式的欄位也用同一套底色(:where 的權重是 0,各面板自己的規則照樣優先) */
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]), select, textarea) { font: inherit; color: var(--text); background: var(--sink); border: 1px solid var(--line); padding: 4px 8px; }
 /* 核取方塊與單選:方形,勾選是實色琥珀 */

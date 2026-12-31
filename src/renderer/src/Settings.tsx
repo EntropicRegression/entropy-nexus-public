@@ -195,7 +195,7 @@ export function TopbarHelp({ onClose, schedule, companion, maxActive, quotaStop,
   return (
     <div className="topbar-pop limit-pop topbar-help" role="dialog" aria-label="說明">
       <div className="remote-head"><b>說明</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
-      <p className="remote-note">頂部列放即時狀態(節點數、需要你)與上限、額度;左側是主要入口:戰況(收起其他面板、回到主面板)、白板、排程,以及「語音」「遠端」的常用開關。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
+      <p className="remote-note">頂部列放各後台的額度、待處理警示(按一下跳到下一個)、上限與額度,以及「總覽」「任務」兩個抽屜;左側是主要入口:基地(首頁)、編隊(所有節點與休眠中的編組庫)、地圖(派工連線與會議)、白板、排程,以及「語音」「遠端」的常用開關。底部是最新一筆紀錄,點開看全部。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
       <div className="remote-sub">同時上限(目前 {maxActive})</div>
       <p className="remote-note">同時「執行中」的節點最多幾個(1 到 32,預設 4),用來避免一次開太多節點把訂閱額度用完。</p>
       <ul className="help-list">
