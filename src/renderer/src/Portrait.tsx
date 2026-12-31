@@ -175,12 +175,12 @@ function Silhouette({ backend, state, mood }: { backend: Backend; state: AgentSt
           <stop offset="1" stopColor={frame} stopOpacity="0.06" />
         </linearGradient>
       </defs>
-      <path d="M12 2H148L158 12V208L148 218H12L2 208V12Z" fill="rgba(6,10,18,0.85)" stroke={frame} strokeOpacity="0.6" />
+      <path d="M2 2H158V218H2Z" fill="#121518" stroke={frame} strokeOpacity="0.6" />
       {[40, 80, 120, 160, 200].map(y => <line key={y} x1="2" x2="158" y1={y} y2={y} stroke={frame} strokeOpacity="0.07" />)}
       <rect x="3" y="3" width="154" height="214" fill={`url(#pg-${backend})`} fillOpacity="0.35" />
       {/* 還沒有正式立繪:整張以「已遮蔽」的樣式呈現,只留上方的狀態指示 */}
       <g transform="translate(0,-48)">
-        <rect x="56" y="74" width="48" height="20" rx="3" fill="rgba(6,10,18,0.9)" stroke={core} strokeOpacity="0.8" />
+        <rect x="56" y="74" width="48" height="20" fill="#0e1012" stroke={core} strokeOpacity="0.8" />
         {mood === 'neutral' && <line x1="64" x2="96" y1="84" y2="84" stroke={core} strokeWidth="2.5" strokeLinecap="round" />}
         {mood === 'asleep' && <line x1="68" x2="92" y1="86" y2="86" stroke={core} strokeWidth="2" strokeLinecap="round" strokeOpacity="0.5" />}
         {mood === 'thinking' && [68, 80, 92].map((x, i) => <circle key={x} className="blink" style={{ animationDelay: `${i * 0.22}s` }} cx={x} cy="84" r="3" fill={core} />)}
@@ -189,7 +189,7 @@ function Silhouette({ backend, state, mood }: { backend: Backend; state: AgentSt
         {mood === 'troubled' && <path d="M62 88L70 80L78 88L86 80L94 88L98 84" fill="none" stroke={core} strokeWidth="2.2" strokeLinejoin="round" />}
       </g>
       {[[20, 70, 120], [20, 82, 84], [20, 142, 104], [20, 154, 120], [20, 166, 62], [20, 186, 92]].map(([x, y, w]) => <rect key={y} x={x} y={y} width={w} height="6" fill={frame} fillOpacity="0.16" />)}
-      <rect x="12" y="98" width="136" height="34" fill="#02050a" stroke={frame} strokeOpacity="0.85" strokeWidth="1.5" />
+      <rect x="12" y="98" width="136" height="34" fill="#0e1012" stroke={frame} strokeOpacity="0.85" strokeWidth="1.5" />
       <text x="80" y="121" textAnchor="middle" fontSize="18" fontWeight="700" letterSpacing="1" fontFamily='"Cascadia Mono", Consolas, monospace' fill={frame}>[REDACTED]</text>
     </svg>
   );

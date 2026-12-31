@@ -15,7 +15,7 @@ function ByTags({ by }: { by: GitCommitInfo['by'] }) {
 /** 分支樹:每條線道的寬度、最多畫幾條(再多就截掉,不讓清單被擠掉)與線的顏色。 */
 const LANE_W = 12;
 const MAX_LANES = 14;
-const LANE_COLORS = ['#3fd8e6', '#f0a04b', '#4be08a', '#c792ea', '#ff6b8b', '#ffd166', '#6ea8fe', '#a3e35a'];
+const LANE_COLORS = ['#5bc0de', '#ffaa00', '#8fbf3f', '#a99bd6', '#f0575a', '#dfe3e7', '#5f8fc4', '#c9a45c'];
 const laneColor = (n: number) => LANE_COLORS[n % LANE_COLORS.length];
 /** 第 MAX_LANES 條以後的線道都畫在最後一格(虛線、空心點),不會跑出畫面外。 */
 const laneX = (lane: number) => Math.min(lane, MAX_LANES - 1) * LANE_W + LANE_W / 2;

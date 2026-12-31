@@ -14,7 +14,7 @@ import type { Zone } from '../../shared/types';
 export interface Rect { x: number; y: number; w: number; h: number }
 
 export const ZONES: Zone[] = ['planning', 'active', 'chief', 'standby', 'auth', 'fault'];
-/** 一個節點在縮放 1 時佔的範圍(相對於六角形中心):左右各 56,上 34(光暈),下 64(名字與狀態文字)。 */
+/** 一個節點在縮放 1 時佔的範圍(相對於節點的座標):左右各 56,上 34,下 64(卡片與選取角標都在裡面)。 */
 export const NODE_TOP = 34;
 export const NODE_BOTTOM = 64;
 export const CELL_W = 124;
@@ -56,7 +56,7 @@ export interface BoardPlan {
 
 type Counts = Record<Zone, number>;
 
-/** 總管區塊固定留一個位置(總管節點或「+」六角形)。 */
+/** 總管區塊固定留一個位置(總管節點或「+」卡片)。 */
 const slotsOf = (z: Zone, counts: Counts) => (z === 'chief' ? 1 : counts[z]);
 
 const roomOf = (h: number, header: number) => h - header - TOP_GAP - BOTTOM_GAP;
@@ -93,7 +93,7 @@ export function slotAt(p: ZonePlan, i: number, total: number): { x: number; y: n
   };
 }
 
-/** 區塊正中央(總管節點、「+」六角形、連一格都放不下時的「另外 N 個」)。 */
+/** 區塊正中央(總管節點、「+」卡片、連一格都放不下時的「另外 N 個」)。 */
 export function centerOf(p: ZonePlan): { x: number; y: number } {
   const { rect: r, zoom } = p;
   const top = r.y + p.header + TOP_GAP;

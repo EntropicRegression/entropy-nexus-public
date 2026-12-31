@@ -19,9 +19,9 @@
   };
 
   const el = (tag, style, text) => { const e = document.createElement(tag); if (style) e.style.cssText = style; if (text != null) e.textContent = text; return e; };
-  const BOX = 'background:#0a1420;border:1px solid var(--line);padding:22px 24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 0 40px rgba(63,216,230,.12);user-select:none';
-  const FIELD = 'font:inherit;color:var(--text);background:rgba(6,10,18,.8);border:1px solid var(--line);padding:7px 10px;outline:none;user-select:text';
-  const BACK = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(3,6,12,.72)';
+  const BOX = 'background:#1f2328;border:1px solid var(--line);padding:22px 24px;display:flex;flex-direction:column;gap:12px;user-select:none';
+  const FIELD = 'font:inherit;color:var(--text);background:#121518;border:1px solid var(--line);padding:7px 10px;outline:none;user-select:text';
+  const BACK = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(8,10,12,.72)';
 
   async function reply(r) {
     if (r.status === 401) { forget('配對已失效,請重新配對。'); throw new Error('尚未配對'); }
@@ -77,7 +77,7 @@
           list.replaceChildren(...cur.dirs.map(d => {
             const item = el('div', 'padding:5px 10px;cursor:pointer;font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis', cur.path ? d.replace(/[\\/]$/, '').split(/[\\/]/).pop() : d);
             item.title = d;
-            item.onmouseenter = () => { item.style.background = 'rgba(63,216,230,.12)'; };
+            item.onmouseenter = () => { item.style.background = 'rgba(255,170,0,.13)'; };
             item.onmouseleave = () => { item.style.background = ''; };
             item.onclick = () => void load(d);
             return item;
@@ -238,7 +238,7 @@
     };
     box.append(
       el('div', 'color:var(--accent);font-size:20px;letter-spacing:4px;font-weight:600', 'ENTROPY NEXUS'),
-      el('div', 'color:var(--dim)', '在電腦的主控台按上方的「手機」,輸入面板上的配對碼。配對後這個瀏覽器的權限和坐在那台電腦前相同。'),
+      el('div', 'color:var(--dim)', '在電腦的主控台打開「設定」的「遠端與觀察」分頁,輸入上面的配對碼。配對後這個瀏覽器的權限和坐在那台電腦前相同。'),
       code, name, btn, note, alt,
     );
     back.append(box);
@@ -259,7 +259,7 @@
     if (api.access.role !== 'full') {
       document.body.classList.add('role-' + api.access.role);
       const scope = api.access.agents ? ` · ${api.access.agents.length} 個節點` : ' · 全部節點';
-      document.body.append(el('div', 'position:fixed;left:10px;bottom:6px;z-index:99997;padding:1px 8px;font-size:11px;color:var(--warn);border:1px solid rgba(255,176,32,.45);background:#0a1420;pointer-events:none', (api.access.role === 'viewer' ? '唯讀權限' : '操作權限') + scope));
+      document.body.append(el('div', 'position:fixed;left:calc(var(--rail) + 10px);bottom:6px;z-index:99997;padding:1px 8px;font-size:12px;color:var(--warn);border:1px solid rgba(255,140,26,.45);background:#22272c;pointer-events:none', (api.access.role === 'viewer' ? '唯讀權限' : '操作權限') + scope));
     }
     await import(new URL(entry, location.href).href);
   };

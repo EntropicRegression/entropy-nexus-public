@@ -22,7 +22,7 @@ const ACTION_LABEL: Record<string, string> = {
   remoteStatus: '讀取配對碼', remoteAudit: '讀取操作紀錄', getPersona: '讀取角色卡', oldsessions: '讀取舊 session', oldSessions: '讀取舊 session', dirs: '瀏覽資料夾', inspect: '檢查資料夾',
   inspectDir: '檢查資料夾', persona: '讀取角色卡', termWrite: '終端機輸入', termAttach: '終端機畫面', termResize: '終端機尺寸', observeStatus: '讀取外部觀察',
 };
-/** 來電的長說明(白板 #251 收進「?」;頂部「遠端」的快速面板也用)。 */
+/** 來電的長說明(白板 #251 收進「?」;左側「遠端」的快速面板也用)。 */
 const RING_HELP = '主控台可以「打給」手機。打之前先準備:預約總管(新的指令先排隊,正在跑的回合不打斷)、等總管待命、確認總管的角色語音能合成;都就緒才響,所以接起來一定撥得通。準備超過上限就不響,改用這台電腦的系統通知並寫明原因。手機要開著 App 或開了背景通知(連著主控台)才會響,響 60 秒;只響給完整或操作權限的裝置,通話中不響。';
 const CHIEF_RING_HELP = '開啟後,總管只會在兩種情況打給你:白板項目需要你處理(待驗收、卡住、提議、總管建議),或有節點在等你授權。同一件事 30 分鐘內只響一次,正在響時新的事併進同一通。';
 const time = (ts: number) => new Date(ts).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -226,7 +226,7 @@ function RingSection() {
   );
 }
 
-/** 「⚙ 設定 → 遠端與觀察」分頁:手機與瀏覽器遠端,下面接外部觀察(各自的內容與行為和原本的面板相同)。 */
+/** 「設定 → 遠端與觀察」分頁:手機與瀏覽器遠端,下面接外部觀察(各自的內容與行為和原本的面板相同)。 */
 export function RemoteSettings({ onClose }: { onClose: () => void }) {
   return (
     <div className="remote-settings">
@@ -238,8 +238,8 @@ export function RemoteSettings({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * 頂部「遠端」的快速面板(白板 #251):允許手機/瀏覽器連線(Tailscale 與已配對裝置的摘要)、允許總管來電與「打給手機」。
- * 用的都是完整設定裡同一組呼叫;配對、裝置權限、操作紀錄、勿擾與外部觀察在「⚙ 設定 → 遠端與觀察」。
+ * 左側「遠端」的快速面板(白板 #251):允許手機/瀏覽器連線(Tailscale 與已配對裝置的摘要)、允許總管來電與「打給手機」。
+ * 用的都是完整設定裡同一組呼叫;配對、裝置權限、操作紀錄、勿擾與外部觀察在「設定 → 遠端與觀察」。
  */
 export function RemoteQuick({ onClose, onFull }: { onClose: () => void; onFull: () => void }) {
   const [st, setSt] = useState<RemoteStatus | null>(null);

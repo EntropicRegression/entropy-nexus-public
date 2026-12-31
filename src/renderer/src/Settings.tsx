@@ -9,7 +9,7 @@ import type { ScheduleCtl } from './Schedule';
 import { VoicePanel } from './Voice';
 
 /**
- * 頂部「⚙ 設定」抽屜(白板 #251 介面重製):原本散在頂部「?」、「顯示」、「⋯ 更多」、「語音」、「遠端」裡的設定,依頻率分成五個分頁。
+ * 頂部「設定」抽屜(白板 #251 介面重製):原本散在左側「說明」、「顯示」、「⋯ 更多」、「語音」、「遠端」裡的設定,依頻率分成五個分頁。
  * 只是換位置:每個控制項的呼叫、顯示條件與原本相同。顯示與提示以外的分頁只有完整權限看得到(need-full)。
  */
 export type SettingsTab = 'display' | 'exec' | 'voice' | 'remote' | 'integ';
@@ -73,9 +73,9 @@ export function SettingsDrawer(p: SettingsProps) {
       <div className="drawer-body" data-pane={p.tab}>
         {pane('display', () => <>
           <div className="pop-row">
-            <button className={`ghost mute ${p.avatarsOn ? 'on' : ''}`} onClick={p.onAvatars} title="在節點的六角形裡顯示角色的 Q 版頭像(角色資料夾裡的 avatar.png);關閉時顯示原本的六角形">{p.avatarsOn ? '頭像 開' : '頭像 關'}</button>
+            <button className={`ghost mute ${p.avatarsOn ? 'on' : ''}`} onClick={p.onAvatars} title="在節點卡片上顯示角色的 Q 版頭像(角色資料夾裡的 avatar.png);關閉時顯示名稱的第一個字">{p.avatarsOn ? '頭像 開' : '頭像 關'}</button>
             <span className="set-label">節點頭像(Q 版)</span>
-            <Help title="節點頭像">節點的六角形裡顯示角色的 Q 版頭像;關閉時顯示原本的六角形。</Help>
+            <Help title="節點頭像">節點卡片上顯示角色的 Q 版頭像;關閉時顯示名稱的第一個字。</Help>
           </div>
           <div className="pop-row">
             <button className={`ghost mute portrait-mode ${p.portraitMode === 'off' ? '' : 'on'}`} data-mode={p.portraitMode} onClick={p.onPortrait} title="對話視窗與會議室左側的角色立繪;按一下依序切換 動態(自動)→ 靜態 → 關">立繪 {PORTRAIT_MODE_LABEL[p.portraitMode]}</button>
@@ -96,7 +96,7 @@ export function SettingsDrawer(p: SettingsProps) {
             <button className="ghost mute keys-open" onClick={p.onKeys} title="顯示快捷鍵(F1)">快捷鍵</button>
             <span className="set-label">快捷鍵一覽(F1)</span>
           </div>
-          <p className="remote-note">朗讀(語音播報)的開關在頂部的「語音」。</p>
+          <p className="remote-note">朗讀(語音播報)的開關在左側的「語音」。</p>
         </>)}
 
         {pane('exec', () => <div className="need-full">
@@ -105,21 +105,21 @@ export function SettingsDrawer(p: SettingsProps) {
               <span>同時上限</span>
               <input type="number" min={1} max={32} value={p.maxActive} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 32) void window.nexus.setMaxActive(n); }} />
             </label>
-            <Help title="同時上限(1 到 32,預設 4)">計入規劃中、執行中、等待你授權的頂層節點;子代理不計。已達上限時,新送出的指令會排進節點的佇列,有名額時依排入時間先後自動送出。頂部「?」有完整說明。</Help>
+            <Help title="同時上限(1 到 32,預設 4)">計入規劃中、執行中、等待你授權的頂層節點;子代理不計。已達上限時,新送出的指令會排進節點的佇列,有名額時依排入時間先後自動送出。左側「說明」有完整說明。</Help>
           </div>
           <div className="set-row">
             <label className="limit" title="某家後台的額度用到這個百分比,就不再對它的節點送出新指令(0 表示不限制)">
               <span>額度上限</span>
               <input type="number" min={0} max={100} value={p.quotaStop} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 100) void window.nexus.setQuotaStop(n); }} />%
             </label>
-            <Help title="額度上限(0 到 100%)">某家後台的額度用到這個百分比,主控台就不再對那家後台的節點送出新指令,排隊中的指令會暫停;0 表示不限制。只擋新指令,已經在執行的回合不會被中斷。頂部「?」有完整說明。</Help>
+            <Help title="額度上限(0 到 100%)">某家後台的額度用到這個百分比,主控台就不再對那家後台的節點送出新指令,排隊中的指令會暫停;0 表示不限制。只擋新指令,已經在執行的回合不會被中斷。左側「說明」有完整說明。</Help>
           </div>
           <div className="set-row">
             <label className="limit quota-resume" title="因為額度停下的節點,在額度重置後自動繼續。預設關閉。">
               <input type="checkbox" className="quota-resume-on" checked={p.quotaResume} onChange={e => void window.nexus.setQuotaResume(e.target.checked)} />
               <span>額度恢復後自動繼續</span>
             </label>
-            <Help title="額度恢復後自動繼續">開啟後,因為額度停下的節點會在額度重置後自動接著做:被額度上限暫停的佇列自動恢復;回合因為後台額度用完而中斷的,自動送一句「接著剛才中斷的工作繼續」。預設關閉。頂部「?」有完整說明。</Help>
+            <Help title="額度恢復後自動繼續">開啟後,因為額度停下的節點會在額度重置後自動接著做:被額度上限暫停的佇列自動恢復;回合因為後台額度用完而中斷的,自動送一句「接著剛才中斷的工作繼續」。預設關閉。左側「說明」有完整說明。</Help>
           </div>
           <div className="set-row">
             <label className="limit idle-sleep" title="開啟後,待命超過這段時間(分鐘,至少 60)的節點會自動休眠。預設關閉。">
@@ -135,7 +135,7 @@ export function SettingsDrawer(p: SettingsProps) {
                 <input type="checkbox" className="schedule-nodes-on" checked={p.sched.nodesAllowed} onChange={e => void window.nexus.setScheduleNodes(e.target.checked)} />
                 <span>允許節點自行設定排程喚醒</span>
               </label>
-              <Help title="節點排程權限">關掉後節點與總管不能用 schedule_act 設定排程;你自己仍可以在頂部的「排程」設定。排程面板底部也有同一個開關。預設開啟。</Help>
+              <Help title="節點排程權限">關掉後節點與總管不能用 schedule_act 設定排程;你自己仍可以在左側的「排程」設定。排程面板底部也有同一個開關。預設開啟。</Help>
             </div>
           )}
           {p.simulated && (
@@ -190,12 +190,12 @@ export function SettingsDrawer(p: SettingsProps) {
   );
 }
 
-/** 頂部「?」:純說明(頂部列的用途,以及原本放在上限小面板裡的完整規則),沒有設定。 */
+/** 左側「說明」:純說明(頂部列的用途,以及原本放在上限小面板裡的完整規則),沒有設定。 */
 export function TopbarHelp({ onClose, schedule, companion, maxActive, quotaStop, quotaResume, idleSleep }: { onClose: () => void; schedule: boolean; companion: boolean; maxActive: number; quotaStop: number; quotaResume: boolean; idleSleep: { on: boolean; minutes: number } }) {
   return (
     <div className="topbar-pop limit-pop topbar-help" role="dialog" aria-label="說明">
       <div className="remote-head"><b>說明</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
-      <p className="remote-note">頂部列放即時狀態(節點數、需要你)、上限與額度、白板、排程,以及「語音」「遠端」的常用開關。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「⚙ 設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
+      <p className="remote-note">頂部列放即時狀態(節點數、需要你)與上限、額度;左側是主要入口:戰況(收起其他面板、回到主面板)、白板、排程,以及「語音」「遠端」的常用開關。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
       <div className="remote-sub">同時上限(目前 {maxActive})</div>
       <p className="remote-note">同時「執行中」的節點最多幾個(1 到 32,預設 4),用來避免一次開太多節點把訂閱額度用完。</p>
       <ul className="help-list">
@@ -228,7 +228,7 @@ export function TopbarHelp({ onClose, schedule, companion, maxActive, quotaStop,
       </>}
       {schedule && <>
         <div className="remote-sub">排程喚醒</div>
-        <p className="remote-note">在頂部的「排程」、節點對話視窗或白板項目詳情設定時間,到時主控台把提示送進節點的佇列(休眠的先喚醒)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。</p>
+        <p className="remote-note">在左側的「排程」、節點對話視窗或白板項目詳情設定時間,到時主控台把提示送進節點的佇列(休眠的先喚醒)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。</p>
         <ul className="help-list">
           <li>節點(含總管)用 schedule_act 設定:每個節點最多 3 筆待觸發、至少 10 分鐘後、最遠 7 天;在排程喚醒的回合裡再排下一次最多連續 3 次;全主控台每小時最多觸發 10 次。總管替其他節點設定要開著「總管可以喚醒/休眠節點」。</li>
           <li>排程回合不會改動白板項目的狀態,節點做完仍要自己回報。關聯的白板項目刪除或完成時,排程自動取消。</li>

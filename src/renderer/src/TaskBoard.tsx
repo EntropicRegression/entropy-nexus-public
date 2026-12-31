@@ -124,9 +124,9 @@ function chiefTag(item: BoardItem): string {
 /** 可以由使用者指派(或改派)的狀態:src/main/board.ts 的 assign 不接受完成與進行中(回合已結束、等回報的進行中可以,白板 #178)。 */
 const canAssign = (i: BoardItem) => !i.proposal && (i.status === 'todo' || i.status === 'stuck' || i.status === 'assigned' || i.status === 'shelved' || (i.status === 'doing' && i.awaitingReport !== undefined));
 
-/** 六角形頭像:外框是後台色,右下角圓點是即時狀態。 */
+/** 方形頭像:外框是後台色,右下角方點是即時狀態。 */
 export function Hex({ name, backend, state, size = 22, title }: { name: string; backend?: string; state?: string; size?: number; title?: string }) {
-  const color = backend ? hex(backendColorNum(backend)) : '#6f8f9c';
+  const color = backend ? hex(backendColorNum(backend)) : '#8a939c';
   return (
     <span className="bd-hex" style={{ width: size, height: size, ['--hc' as string]: color }} title={title ?? name}>
       <span className="bd-hex-in" style={{ fontSize: Math.round(size * 0.46) }}>{[...name.trim()][0] ?? '?'}</span>

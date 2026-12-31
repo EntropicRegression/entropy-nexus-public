@@ -102,7 +102,7 @@
     [...document.querySelectorAll('.addform-actions button')].find(b => b.textContent.includes('取消'))?.click();
     window.__nexusSelect('乙');
     await wait(800);
-    [...document.querySelectorAll('button')].find(b => b.textContent === '設定')?.click();
+    [...document.querySelectorAll('.dialog button')].find(b => b.textContent === '設定')?.click();
     await wait(600);
     [...document.querySelectorAll('.persona-edit button')].find(b => b.textContent.includes('編輯'))?.click();
     await wait(400);

@@ -48,6 +48,8 @@ window.__layoutAudit = function layoutAudit() {
     if (outOfScreen && !sc) { issues.push(`超出畫面、無法捲動:${name}(${Math.round(r.left)},${Math.round(r.top)}–${Math.round(r.right)},${Math.round(r.bottom)} / 畫面 ${W}×${H})`); continue; }
     // 在捲動區的可見範圍外:捲得到,略過
     if (sc && (r.bottom <= box.top || r.top >= box.bottom || r.right <= box.left || r.left >= box.right)) continue;
+    // 只在捲動區邊緣露出一線(不到 4px):捲一下就點得到,而且這時取中心點會因為取整數點到隔壁
+    if (sc && (Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top) < 4)) continue;
     // 被不能捲動、但會裁切內容的容器切掉
     let clipped = false;
     for (let p = el.parentElement; p && p !== sc && p !== document.body; p = p.parentElement) {

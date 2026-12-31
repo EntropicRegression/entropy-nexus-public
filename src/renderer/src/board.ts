@@ -1,32 +1,66 @@
 import 'pixi.js/unsafe-eval';
-import { Application, Circle, Container, Graphics, Matrix, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
+import { Application, Container, Graphics, Matrix, Rectangle, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, STATE_ZONE, type AgentInfo, type AgentState, type LinkInfo, type MeetingView, type Zone } from '../../shared/types';
-import { backendColorNum, COLOR, MEETING_COLOR, STATE_COLOR, ZONE_COLOR, ZONE_TITLE } from './theme';
+import { backendColorNum, COLOR, MEETING_COLOR, STATE_CODE, STATE_COLOR, ZONE_COLOR, ZONE_TITLE } from './theme';
 import { HEADER_COMPACT, MIN_ZOOM, ZONES, centerOf, planBoard, slotAt, type BoardPlan, type Rect } from './board-layout';
 import { dropOrder, moveToFront, orderAgents, sameOrder, topOrder } from '../../shared/node-order';
 
-const FONT = '"Segoe UI", "Microsoft JhengHei", sans-serif';
+const FONT = 'Bahnschrift, "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif';
+const MONO = '"Cascadia Mono", Consolas, "Microsoft JhengHei UI", monospace';
 /** 按下節點後移動超過這麼多像素才算拖動(白板 #180),否則照常是點擊。 */
 const DRAG_THRESHOLD = 6;
 
 /** 協作連線畫在面板上的一段:從呼叫者(或主持人)到一個目標;端點被收進「+N」小標記時 toBadge 為 true。 */
-export interface LinkSegment { to: string; x1: number; y1: number; x2: number; y2: number; fromBadge: boolean; toBadge: boolean; speaking: boolean; r1: number; r2: number }
+export interface LinkSegment { to: string; x1: number; y1: number; x2: number; y2: number; fromBadge: boolean; toBadge: boolean; speaking: boolean; box1: Rect; box2: Rect }
 export interface DrawnLink { id: string; kind: LinkInfo['kind']; from: string; label: string; segments: LinkSegment[] }
 
 /** 區塊排不下、被收進「另外 N 個」的節點:哪個區塊、哪些節點、標記在面板上的位置與縮放。 */
 /** rooms 是被收起來的會議室(執行區排不下時;清單裡排在節點前面,點了打開旁聽)。 */
 export interface BoardMore { zone: Zone; ids: string[]; rooms: string[]; x: number; y: number; zoom: number }
 
-const hexPoints = (r: number): number[] => {
-  const pts: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 3) * i;
-    pts.push(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  return pts;
+/**
+ * 節點卡片在縮放 1 時的範圍(相對於節點的座標)。版面計算(board-layout.ts)替一個節點保留左右各 56、上 34、下 64,
+ * 卡片與選取角標都畫在這個範圍裡,上下排之間留一點縫。
+ */
+const CARD: Rect = { x: -54, y: -31, w: 108, h: 91 };
+/** 卡片左上的頭像格。 */
+const PIC: Rect = { x: -49, y: -26, w: 50, h: 50 };
+/** 頭像右側的狀態欄。 */
+const COL_X = 8;
+/** 名稱與讀數可以用的寬度。 */
+const TEXT_W = 98;
+
+const rectPoints = (r: Rect, grow = 0): number[] => [r.x - grow, r.y - grow, r.x + r.w + grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow, r.x - grow, r.y + r.h + grow];
+
+/** 四角 L 型角標。 */
+const brackets = (g: Graphics, r: Rect, len: number, grow = 0): Graphics => {
+  const x1 = r.x - grow, y1 = r.y - grow, x2 = r.x + r.w + grow, y2 = r.y + r.h + grow;
+  return g.moveTo(x1, y1 + len).lineTo(x1, y1).lineTo(x1 + len, y1)
+    .moveTo(x2 - len, y1).lineTo(x2, y1).lineTo(x2, y1 + len)
+    .moveTo(x2, y2 - len).lineTo(x2, y2).lineTo(x2 - len, y2)
+    .moveTo(x1 + len, y2).lineTo(x1, y2).lineTo(x1, y2 - len);
 };
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** 警示條紋:一列平行四邊形,不超出指定的範圍。 */
+const hazard = (g: Graphics, r: Rect, color: number, alpha = 1): Graphics => {
+  const step = r.h * 2.4, bar = r.h * 1.2;
+  for (let x = r.x; x + bar + r.h <= r.x + r.w; x += step) g.poly([x, r.y + r.h, x + r.h, r.y, x + r.h + bar, r.y, x + bar, r.y + r.h]).fill({ color, alpha });
+  return g;
+};
+
+/** 依實際寬度截斷文字,放不下時尾端加「…」。 */
+const fitText = (t: Text, full: string, max: number): void => {
+  t.text = full;
+  if (t.width <= max) return;
+  const chars = Array.from(full);
+  let lo = 0, hi = chars.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    t.text = `${chars.slice(0, mid).join('')}…`;
+    if (t.width <= max) lo = mid; else hi = mid - 1;
+  }
+  t.text = `${chars.slice(0, lo).join('').trimEnd()}…`;
+};
 
 /** 虛線多邊形(PixiJS 沒有內建虛線):沿著每條邊交替畫線段與空白。 */
 const dashedPoly = (g: Graphics, pts: number[], dash: number, gap: number): Graphics => {
@@ -48,31 +82,39 @@ export const dimInMeeting = (state: AgentState): boolean => state !== 'awaiting'
 const motionQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const reducedMotion = () => motionQuery?.matches ?? false;
 
-/** 頭像蓋滿六角形的貼圖矩陣:等比例縮放,水平置中、垂直略偏上(臉通常在圖的中間偏上)。 */
-const avatarMatrix = (tex: Texture, R: number) => {
-  const k = Math.max((2 * R) / tex.width, (1.74 * R) / tex.height);
-  return new Matrix(k, 0, 0, k, (-tex.width * k) / 2, -tex.height * k * 0.46);
+/** 頭像蓋滿一個方格的貼圖矩陣:等比例縮放,水平置中、垂直略偏上(臉通常在圖的中間偏上)。 */
+const avatarMatrix = (tex: Texture, r: Rect) => {
+  const k = Math.max(r.w / tex.width, r.h / tex.height);
+  return new Matrix(k, 0, 0, k, r.x + (r.w - tex.width * k) / 2, r.y + (r.h - tex.height * k) * 0.42);
 };
 const usable = (tex: Texture | null) => (tex && tex.width > 1 && tex.height > 1 && !tex.destroyed ? tex : null);
 
-/** 一個節點的圖形:六角形(有 Q 版頭像時把頭像畫在裡面)、名稱、一行狀態讀數。 */
+/**
+ * 一個節點的圖形:硬邊的方形卡片。左緣色條是後台的顏色;左上是 Q 版頭像(沒有時寫名稱的第一個字);
+ * 右上是狀態燈、狀態代號與 AUTO;下方是名稱與一行狀態讀數;最下緣是狀態條(執行中有掃描光帶、待授權是警示條紋)。
+ */
 class NodeView {
   readonly root = new Container();
-  private glow = new Graphics();
   private body = new Graphics();
-  private ring = new Graphics();
   /**
-   * Q 版頭像:直接把圖片當成六角形的填色來畫(Graphics 的貼圖填色),外框與右下角的狀態點畫在它上面。
+   * Q 版頭像:直接把圖片當成方格的填色來畫(Graphics 的貼圖填色),外框畫在它上面。
    * 不用 Sprite 加遮罩:遮罩要靠模板緩衝區,節點增減、透明度變化時曾經出現整塊白色多邊形的破圖。
    */
   private avatar = new Graphics();
   private frame = new Graphics();
-  /** 開會中:蓋在六角形上的灰紗(降低彩度)與琥珀虛線外框。 */
+  /** 會動的部分:待授權的外框閃爍、規劃中的狀態燈、執行中的掃描光帶。 */
+  private pulse = new Graphics();
+  private scan = new Graphics();
+  /** 開會中:蓋在卡片上的灰紗(降低彩度)與虛線外框。 */
   private veil = new Graphics();
   private tex: Texture | null = null;
+  private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 24, fontWeight: '700', fill: COLOR.head } });
+  private code = new Text({ text: '', style: { fontFamily: MONO, fontSize: 12, fontWeight: '700', fill: COLOR.dim } });
   private name = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: COLOR.text } });
-  private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 11, fill: COLOR.dim } });
-  private auto = new Text({ text: 'AUTO', style: { fontFamily: FONT, fontSize: 9, fontWeight: '700', fill: COLOR.warn, letterSpacing: 1 } });
+  private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 12, fill: COLOR.dim } });
+  private auto = new Text({ text: 'AUTO', style: { fontFamily: MONO, fontSize: 12, fontWeight: '600', fill: MEETING_COLOR.gold } });
+  /** 沒有截斷的讀數(檢查用)。 */
+  private full = '';
   private state: AgentInfo['state'] = 'idle';
   private key = '';
   tx = 0;
@@ -89,16 +131,16 @@ class NodeView {
   dragging = false;
 
   constructor(readonly id: string, onTap: (id: string) => void, onHover: (id: string | null) => void, onDown?: (id: string, e: FederatedPointerEvent) => void) {
-    this.name.anchor.set(0.5, 0);
-    this.readout.anchor.set(0.5, 0);
-    this.name.y = 30;
-    this.readout.y = 48;
-    // AUTO 標記放在六角形的右上角(放正上方會和上一列節點的狀態文字重疊)
-    this.auto.anchor.set(0, 0.5);
-    this.root.addChild(this.glow, this.ring, this.body, this.avatar, this.frame, this.veil, this.name, this.readout, this.auto);
+    this.initial.anchor.set(0.5, 0.5);
+    this.initial.position.set(PIC.x + PIC.w / 2, PIC.y + PIC.h / 2);
+    this.code.position.set(COL_X + 11, -28);
+    this.auto.position.set(COL_X, -11);
+    this.name.position.set(PIC.x, 25);
+    this.readout.position.set(PIC.x, 39);
+    this.root.addChild(this.body, this.avatar, this.initial, this.frame, this.pulse, this.scan, this.code, this.auto, this.name, this.readout, this.veil);
     this.root.eventMode = 'static';
     this.root.cursor = 'pointer';
-    this.root.hitArea = new Circle(0, 8, 44);
+    this.root.hitArea = new Rectangle(CARD.x, CARD.y, CARD.w, CARD.h);
     this.root.on('pointertap', e => { e.stopPropagation(); onTap(id); });
     this.root.on('pointerover', () => onHover(id));
     this.root.on('pointerout', () => onHover(null));
@@ -120,7 +162,7 @@ class NodeView {
   }
 
   /** 畫面上的狀態文字與狀態(檢查用)。 */
-  get label(): string { return this.readout.text; }
+  get label(): string { return this.full; }
   get current(): AgentState { return this.state; }
 
   apply(a: AgentInfo, selected: boolean): void {
@@ -128,54 +170,64 @@ class NodeView {
     if (key === this.key) return;
     this.key = key;
     this.state = a.state;
-    const frame = backendColorNum(a.backend);
+    const owner = backendColorNum(a.backend);
     const core = STATE_COLOR[a.state];
-    // 有頭像時六角形畫大一點,臉才看得清楚。圖片尺寸不正常(還沒載入完、已被釋放)就當成沒有頭像
+    const waiting = a.state === 'awaiting', fault = a.state === 'error' || a.state === 'lost';
+    const bottom = CARD.y + CARD.h;
+
+    // 卡片底、左緣的後台色條
+    this.body.clear().rect(CARD.x, CARD.y, CARD.w, CARD.h).fill({ color: COLOR.card })
+      .rect(CARD.x, CARD.y, 3, CARD.h).fill({ color: owner });
+    // 頭像格。圖片尺寸不正常(還沒載入完、已被釋放)就當成沒有頭像
     const tex = usable(this.tex);
-    const R = tex ? 34 : 24;
-    this.name.y = tex ? 32 : 30;
-    this.readout.y = tex ? 50 : 48;
-
-    this.glow.clear().poly(hexPoints(R + 10)).fill({ color: core, alpha: 0.1 });
-    if (selected) this.glow.poly(hexPoints(R + 14)).stroke({ width: 1.5, color: COLOR.text, alpha: 0.9 });
-
-    this.body.clear().poly(hexPoints(R)).fill({ color: COLOR.bg, alpha: 0.9 });
-    this.frame.clear();
+    this.body.rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ color: COLOR.sink });
     this.avatar.clear();
-    if (tex) {
-      // 頭像蓋滿六角形(寬 2R、高約 1.73R):等比例縮放,水平置中、垂直略偏上(臉通常在圖的中間偏上);
-      // 外框用後台的顏色,狀態改用右下角的小圓點表示
-      this.avatar.poly(hexPoints(R - 1)).fill({ texture: tex, textureSpace: 'global', matrix: avatarMatrix(tex, R) });
-      this.frame.poly(hexPoints(R)).stroke({ width: 2, color: frame })
-        .circle(R * 0.7, R * 0.6, 7).fill({ color: COLOR.bg })
-        .circle(R * 0.7, R * 0.6, 5).fill({ color: core, alpha: a.state === 'sleeping' ? 0.5 : 1 });
-    } else {
-      this.body.stroke({ width: 2, color: frame }).poly(hexPoints(11)).fill({ color: core, alpha: a.state === 'sleeping' ? 0.35 : 0.95 });
-    }
+    if (tex) this.avatar.rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ texture: tex, textureSpace: 'global', matrix: avatarMatrix(tex, PIC) });
+    this.initial.visible = !tex;
+    this.initial.text = Array.from(a.name.trim())[0]?.toUpperCase() ?? '?';
+    this.initial.style.fill = owner;
 
-    this.ring.clear();
-    if (a.state === 'working') {
-      this.ring.arc(0, 0, R + 6, 0, Math.PI * 0.55).stroke({ width: 2, color: core, alpha: 0.9 });
-      this.ring.arc(0, 0, R + 6, Math.PI, Math.PI * 1.55).stroke({ width: 2, color: core, alpha: 0.5 });
+    // 外框:平常是一條細線;待授權與異常換成狀態色;選取中加琥珀角標
+    this.frame.clear().rect(PIC.x + 0.5, PIC.y + 0.5, PIC.w - 1, PIC.h - 1).stroke({ width: 1, color: owner, alpha: 0.55 })
+      .rect(CARD.x + 0.5, CARD.y + 0.5, CARD.w - 1, CARD.h - 1).stroke({ width: 1, color: waiting || fault ? core : COLOR.line, alpha: waiting || fault ? 0.9 : 0.2 });
+    if (selected) {
+      this.frame.rect(CARD.x + 0.5, CARD.y + 0.5, CARD.w - 1, CARD.h - 1).stroke({ width: 1, color: COLOR.accent, alpha: 0.9 });
+      brackets(this.frame, CARD, 12, 1).stroke({ width: 2.5, color: COLOR.accent });
     }
+    // 下緣的狀態條
+    const strip: Rect = { x: CARD.x + 3, y: bottom - 3, w: CARD.w - 3, h: 3 };
+    if (waiting) hazard(this.frame, { ...strip, y: bottom - 4, h: 4 }, core);
+    else if (fault) this.frame.rect(strip.x, strip.y, strip.w, strip.h).fill({ color: core });
+    else if (a.state === 'working' || a.state === 'planning') this.frame.rect(strip.x, strip.y, strip.w, strip.h).fill({ color: core, alpha: 0.22 });
+
+    // 狀態燈與代號;規劃中是空心方塊、休眠是一條橫線,不只靠顏色分辨
+    this.pulse.clear();
+    if (a.state === 'planning') this.pulse.rect(COL_X + 0.75, -24.25, 6.5, 6.5).stroke({ width: 1.5, color: core });
+    else if (a.state === 'sleeping') this.pulse.rect(COL_X, -22, 8, 2).fill({ color: core });
+    else this.pulse.rect(COL_X, -25, 8, 8).fill({ color: core });
+    if (waiting) this.pulse.rect(CARD.x + 1, CARD.y + 1, CARD.w - 2, CARD.h - 2).stroke({ width: 2, color: core, alpha: 0.9 });
+    this.code.text = STATE_CODE[a.state];
+    this.code.style.fill = core;
+    this.scan.clear();
+    if (a.state === 'working') this.scan.rect(0, strip.y, 26, 3).fill({ color: core });
 
     this.auto.visible = a.permissionMode === 'auto';
-    this.auto.position.set(R * 0.62, -R * 0.86);
     // 子代理節點畫得比較小,名稱前加上箭頭
     this.subScale = a.parentId ? 0.78 : 1;
-    this.name.text = a.parentId ? `↳ ${clip(a.name, 12)}` : clip(a.name, 12);
-    this.readout.text = clip(a.detail || STATE_LABEL[a.state], 18);
-    this.readout.style.fill = a.state === 'awaiting' ? COLOR.warn : a.state === 'error' || a.state === 'lost' ? COLOR.bad : COLOR.dim;
-    // 開會中:琥珀虛線外框;平常再加灰紗降低彩度、狀態文字改成「開會中」。待授權與異常照常顯示(那些需要你處理)
+    fitText(this.name, a.parentId ? `↳ ${a.name}` : a.name, TEXT_W);
+    this.full = a.detail || STATE_LABEL[a.state];
+    this.readout.style.fill = waiting ? COLOR.warnText : fault ? COLOR.bad : COLOR.dim;
+    // 開會中:虛線外框;平常再加灰紗降低彩度、狀態文字改成「開會中」。待授權與異常照常顯示(那些需要你處理)
     this.veil.clear();
     if (this.inMeeting) {
       if (dimInMeeting(a.state)) {
-        this.veil.poly(hexPoints(R - 1)).fill({ color: 0x5a6470, alpha: 0.38 });
-        this.readout.text = '開會中';
-        this.readout.style.fill = MEETING_COLOR.member;
+        this.veil.rect(CARD.x, CARD.y, CARD.w, CARD.h).fill({ color: COLOR.panel, alpha: 0.3 });
+        this.full = '開會中';
+        this.readout.style.fill = MEETING_COLOR.goldText;
       }
-      dashedPoly(this.veil, hexPoints(R + 5), 5, 4).stroke({ width: 1.5, color: MEETING_COLOR.member, alpha: 0.75 });
+      dashedPoly(this.veil, rectPoints(CARD, -1), 5, 4).stroke({ width: 1.5, color: MEETING_COLOR.member, alpha: 0.9 });
     }
+    fitText(this.readout, this.full, TEXT_W);
   }
 
   /** 畫面上的縮放:子代理節點小一號,但不會比最小縮放還小(字會讀不出來)。 */
@@ -198,40 +250,37 @@ class NodeView {
     }
 
     // 醒目的閃爍只留給待授權;其他狀態保持低調
-    let alpha = 1;
-    let glow = 1;
-    if (this.state === 'sleeping') alpha = 0.4;
-    else if (this.state === 'planning') glow = 0.5 + 0.5 * Math.sin(t / 420);
-    else if (this.state === 'awaiting') glow = 0.4 + 1.6 * (0.5 + 0.5 * Math.sin(t / 150));
-    else if (this.state === 'error' || this.state === 'lost') glow = 1.6;
-    // 開會中的節點淡化(約 0.56);待授權與異常照常顯示,不能被淡化蓋掉
-    if (this.inMeeting && dimInMeeting(this.state)) alpha *= 0.56;
+    const still = reducedMotion();
+    let alpha = this.state === 'sleeping' ? 0.62 : 1;
+    // 開會中的節點淡化(約 0.6);待授權與異常照常顯示,不能被淡化蓋掉
+    if (this.inMeeting && dimInMeeting(this.state)) alpha *= 0.6;
     this.root.alpha = alpha;
-    this.glow.alpha = glow;
-    if (this.state === 'working') this.ring.rotation += dt / 380;
+    this.pulse.alpha = still ? 1 : this.state === 'planning' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t / 420)) : this.state === 'awaiting' ? 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t / 220)) : 1;
+    // 執行中:光帶在下緣來回掃描;減少動態時停在左端
+    if (this.state === 'working') this.scan.x = CARD.x + 3 + (still ? 0 : (0.5 - 0.5 * Math.cos(t / 520)) * (CARD.w - 3 - 26));
   }
 }
 
-/** 會議室的與會節點(主持人在最前面),畫成六角形下緣的迷你圓章。 */
+/** 會議室的與會節點(主持人在最前面),畫成卡片右側的小方塊。 */
 export interface RoomMember { id: string; name: string; color: number; host: boolean }
 
 /**
  * 會議室虛擬節點(任務清單 2-7):一場進行中的會議。不是 agent,只能點開旁聽,不能派工、改設定或刪除。
- * 外型和一般節點分得開:暖金外框加青色內框的雙層六角形、上方「MEETING」與直播綠點、主持人頭像右上角的金色主持角標、
- * 下緣一排與會節點的迷你圓章;名稱是會議主題(金色),狀態文字是「第 N/M 輪 · 發言者」。
+ * 外型和一般節點分得開:暗金外框加鋼青內框的雙層卡片、右上「LIVE」與直播綠燈、
+ * 右側一組與會節點的小方塊(主持人暗金、其他人後台色);名稱是會議主題,狀態文字是「第 N/M 輪 · 發言者」。
  */
 class RoomView {
   readonly root = new Container();
-  private halo = new Graphics();
   private body = new Graphics();
   private avatar = new Graphics();
   private frame = new Graphics();
   private dot = new Graphics();
-  private chips = new Container();
-  private badge = new Text({ text: 'LIVE', style: { fontFamily: FONT, fontSize: 9, fontWeight: '700', fill: MEETING_COLOR.gold, letterSpacing: 1 } });
-  private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 20, fontWeight: '700', fill: MEETING_COLOR.gold } });
-  private name = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: MEETING_COLOR.gold } });
-  private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 11, fill: MEETING_COLOR.cyan } });
+  private badge = new Text({ text: 'LIVE', style: { fontFamily: MONO, fontSize: 12, fontWeight: '700', fill: MEETING_COLOR.goldText } });
+  private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 24, fontWeight: '700', fill: MEETING_COLOR.gold } });
+  private name = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: MEETING_COLOR.goldText } });
+  private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 12, fill: MEETING_COLOR.cyan } });
+  /** 沒有截斷的主題與讀數(檢查用)。 */
+  private full = { name: '', readout: '' };
   private tex: Texture | null = null;
   private key = '';
   /** 用的是誰的頭像(主持人的角色名稱;沒有頭像時是 null)。檢查用。 */
@@ -250,13 +299,14 @@ class RoomView {
   constructor(meeting: MeetingView, onTap: (id: string) => void, onHover: () => void) {
     this.meeting = meeting;
     this.initial.anchor.set(0.5, 0.5);
-    this.name.anchor.set(0.5, 0);
-    this.readout.anchor.set(0.5, 0);
-    this.badge.anchor.set(1, 0.5);
-    this.root.addChild(this.halo, this.body, this.avatar, this.initial, this.frame, this.chips, this.dot, this.badge, this.name, this.readout);
+    this.initial.position.set(PIC.x + PIC.w / 2, PIC.y + PIC.h / 2);
+    this.badge.position.set(COL_X + 11, -28);
+    this.name.position.set(PIC.x, 25);
+    this.readout.position.set(PIC.x, 39);
+    this.root.addChild(this.body, this.avatar, this.initial, this.frame, this.dot, this.badge, this.name, this.readout);
     this.root.eventMode = 'static';
     this.root.cursor = 'pointer';
-    this.root.hitArea = new Circle(0, 8, 46);
+    this.root.hitArea = new Rectangle(CARD.x, CARD.y, CARD.w, CARD.h);
     this.root.on('pointertap', e => { e.stopPropagation(); if (!this.leaving) onTap(this.meeting.id); });
     // 會議室沒有節點資訊卡:移進來時把其他節點的資訊卡收掉
     this.root.on('pointerover', onHover);
@@ -264,7 +314,7 @@ class RoomView {
 
   get id(): string { return this.meeting.id; }
   get scale(): number { return this.zoom; }
-  get label(): { name: string; readout: string } { return { name: this.name.text, readout: this.readout.text }; }
+  get label(): { name: string; readout: string } { return this.full; }
 
   setAvatar(tex: Texture | null, character: string | null): void {
     this.avatarOf = tex ? character : null;
@@ -280,45 +330,29 @@ class RoomView {
     const key = `${m.topic}|${m.round}|${m.rounds}|${speakerName}|${selected}|${members.map(x => `${x.id}:${x.name}:${x.color}`).join(',')}`;
     if (key === this.key) return;
     this.key = key;
-    const R = 34;
     const tex = usable(this.tex);
-    this.halo.clear().poly(hexPoints(R + 11)).fill({ color: MEETING_COLOR.gold, alpha: 0.1 });
-    if (selected) this.halo.poly(hexPoints(R + 15)).stroke({ width: 1.5, color: COLOR.text, alpha: 0.9 });
-    this.body.clear().poly(hexPoints(R)).fill({ color: COLOR.bg, alpha: 0.92 });
+    this.body.clear().rect(CARD.x, CARD.y, CARD.w, CARD.h).fill({ color: COLOR.card })
+      .rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ color: COLOR.sink });
     this.avatar.clear();
-    const inner = R - 5;
-    if (tex) this.avatar.poly(hexPoints(inner - 1)).fill({ texture: tex, textureSpace: 'global', matrix: avatarMatrix(tex, inner) });
-    // 主持人沒有頭像:六角形裡寫主持人名稱的第一個字
+    if (tex) this.avatar.rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ texture: tex, textureSpace: 'global', matrix: avatarMatrix(tex, PIC) });
+    // 主持人沒有頭像:寫主持人名稱的第一個字
     this.initial.visible = !tex;
     this.initial.text = Array.from(m.hostName.trim())[0] ?? '?';
-    // 雙層外框:外圈暖金、內圈青色;右上角是金色的主持角標(小皇冠)
-    const cx = R * 0.62, cy = -R * 0.74;
+    // 雙層外框:外圈暗金、內圈鋼青
     this.frame.clear()
-      .poly(hexPoints(R)).stroke({ width: 2.2, color: MEETING_COLOR.gold, alpha: 0.95 })
-      .poly(hexPoints(inner)).stroke({ width: 1.2, color: MEETING_COLOR.cyan, alpha: 0.7 })
-      .circle(cx, cy, 8).fill({ color: COLOR.bg }).stroke({ width: 1.2, color: MEETING_COLOR.gold })
-      .poly([cx - 4.5, cy + 3, cx - 4.5, cy - 2.5, cx - 2, cy, cx, cy - 3.5, cx + 2, cy, cx + 4.5, cy - 2.5, cx + 4.5, cy + 3]).fill({ color: MEETING_COLOR.gold });
-    // 左上角的「LIVE ●」:直播綠點加字樣(和一般節點右上角的 AUTO 同一個高度,不會壓到上一列的文字)
-    this.dot.clear().circle(-R * 0.62, -R * 0.86, 3).fill({ color: MEETING_COLOR.live });
-    this.badge.position.set(-R * 0.62 - 6, -R * 0.86);
-    // 下緣的與會節點迷你圓章(主持人金邊,其他人用後台顏色)
-    for (const c of this.chips.removeChildren()) c.destroy({ children: true });
-    const shown = members.slice(0, 6);
-    const step = 12;
-    shown.forEach((x, i) => {
-      const chip = new Container();
-      const g = new Graphics().circle(0, 0, 5.5).fill({ color: COLOR.bg }).stroke({ width: 1.2, color: x.host ? MEETING_COLOR.gold : x.color });
-      const t = new Text({ text: Array.from(x.name.trim())[0] ?? '?', style: { fontFamily: FONT, fontSize: 7, fontWeight: '700', fill: x.host ? MEETING_COLOR.gold : x.color } });
-      t.anchor.set(0.5, 0.5);
-      chip.addChild(g, t);
-      chip.position.set((i - (shown.length - 1) / 2) * step, R * 0.8);
-      this.chips.addChild(chip);
+      .rect(PIC.x + 0.5, PIC.y + 0.5, PIC.w - 1, PIC.h - 1).stroke({ width: 1, color: MEETING_COLOR.gold, alpha: 0.7 })
+      .rect(CARD.x + 1, CARD.y + 1, CARD.w - 2, CARD.h - 2).stroke({ width: 2, color: MEETING_COLOR.gold })
+      .rect(CARD.x + 3.5, CARD.y + 3.5, CARD.w - 7, CARD.h - 7).stroke({ width: 1, color: MEETING_COLOR.cyan, alpha: 0.45 });
+    if (selected) brackets(this.frame, CARD, 12, 1).stroke({ width: 2.5, color: COLOR.accent });
+    this.dot.clear().rect(COL_X, -25, 8, 8).fill({ color: MEETING_COLOR.live });
+    // 與會節點:每列三個小方塊,最多兩列(主持人在最前面)
+    members.slice(0, 6).forEach((x, i) => {
+      this.frame.rect(COL_X + (i % 3) * 13, -8 + Math.floor(i / 3) * 13, 10, 10).fill({ color: x.host ? MEETING_COLOR.gold : x.color });
     });
-    this.name.y = 34;
-    this.readout.y = 50;
-    this.name.text = clip(m.topic.replace(/\s+/g, ' ').trim() || '會議', 12);
     const round = m.round > 0 ? `第 ${m.round}/${m.rounds} 輪` : `開場 · 共 ${m.rounds} 輪`;
-    this.readout.text = clip(speakerName ? `${round} · ${speakerName}` : round, 18);
+    this.full = { name: m.topic.replace(/\s+/g, ' ').trim() || '會議', readout: speakerName ? `${round} · ${speakerName}` : round };
+    fitText(this.name, this.full.name, TEXT_W);
+    fitText(this.readout, this.full.readout, TEXT_W);
   }
 
   /** 回傳 true 表示淡出結束,可以移除了。 */
@@ -336,9 +370,8 @@ class RoomView {
     this.root.scale.set(this.root.scale.x + (this.scale - this.root.scale.x) * k);
     this.root.x += (this.tx - this.root.x) * k;
     this.root.y += (this.ty - this.root.y) * k;
-    // 直播綠點與金色光暈緩慢呼吸;減少動態時保持不動
+    // 直播綠燈緩慢呼吸;減少動態時保持不動
     this.dot.alpha = still ? 1 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t / 500));
-    this.halo.alpha = still ? 1 : 0.7 + 0.5 * (0.5 + 0.5 * Math.sin(t / 900));
     return false;
   }
 
@@ -352,33 +385,30 @@ class RoomView {
 /** 區塊排不下時最後一格的「另外 N 個」:外型和節點一樣大,按下去列出被收起來的節點。 */
 class MoreView {
   readonly root = new Container();
-  private hex = new Graphics();
-  private num = new Text({ text: '', style: { fontFamily: FONT, fontSize: 15, fontWeight: '700', fill: COLOR.text } });
+  private card = new Graphics();
+  private num = new Text({ text: '', style: { fontFamily: MONO, fontSize: 22, fontWeight: '700', fill: COLOR.text } });
   private label = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: COLOR.text } });
-  private hint = new Text({ text: '點一下列出', style: { fontFamily: FONT, fontSize: 11, fill: COLOR.dim } });
+  private hint = new Text({ text: '點一下列出', style: { fontFamily: FONT, fontSize: 12, fill: COLOR.dim } });
   private key = '';
   count = 0;
   zoom = 1;
-  /** 小標記:只有六角形和「+N」(區塊收合、或唯一的格子讓給選取中的節點時)。 */
+  /** 小標記:只有一個方塊和「+N」(區塊收合、或唯一的格子讓給選取中的節點時)。 */
   badge = false;
   /** 檢查用:標記佔的範圍換算成節點的縮放(節點的範圍是左右各 56、上 34、下 64 乘上縮放)。 */
   get boxScale(): number { return this.badge ? 0.3 : this.zoom; }
 
   constructor(private color: number, onTap: () => void) {
     this.num.anchor.set(0.5, 0.5);
-    this.label.anchor.set(0.5, 0);
-    this.hint.anchor.set(0.5, 0);
-    this.label.y = 30;
-    this.hint.y = 48;
-    this.root.addChild(this.hex, this.num, this.label, this.hint);
+    this.label.position.set(PIC.x, 25);
+    this.hint.position.set(PIC.x, 39);
+    this.root.addChild(this.card, this.num, this.label, this.hint);
     this.root.eventMode = 'static';
     this.root.cursor = 'pointer';
-    this.root.hitArea = new Circle(0, 8, 44);
     this.root.visible = false;
     this.root.on('pointertap', e => { e.stopPropagation(); onTap(); });
-    this.root.on('pointerover', () => { this.hex.alpha = 1; });
-    this.root.on('pointerout', () => { this.hex.alpha = 0.8; });
-    this.hex.alpha = 0.8;
+    this.root.on('pointerover', () => { this.card.alpha = 1; });
+    this.root.on('pointerout', () => { this.card.alpha = 0.8; });
+    this.card.alpha = 0.8;
   }
 
   set(count: number, x: number, y: number, zoom: number, open: boolean, badge = false): void {
@@ -393,12 +423,17 @@ class MoreView {
     if (key === this.key) return;
     this.key = key;
     this.label.visible = this.hint.visible = !badge;
-    this.num.style.fontSize = badge ? 19 : 15;
-    this.root.hitArea = badge ? new Circle(0, 0, 30) : new Circle(0, 8, 44);
-    // 疊起來的兩個六角形,表示後面還有節點
-    this.hex.clear()
-      .poly(hexPoints(24).map((v, i) => v + (i % 2 ? -4 : 5))).fill({ color: this.color, alpha: 0.05 }).stroke({ width: 1.25, color: this.color, alpha: 0.4 })
-      .poly(hexPoints(24)).fill({ color: COLOR.bg, alpha: 0.95 }).stroke({ width: open ? 2.5 : 1.75, color: this.color, alpha: 0.95 });
+    this.num.style.fontSize = badge ? 19 : 22;
+    this.num.position.set(0, badge ? 0 : -2);
+    const box: Rect = badge ? { x: -24, y: -15, w: 48, h: 30 } : CARD;
+    this.root.hitArea = new Rectangle(box.x, box.y, box.w, box.h);
+    // 疊起來的兩張卡片(後面那張露出右上兩邊),表示後面還有節點
+    this.card.clear();
+    if (!badge) {
+      this.card.rect(box.x + 5.5, box.y + 0.5, box.w - 6, box.h - 6).stroke({ width: 1, color: this.color, alpha: 0.45 })
+        .rect(box.x, box.y + 5, box.w - 5, box.h - 5).fill({ color: COLOR.card }).rect(box.x + 0.5, box.y + 5.5, box.w - 6, box.h - 6).stroke({ width: 1, color: this.color, alpha: 0.8 });
+      if (open) brackets(this.card, { x: box.x, y: box.y + 5, w: box.w - 5, h: box.h - 5 }, 12).stroke({ width: 2.5, color: COLOR.accent });
+    } else this.card.rect(box.x, box.y, box.w, box.h).fill({ color: COLOR.card }).stroke({ width: open ? 2.5 : 1.5, color: open ? COLOR.accent : this.color });
     this.num.text = `+${count}`;
     this.label.text = `另外 ${count} 個`;
   }
@@ -414,6 +449,8 @@ export class BoardScene {
   private nodeLayer = new Container();
   /** 協作連線(節點呼叫節點、會議):畫在節點下方,不接收點擊。 */
   private linkLayer = new Graphics();
+  /** 緊鄰的兩張卡片之間沒有空間畫線:短接頭與發言者的亮框畫在節點上方。 */
+  private linkTop = new Graphics();
   private links: LinkInfo[] = [];
   private linksDrawn = false;
   private nodes = new Map<string, NodeView>();
@@ -449,7 +486,7 @@ export class BoardScene {
   private avatars = new Map<string, Texture | null>();
   private avatarLoading = new Set<string>();
   private showAvatars = true;
-  /** 總管節點;沒有指定時總管區塊顯示「+」六角形。 */
+  /** 總管節點;沒有指定時總管區塊顯示「+」卡片。 */
   private chiefId: string | null = null;
   private addChief = new Container();
   private addChiefZoom = 1;
@@ -469,20 +506,22 @@ export class BoardScene {
 
   constructor(private onSelect: (id: string | null) => void, private onHover: (hover: { id: string; x: number; y: number } | null) => void = () => {}, private onAddChief: () => void = () => {}, private onMore: (more: BoardMore | null) => void = () => {}, private onRoom: (meetingId: string) => void = () => {}, private onReorder: (ids: string[]) => void = () => {}) {}
 
-  /** 總管區塊裡的「+」六角形:按下去開啟新增(或指定)總管節點。 */
+  /** 總管區塊裡的「+」卡片:按下去開啟新增(或指定)總管節點。 */
   private buildAddChief(): void {
     const g = new Graphics();
-    g.poly(hexPoints(30)).fill({ color: COLOR.chief, alpha: 0.06 }).stroke({ width: 1.5, color: COLOR.chief, alpha: 0.7 });
-    g.moveTo(-10, 0).lineTo(10, 0).moveTo(0, -10).lineTo(0, 10).stroke({ width: 2.5, color: COLOR.chief, alpha: 0.9, cap: 'round' });
-    const label = new Text({ text: '指定總管', style: { fontFamily: FONT, fontSize: 12, fontWeight: '600', fill: COLOR.chief } });
+    g.rect(CARD.x, CARD.y, CARD.w, CARD.h).fill({ color: COLOR.chief, alpha: 0.05 });
+    dashedPoly(g, rectPoints(CARD, -0.5), 5, 4).stroke({ width: 1, color: COLOR.chief, alpha: 0.6 });
+    brackets(g, CARD, 10).stroke({ width: 2, color: COLOR.chief });
+    g.moveTo(-11, 2).lineTo(11, 2).moveTo(0, -9).lineTo(0, 13).stroke({ width: 2.5, color: COLOR.chief });
+    const label = new Text({ text: '指定總管', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: COLOR.chief } });
     label.anchor.set(0.5, 0);
-    label.position.set(0, 38);
+    label.position.set(0, 30);
     this.addChief.addChild(g, label);
     this.addChief.eventMode = 'static';
     this.addChief.cursor = 'pointer';
-    this.addChief.hitArea = new Circle(0, 8, 44);
+    this.addChief.hitArea = new Rectangle(CARD.x, CARD.y, CARD.w, CARD.h);
     this.addChief.on('pointertap', e => { e.stopPropagation(); this.onAddChief(); });
-    this.addChief.on('pointerover', () => { g.alpha = 1; label.alpha = 1; this.addChiefHover = true; this.addChief.scale.set(this.addChiefZoom * 1.06); });
+    this.addChief.on('pointerover', () => { g.alpha = 1; label.alpha = 1; this.addChiefHover = true; this.addChief.scale.set(this.addChiefZoom * 1.03); });
     this.addChief.on('pointerout', () => { this.addChiefHover = false; this.addChief.scale.set(this.addChiefZoom); });
   }
 
@@ -497,8 +536,8 @@ export class BoardScene {
     host.appendChild(this.app.canvas);
     this.app.stage.addChild(this.grid, this.frames);
     for (const z of ZONES) {
-      const title = new Text({ text: ZONE_TITLE[z], style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: ZONE_COLOR[z], letterSpacing: 1 } });
-      const count = new Text({ text: '0', style: { fontFamily: FONT, fontSize: 12, fill: COLOR.dim } });
+      const title = new Text({ text: ZONE_TITLE[z], style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: z === 'auth' || z === 'fault' || z === 'chief' ? ZONE_COLOR[z] : COLOR.head, letterSpacing: 1 } });
+      const count = new Text({ text: '0', style: { fontFamily: MONO, fontSize: 13, fontWeight: '600', fill: COLOR.dim } });
       count.anchor.set(1, 0);
       this.titles.set(z, title);
       this.counts.set(z, count);
@@ -506,7 +545,8 @@ export class BoardScene {
     }
     this.buildAddChief();
     this.linkLayer.eventMode = 'none';
-    this.app.stage.addChild(this.addChief, this.linkLayer, this.nodeLayer);
+    this.linkTop.eventMode = 'none';
+    this.app.stage.addChild(this.addChief, this.linkLayer, this.nodeLayer, this.linkTop);
     for (const z of ZONES) {
       if (z === 'chief') continue;
       const more = new MoreView(ZONE_COLOR[z], () => this.toggleMore(z));
@@ -618,13 +658,14 @@ export class BoardScene {
   }
 
   /** 節點在面板上的連線端點:看得到就是節點中心,被收進「另外 N 個」就是該區塊的小標記;都沒有時為 null。 */
-  private endpointOf(id: string): { x: number; y: number; r: number; badge: boolean } | null {
+  private endpointOf(id: string): { x: number; y: number; box: Rect; badge: boolean } | null {
+    const at = (c: Container, r: Rect): Rect => ({ x: c.x + r.x * c.scale.x, y: c.y + r.y * c.scale.y, w: r.w * c.scale.x, h: r.h * c.scale.y });
     const v = this.nodes.get(id);
-    if (v && !v.hidden && v.root.visible) return { x: v.root.x, y: v.root.y, r: 36 * v.root.scale.x, badge: false };
+    if (v && !v.hidden && v.root.visible) return { x: v.root.x, y: v.root.y, box: at(v.root, CARD), badge: false };
     for (const [z, ids] of this.hiddenIds) {
       if (!ids.includes(id)) continue;
       const m = this.mores.get(z);
-      if (m?.root.visible) return { x: m.root.x, y: m.root.y, r: 16, badge: true };
+      if (m?.root.visible) return { x: m.root.x, y: m.root.y, box: at(m.root, m.badge ? { x: -24, y: -15, w: 48, h: 30 } : CARD), badge: true };
     }
     return null;
   }
@@ -639,50 +680,58 @@ export class BoardScene {
       for (const t of l.to) {
         const b = this.endpointOf(t);
         if (!b || (a.x === b.x && a.y === b.y)) continue;
-        segments.push({ to: t, x1: a.x, y1: a.y, x2: b.x, y2: b.y, fromBadge: a.badge, toBadge: b.badge, speaking: l.speaker === t, r1: a.r, r2: b.r });
+        segments.push({ to: t, x1: a.x, y1: a.y, x2: b.x, y2: b.y, fromBadge: a.badge, toBadge: b.badge, speaking: l.speaker === t, box1: a.box, box2: b.box });
       }
       if (segments.length) out.push({ id: l.id, kind: l.kind, from: l.from, label: l.label ?? '', segments });
     }
     return out;
   }
 
-  /** 每一格重畫連線:淡淡的光暈線、流動的小點、目標端的箭頭;會議中正在發言的參與者外圍加一圈亮環。 */
+  /** 每一格重畫連線:細線、流動的小方塊、目標端的箭頭;會議中正在發言的參與者外圍加一圈亮框。線從卡片的邊緣開始與結束。 */
   private drawLinks(): void {
     const g = this.linkLayer;
-    if (!this.links.length) { if (this.linksDrawn) { g.clear(); this.linksDrawn = false; } return; }
+    if (!this.links.length) { if (this.linksDrawn) { g.clear(); this.linkTop.clear(); this.linksDrawn = false; } return; }
     g.clear();
+    this.linkTop.clear();
     this.linksDrawn = true;
     for (const l of this.resolveLinks()) {
-      const color = l.kind === 'meeting' ? COLOR.warn : COLOR.accent;
+      const color = l.kind === 'meeting' ? MEETING_COLOR.gold : COLOR.run;
       for (const s of l.segments) {
         const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
-        const { r1, r2 } = s;
-        if (len < r1 + r2 + 8) continue;
+        if (s.speaking) {
+          const pulse = reducedMotion() ? 1 : 0.5 + 0.5 * Math.sin(this.time / 220);
+          this.linkTop.poly(rectPoints(s.box2, 3)).stroke({ width: 2, color, alpha: 0.4 + pulse * 0.5 });
+        }
         const bend = Math.min(60, len * 0.16) * (l.kind === 'meeting' ? 0.6 : 1);
         const cx = (s.x1 + s.x2) / 2 - (dy / len) * bend, cy = (s.y1 + s.y2) / 2 + (dx / len) * bend;
         const at = (t: number) => ({ x: (1 - t) ** 2 * s.x1 + 2 * (1 - t) * t * cx + t * t * s.x2, y: (1 - t) ** 2 * s.y1 + 2 * (1 - t) * t * cy + t * t * s.y2 });
-        const t0 = r1 / len, t1 = 1 - r2 / len;
+        // 從端點往外找線離開卡片的位置;兩張卡片緊鄰、中間沒有空間時,改畫一個跨過接縫的箭頭
+        const inside = (p: { x: number; y: number }, r: Rect) => p.x > r.x - 3 && p.x < r.x + r.w + 3 && p.y > r.y - 3 && p.y < r.y + r.h + 3;
+        let t0 = 0, t1 = 1;
+        while (t0 < 1 && inside(at(t0), s.box1)) t0 += 0.01;
+        while (t1 > 0 && inside(at(t1), s.box2)) t1 -= 0.01;
+        if ((t1 - t0) * len < 12) {
+          const mx = (s.x1 + s.x2) / 2, my = (s.box1.y + s.box1.h / 2 + s.box2.y + s.box2.h / 2) / 2;
+          const ux = dx / len, uy = dy / len;
+          this.linkTop.moveTo(mx - ux * 14, my - uy * 14).lineTo(mx + ux * 6, my + uy * 6).stroke({ width: 3, color })
+            .poly([mx + ux * 14, my + uy * 14, mx + ux * 4 - uy * 6, my + uy * 4 + ux * 6, mx + ux * 4 + uy * 6, my + uy * 4 - ux * 6]).fill({ color });
+          continue;
+        }
         const pts: Array<{ x: number; y: number }> = [];
         for (let i = 0; i <= 16; i++) pts.push(at(t0 + ((t1 - t0) * i) / 16));
         g.moveTo(pts[0].x, pts[0].y);
         for (const p of pts.slice(1)) g.lineTo(p.x, p.y);
-        g.stroke({ width: 7, color, alpha: s.speaking ? 0.16 : 0.07 });
-        g.moveTo(pts[0].x, pts[0].y);
-        for (const p of pts.slice(1)) g.lineTo(p.x, p.y);
-        g.stroke({ width: s.speaking ? 2.4 : 1.4, color, alpha: s.speaking ? 0.85 : 0.45 });
-        // 流動的小點(從呼叫者流向目標)
+        g.stroke({ width: s.speaking ? 2.4 : 1.4, color, alpha: s.speaking ? 0.9 : 0.55 });
+        // 流動的小方塊(從呼叫者流向目標)
         for (let i = 0; i < 3; i++) {
           const p = at(t0 + (t1 - t0) * (((this.time / 1500 + i / 3) % 1)));
-          g.circle(p.x, p.y, s.speaking ? 3 : 2.2).fill({ color, alpha: 0.95 });
+          const d = s.speaking ? 6 : 4;
+          g.rect(p.x - d / 2, p.y - d / 2, d, d).fill({ color, alpha: 0.95 });
         }
         // 箭頭
         const e = at(t1), b = at(t1 - 0.04);
         const ang = Math.atan2(e.y - b.y, e.x - b.x);
         g.poly([e.x, e.y, e.x - Math.cos(ang - 0.45) * 9, e.y - Math.sin(ang - 0.45) * 9, e.x - Math.cos(ang + 0.45) * 9, e.y - Math.sin(ang + 0.45) * 9]).fill({ color, alpha: 0.9 });
-        if (s.speaking) {
-          const pulse = 0.5 + 0.5 * Math.sin(this.time / 220);
-          g.circle(s.x2, s.y2, r2 + 6 + pulse * 3).stroke({ width: 2, color, alpha: 0.5 + pulse * 0.4 });
-        }
       }
     }
   }
@@ -695,7 +744,7 @@ export class BoardScene {
     this.ready = false;
   }
 
-  /** 開關「在六角形裡顯示 Q 版頭像」。打開時重新查一次先前沒有頭像的角色(可能剛放進資料夾)。 */
+  /** 開關「在卡片上顯示 Q 版頭像」。打開時重新查一次先前沒有頭像的角色(可能剛放進資料夾)。 */
   setAvatars(on: boolean): void {
     if (on && !this.showAvatars) for (const [c, t] of this.avatars) if (!t) this.avatars.delete(c);
     this.showAvatars = on;
@@ -913,7 +962,7 @@ export class BoardScene {
     this.grid.clear();
     for (let x = 0; x <= w; x += 32) this.grid.moveTo(x, 0).lineTo(x, h);
     for (let y = 0; y <= h; y += 32) this.grid.moveTo(0, y).lineTo(w, y);
-    this.grid.stroke({ width: 1, color: COLOR.grid, alpha: 0.05 });
+    this.grid.stroke({ width: 1, color: COLOR.grid, alpha: 0.03 });
     this.snap = true;
     this.place();
   }
@@ -922,7 +971,7 @@ export class BoardScene {
   private stepFrames(dt: number): void {
     if (!this.plan) return;
     const k = this.snap ? 1 : 1 - Math.exp(-dt / 160);
-    let key = `${this.plan.mode}|${this.plan.compact}`;
+    let key = `${this.plan.mode}|${this.plan.compact}|${this.occupied('auth')}|${this.occupied('fault')}`;
     for (const z of ZONES) {
       const target = this.rects.get(z)!;
       let cur = this.drawn.get(z);
@@ -939,27 +988,34 @@ export class BoardScene {
     this.drawFrames();
   }
 
+  /** 這個區塊目前有沒有節點(待授權與異常有節點時,標題列加警示條紋)。 */
+  private occupied(z: Zone): boolean {
+    return this.counts.get(z)!.text !== '0';
+  }
+
   private drawFrames(): void {
-    this.frames.clear();
+    const g = this.frames.clear();
     for (const z of ZONES) {
       const r = this.drawn.get(z)!;
       const c = ZONE_COLOR[z];
       const compact = this.plan!.zones[z].header === HEADER_COMPACT;
       const narrow = r.w < 80;
-      const cut = compact ? 9 : 12;
-      const inset = narrow ? 6 : compact ? 10 : 14;
-      // 切角外框,右上與左下各切一角
-      this.frames.poly([
-        r.x, r.y, r.x + r.w - cut, r.y, r.x + r.w, r.y + cut,
-        r.x + r.w, r.y + r.h, r.x + cut, r.y + r.h, r.x, r.y + r.h - cut,
-      ]).fill({ color: c, alpha: z === 'auth' || z === 'fault' || z === 'chief' ? 0.06 : 0.03 }).stroke({ width: z === 'chief' ? 1.5 : 1.25, color: c, alpha: z === 'chief' ? 0.75 : 0.55 });
-      const lineY = compact ? 27 : 36;
-      this.frames.moveTo(r.x + inset, r.y + lineY).lineTo(r.x + r.w - inset, r.y + lineY).stroke({ width: 1, color: c, alpha: 0.25 });
-      // 收合成窄條的區塊只放標題(沒有左邊的色條與右邊的數量)
-      if (!narrow) this.frames.rect(r.x + inset, r.y + (compact ? 8 : 15), 3, 13).fill({ color: c, alpha: 0.9 });
-      this.titles.get(z)!.position.set(r.x + inset + (narrow ? 1 : 10), r.y + (compact ? 5 : 12));
+      const inset = narrow ? 6 : r.w < 100 ? 7 : 12;
+      const bar = compact ? 26 : 34;
+      const alert = (z === 'auth' || z === 'fault') && this.occupied(z);
+      // 直角外框、實色標題列;只有需要處理的區塊會染上狀態色
+      g.rect(r.x, r.y, r.w, r.h).fill({ color: COLOR.panel, alpha: 0.92 });
+      if (alert) g.rect(r.x, r.y, r.w, r.h).fill({ color: c, alpha: 0.05 });
+      g.rect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1).stroke({ width: 1, color: alert ? c : COLOR.line, alpha: alert ? 0.6 : 0.14 });
+      g.rect(r.x + 1, r.y + 1, r.w - 2, bar).fill({ color: alert ? c : COLOR.line, alpha: alert ? 0.14 : 0.045 });
+      if (alert) hazard(g, { x: r.x + 1, y: r.y + bar - 3, w: r.w - 2, h: 4 }, c, 0.85);
+      brackets(g, r, 9).stroke({ width: 2, color: alert || z === 'chief' ? c : COLOR.edge, alpha: 0.9, alignment: 1 });
+      // 收合成窄條的區塊只放標題(沒有左邊的色塊與右邊的數量)
+      if (!narrow) g.rect(r.x + inset, r.y + (compact ? 8 : 12), 4, 11).fill({ color: c });
+      this.titles.get(z)!.position.set(r.x + inset + (narrow ? 1 : r.w < 100 ? 9 : 12), r.y + (compact ? 5 : 9));
       this.counts.get(z)!.visible = !narrow;
-      this.counts.get(z)!.position.set(r.x + r.w - inset - 2, r.y + (compact ? 6 : 13));
+      this.counts.get(z)!.position.set(r.x + r.w - inset, r.y + (compact ? 5 : 9));
+      this.counts.get(z)!.style.fill = alert ? c : COLOR.dim;
     }
   }
 
@@ -976,7 +1032,9 @@ export class BoardScene {
     if (!this.hoverId) return;
     const view = this.nodes.get(this.hoverId);
     const p = this.app.renderer.events.pointer.global;
-    if (!view || view.hidden || Math.hypot(p.x - view.root.x, p.y - (view.root.y + 8 * view.root.scale.y)) > 46 * view.root.scale.x + 4) { this.setHover(null); return; }
+    const s = view?.root.scale.x ?? 1;
+    const px = view ? (p.x - view.root.x) / s : 0, py = view ? (p.y - view.root.y) / s : 0;
+    if (!view || view.hidden || px < CARD.x - 3 || px > CARD.x + CARD.w + 3 || py < CARD.y - 3 || py > CARD.y + CARD.h + 3) { this.setHover(null); return; }
     if (Math.abs(view.root.x - this.hoverPos.x) + Math.abs(view.root.y - this.hoverPos.y) > 2) this.setHover(this.hoverId);
   }
 
@@ -1016,14 +1074,14 @@ export class BoardScene {
       // 區塊太窄放不下完整標題時只留中文(「規劃 PLANNING」→「規劃」)
       this.titles.get(z)!.text = this.titleWidth(z) + (list.length ? 58 : 50) > p.rect.w ? ZONE_TITLE[z].split(' ')[0] : ZONE_TITLE[z];
       if (z === 'chief') {
-        // 總管只有一個:放在區塊正中間(和「+」同一個位置);沒有總管時顯示「+」六角形
+        // 總管只有一個:放在區塊正中間(和「+」同一個位置);沒有總管時顯示「+」卡片
         const c = centerOf(p);
         this.addChief.visible = !chief;
         this.addChief.position.set(c.x, c.y);
         // 連總管區塊都只剩窄條時(視窗窄到不合理),把總管縮到放得進去
         if (p.collapsed) p.zoom = Math.max(0.4, Math.min(1, (p.rect.w - 4) / 112));
         this.addChiefZoom = p.zoom;
-        this.addChief.scale.set(p.zoom * (this.addChiefHover ? 1.06 : 1));
+        this.addChief.scale.set(p.zoom * (this.addChiefHover ? 1.03 : 1));
         const view = list[0] && this.nodes.get(list[0].id);
         if (view) { view.hidden = false; view.zoom = p.zoom; view.tx = c.x; view.ty = c.y; }
         continue;
@@ -1048,14 +1106,14 @@ export class BoardScene {
         continue;
       }
       if (p.hidden && p.shown === 0 && sel >= 0 && roomCount === 0) {
-        // 只有一格、而選取中的節點在這個區塊(而且沒有會議室要佔這一格):這一格給它,其他節點的「+N」縮成小標記放在它的右上角
+        // 只有一格、而選取中的節點在這個區塊(而且沒有會議室要佔這一格):這一格給它,其他節點的「+N」縮成小標記放在它右側的空位
         const c = centerOf(p);
         slots.forEach((x, i) => {
           if (!x.view) return;
           x.view.hidden = i !== sel;
           if (i === sel) { x.view.zoom = p.zoom; x.view.tx = c.x; x.view.ty = c.y; }
         });
-        more.set(tuck(slots.filter((_, i) => i !== sel)), c.x + 38 * p.zoom, c.y - 16 * p.zoom, p.zoom, this.moreZone === z, true);
+        more.set(tuck(slots.filter((_, i) => i !== sel)), c.x + 34 * p.zoom, c.y + 12 * p.zoom, p.zoom, this.moreZone === z, true);
         continue;
       }
       // 選取中的節點如果排在會被收起來的位置,把它換到最後一個看得到的格子(那一格不能是會議室的)

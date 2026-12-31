@@ -165,7 +165,7 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
         <ul className="sc-list">{open.map(s => <Row key={s.id} s={s} onEdit={x => { setAdding(false); setEdit(x); }} />)}</ul>
         {done.length > 0 && <button className="ghost sc-more" onClick={() => setShowDone(v => !v)}>{showDone ? '收起' : `已觸發、已取消(${done.length},保留 7 天)`}</button>}
         {showDone && <ul className="sc-list done">{done.map(s => <Row key={s.id} s={s} onEdit={() => {}} />)}</ul>}
-        {/* 和「⚙ 設定 → 執行與額度」是同一個設定(讀同一份狀態,兩邊同步) */}
+        {/* 和「設定 → 執行與額度」是同一個設定(讀同一份狀態,兩邊同步) */}
         <div className="sc-foot">
           <label className="sc-nodes" title="關掉後節點與總管不能用 schedule_act 設定排程;你自己仍可以設定。預設開啟。">
             <input type="checkbox" className="schedule-nodes-on" checked={ctl.nodesAllowed} onChange={e => void window.nexus.setScheduleNodes(e.target.checked)} />

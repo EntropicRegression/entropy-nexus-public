@@ -21,6 +21,7 @@ import { AgyAllowEditor } from './AgyAllow';
 import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard } from './TaskBoard';
 import { ScheduleContext, SchedulePanel, scheduleAvailable, useSchedules } from './Schedule';
 import { BoardScene, type BoardMore } from './board';
+import { Icon } from './Icons';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
 import { backendColorNum, registerCaps, ZONE_TITLE, hex } from './theme';
 import { setPortraitMode, usePortraitMode } from './portrait-mode';
@@ -92,7 +93,7 @@ export function App() {
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
-  // 頂部列的浮動面板(白板 #251):「語音」「遠端」的快速面板、「?」說明,同時只開一個;「⚙ 設定」抽屜記得上次的分頁
+  // 頂部列的浮動面板(白板 #251):「語音」「遠端」的快速面板、「?」說明,同時只開一個;「設定」抽屜記得上次的分頁
   const [topPop, setTopPop] = useState<'voice' | 'remote' | 'help' | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const lastTab = useRef<SettingsTab>('display');
@@ -109,7 +110,7 @@ export function App() {
   const [flowOpen, setFlowOpen] = useState<string | null>(null);
   const [flowApply, setFlowApply] = useState(false);
   const [muted, setMutedState] = useState(isMuted());
-  // 主面板的節點在六角形裡顯示角色的 Q 版頭像(角色資料夾裡有 avatar 圖檔時);預設開啟,設定會記住
+  // 主面板的節點在卡片上顯示角色的 Q 版頭像(角色資料夾裡有 avatar 圖檔時);預設開啟,設定會記住
   const [avatarsOn, setAvatarsOn] = useState(() => localStorage.getItem('nexus.avatars') !== '0');
   // 畫面下方的即時紀錄列:預設開啟,設定會記住。關閉時事件照收進 eventsRef(不遺失),但不更新 state、不重繪,打開時再一次補上
   const [logOn, setLogOn] = useState(() => localStorage.getItem('nexus.log') !== '0');
@@ -322,6 +323,9 @@ export function App() {
   const needYou = list.filter(a => a.state === 'awaiting' || a.state === 'error' || a.state === 'lost').length + sched.pending;
   // 白板卡片的「任務 ↗」:打開承辦節點的對話視窗
   const openAgent = (id: string) => { if (agentsRef.current[id]) setSelectedId(id); };
+  // 指令軌的「戰況」:沒有任何東西蓋住主面板時是目前位置;按下去把蓋住主面板的東西收起來(變更檢視、白板項目、套用流程與新增節點可能有打到一半的內容,不動)
+  const fieldOnly = !boardFull && !selectedId && !room && !topPop && !settingsTab && !showDash && !sched.panel && !board.drawer && !flowOpen && !flowApply && !reviewTask && !historyId && !showOld;
+  const backToField = () => { setBoardFull(false); setSelectedId(null); if (room) closeRoom(); setTopPop(null); setSettingsTab(null); setShowDash(false); if (sched.panel) sched.close(); if (flowOpen && !flowPanelBusy()) setFlowOpen(null); setHistoryId(null); setShowOld(false); };
   const sideTabs = boardAvailable ? <SideTabs tab={sideTab} onTab={setSideTab} taskCount={tasks.filter(t => t.endedAt === null).length} pending={board.pending} /> : undefined;
 
   return (
@@ -347,18 +351,21 @@ ${c.note}` : ''}`}>
         <div className="spacer" />
         <span className="stat">節點 <b>{list.filter(a => !a.parentId).length}</b></span>
         <span className={`stat ${needYou ? 'warn' : ''}`}>需要你 <b>{needYou}</b></span>
-        <button className="ghost limit-pill need-full" data-top-toggle onClick={() => (settingsTab === 'exec' ? setSettingsTab(null) : openSettings('exec'))} title="同時執行上限與額度上限;按一下到「⚙ 設定 → 執行與額度」調整">
+        <button className="ghost limit-pill need-full" data-top-toggle onClick={() => (settingsTab === 'exec' ? setSettingsTab(null) : openSettings('exec'))} title="同時執行上限與額度上限;按一下到「設定 → 執行與額度」調整">
           上限 <b>{maxActive}</b> · 額度 <b>{quotaStop === 0 ? '不限' : `${quotaStop}%`}</b>
         </button>
-        <span className="topbar-sep" aria-hidden />
-        {boardAvailable && <button className={`ghost mute bd-top ${boardFull ? 'on' : ''}`} onClick={() => setBoardFull(v => !v)} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);按一下展開或收合` : '總任務白板:展開或收合'}>白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
-        {scheduleAvailable && <button className={`ghost mute need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (sched.panel ? sched.close() : sched.open())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}>排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
-        <button className={`ghost mute need-full ${topPop === 'voice' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('voice')} title="語音:朗讀(語音播報)、語音模式等常用開關;完整設定在「⚙ 設定」">語音</button>
-        <button className={`ghost mute need-full ${topPop === 'remote' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('remote')} title="遠端:允許手機或另一台電腦的瀏覽器連進來、總管來電;配對與外部觀察在「⚙ 設定」">遠端</button>
         {speaking && <button className="ghost mute stop-speak" onClick={() => { stopSpeaking(); setSpeaking(false); }} title="停止目前的朗讀(並清空還沒念的)">停止朗讀</button>}
-        <span className="topbar-sep" aria-hidden />
-        <button className={`ghost mute settings-btn ${settingsTab ? 'on' : ''}`} data-top-toggle onClick={() => (settingsTab ? setSettingsTab(null) : openSettings(lastTab.current))} title="設定:顯示與提示、執行與額度、語音服務、遠端與觀察、整合與後台" aria-label="設定">⚙<span className="tb-long"> 設定</span></button>
-        <button className={`ghost help ${topPop === 'help' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('help')} title="說明:頂部列與上限、額度、閒置休眠等規則" aria-label="說明">?</button>
+        {/* 左側指令軌:主要入口。放在頂部列裡(同一組導覽),位置由 CSS 貼到左側 */}
+        <nav className="rail" aria-label="主要功能">
+          <button className={`rail-field ${fieldOnly ? 'on' : ''}`} aria-current={fieldOnly ? 'page' : undefined} onClick={backToField} title="戰況:收起白板、對話視窗與其他面板,回到主面板"><Icon name="field" />戰況</button>
+          {boardAvailable && <button className={`bd-top ${boardFull ? 'on' : ''}`} onClick={() => setBoardFull(v => !v)} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);按一下展開或收合` : '總任務白板:展開或收合'}><Icon name="board" />白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
+          {scheduleAvailable && <button className={`need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (sched.panel ? sched.close() : sched.open())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}><Icon name="schedule" />排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
+          <button className={`need-full ${topPop === 'voice' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('voice')} title="語音:朗讀(語音播報)、語音模式等常用開關;完整設定在「設定」"><Icon name="voice" />語音</button>
+          <button className={`need-full ${topPop === 'remote' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('remote')} title="遠端:允許手機或另一台電腦的瀏覽器連進來、總管來電;配對與外部觀察在「設定」"><Icon name="remote" />遠端</button>
+          <span className="rail-gap" aria-hidden />
+          <button className={`settings-btn ${settingsTab ? 'on' : ''}`} data-top-toggle onClick={() => (settingsTab ? setSettingsTab(null) : openSettings(lastTab.current))} title="設定:顯示與提示、執行與額度、語音服務、遠端與觀察、整合與後台" aria-label="設定"><Icon name="settings" />設定</button>
+          <button className={`help ${topPop === 'help' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('help')} title="說明:頂部列與上限、額度、閒置休眠等規則" aria-label="說明"><Icon name="help" />說明</button>
+        </nav>
       </header>
 
       {flowApply && flows && fullAccess && flowsAvailable && <FlowApply agents={list} onClose={() => setFlowApply(false)} onStarted={id => { setFlowApply(false); setFlowOpen(id); }} />}

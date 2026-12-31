@@ -33,7 +33,7 @@ const README = `立繪資料夾
 支援 png、webp、jpg。缺少的表情會改用 neutral。建議直式、去背、高度 600 像素以上。
 
 Q 版頭像(選用):在角色資料夾裡放 avatar.png(也接受 chibi_avatar.png,以及 webp、jpg),
-主面板上使用這個角色的節點會在六角形裡顯示這張頭像。建議正方形、臉在中間偏上;頂部的「頭像」可以開關。
+主面板上使用這個角色的節點會在卡片上顯示這張頭像。建議正方形、臉在中間偏上;「設定」的「顯示與提示」可以開關。
 放好之後重新開啟新增節點面板,就能在「角色」欄位選到。
 
 角色卡:在角色資料夾裡放 persona.md(或 persona.txt,兩者都有時以 .md 為準),
@@ -226,7 +226,7 @@ const AVATAR_SIZE = 192;
 const AVATAR_RAW_MAX = 4 * 1024 * 1024;
 
 /**
- * 角色的 Q 版頭像(data URL),畫在主面板節點的六角形裡。檔名是 avatar 或 chibi_avatar;沒有就回傳 null。
+ * 角色的 Q 版頭像(data URL),畫在主面板節點的卡片上。檔名是 avatar 或 chibi_avatar;沒有就回傳 null。
  * 角色必須在清單裡,不接受任意路徑。
  */
 export function avatarDataUrl(character: string): string | null {

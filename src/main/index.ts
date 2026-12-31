@@ -158,7 +158,7 @@ function registerProtocol(): void {
 }
 
 /** Windows 視窗按鈕的覆蓋區:和頂部列(styles.css 的 .topbar,44px 含 1px 底線)同色同高。 */
-const TITLEBAR_OVERLAY = { color: '#060a12', symbolColor: '#d8f4f8', height: 43 };
+const TITLEBAR_OVERLAY = { color: '#0e1012', symbolColor: '#f0f2f4', height: 43 };
 
 function createWindow(): void {
   // 初始大小與最小尺寸不超過螢幕的可用範圍(1366×768 開 125% 縮放時只有約 1093×580),視窗才不會比螢幕大。
@@ -166,7 +166,7 @@ function createWindow(): void {
   const size = windowSizes(testMode ? null : screen.getPrimaryDisplay().workAreaSize);
   win = new BrowserWindow({
     ...size,
-    backgroundColor: '#060a12',
+    backgroundColor: '#16191c',
     autoHideMenuBar: true,
     title: 'Entropy Nexus',
     // Windows:隱藏原生標題列,圖示、名稱放進畫面的頂部列(可拖曳),視窗按鈕用系統的覆蓋按鈕(Window Controls Overlay),

@@ -152,8 +152,8 @@ export function MicButton({ disabled, onText, onNote }: { disabled: boolean; onT
 }
 
 /**
- * 語音的完整設定(「⚙ 設定」的「語音服務與播報」分頁;embedded 時不畫標題列)。
- * 常用的開關另外在頂部「語音」的快速面板(VoiceQuick)。
+ * 語音的完整設定(「設定」的「語音服務與播報」分頁;embedded 時不畫標題列)。
+ * 常用的開關另外在左側「語音」的快速面板(VoiceQuick)。
  */
 export function VoicePanel({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
   const st = useVoice();
@@ -421,8 +421,8 @@ function TtsPower({ st, onError }: { st: VoiceStatus; onError?: (msg: string) =>
 }
 
 /**
- * 頂部「語音」的快速面板(白板 #251):朗讀、語音模式、本機語音合成的卸載/載入、播報語言。
- * 用的都是完整設定裡同一組呼叫;語音套件、服務路徑、念法表、聲音來源順序在「⚙ 設定 → 語音服務與播報」。
+ * 左側「語音」的快速面板(白板 #251):朗讀、語音模式、本機語音合成的卸載/載入、播報語言。
+ * 用的都是完整設定裡同一組呼叫;語音套件、服務路徑、念法表、聲音來源順序在「設定 → 語音服務與播報」。
  */
 export function VoiceQuick({ onClose, onFull }: { onClose: () => void; onFull: () => void }) {
   const st = useVoice();

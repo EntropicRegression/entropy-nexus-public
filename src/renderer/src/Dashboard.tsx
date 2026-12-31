@@ -348,7 +348,7 @@ export function DashboardFull({ agents, caps, usage, data, quotaStop, observed, 
         <div className="remote-sub">外部觀察</div>
         {observed.length > 0
           ? <ObservedRows list={observed} onOpened={onSelect} />
-          : <p className="remote-note">目前沒有外部節點。在主控台以外執行的 Claude Code 裝上 hooks 後會出現在這裡(設定在頂部的「遠端」面板)。</p>}
+          : <p className="remote-note">目前沒有外部節點。在主控台以外執行的 Claude Code 裝上 hooks 後會出現在這裡(在「設定」的「遠端與觀察」分頁設定)。</p>}
       </>}
     </div>
   );
