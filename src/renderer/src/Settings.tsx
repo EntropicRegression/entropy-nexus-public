@@ -1,3 +1,4 @@
+import { MOTION_LABEL, nextMotion, useMotionMode } from './motion-mode';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentInfo, CompanionState, CompanionView } from '../../shared/types';
 import { PORTRAIT_MODE_LABEL, type PortraitMode } from '../../shared/l2d';
@@ -61,6 +62,7 @@ export function SettingsDrawer(p: SettingsProps) {
   // 分頁切換時不卸載:看過的分頁留著、只是藏起來,打到一半的欄位(語音服務的指令與路徑、後台表單、別名、遠端配對名稱)不會不見
   const [seen, setSeen] = useState<Set<SettingsTab>>(() => new Set([p.tab]));
   useEffect(() => { setSeen(cur => (cur.has(p.tab) ? cur : new Set(cur).add(p.tab))); }, [p.tab]);
+  const motion = useMotionMode();
   const pane = (id: SettingsTab, body: () => ReactNode) => ((seen.has(id) || p.tab === id) ? <div className="d-pane" data-tab-pane={id} hidden={p.tab !== id}>{body()}</div> : null);
   const { companion } = p;
   return (
@@ -84,6 +86,11 @@ export function SettingsDrawer(p: SettingsProps) {
             <button className={`ghost mute portrait-mode ${p.portraitMode === 'off' ? '' : 'on'}`} data-mode={p.portraitMode} onClick={p.onPortrait} title="對話視窗與會議室左側的角色立繪;按一下依序切換 動態(自動)→ 靜態 → 關">立繪 {PORTRAIT_MODE_LABEL[p.portraitMode]}</button>
             <span className="set-label">對話視窗的角色立繪</span>
             <Help title="角色立繪">對話視窗與會議室左側的角色立繪,按鈕依序切換三段。動態(自動):角色資料夾有 l2d 模型時,目前開著的對話視窗或會議室的發言者播放動畫(同時只有一個),載入失敗時顯示靜態圖。靜態:只顯示圖檔。關:不顯示立繪;關閉時對話內容佔滿整個寬度。動態立繪的放法與 manifest.json 的寫法,見立繪資料夾裡的「L2D立繪匯入說明.md」(新增節點面板「角色」旁的「資料夾」按鈕會打開立繪資料夾)。</Help>
+          </div>
+          <div className="pop-row">
+            <button className={`ghost mute motion-mode ${motion === 'off' ? '' : 'on'}`} data-mode={motion} onClick={nextMotion} title="按一下依序切換 完整 → 簡潔 → 關">動態 {MOTION_LABEL[motion]}</button>
+            <span className="set-label">轉場與動態效果</span>
+            <Help title="動態效果">完整:開機畫面、切換頁面與進出對話都有轉場。簡潔:只留卡片落定、狀態改變等小動作。關:都不播。系統設定「減少動態」時一律不播。</Help>
           </div>
           <div className="pop-row">
             <button className={`ghost mute ${p.logOn ? 'on' : ''}`} onClick={p.onLog} title="畫面下方的即時紀錄列(狀態變化、工具開始與結束)">{p.logOn ? '紀錄列 開' : '紀錄列 關'}</button>

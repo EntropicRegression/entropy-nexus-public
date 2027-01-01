@@ -83,6 +83,13 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
     for (const a of agents) if (a.parentId && byId.has(a.parentId)) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
     return { team: chiefFirst.filter(inTeam), bank: chiefFirst.filter(a => !inTeam(a)), subs: kids };
   }, [agents, ids, chiefId]);
+  // 這次打開頁面之後才上來的節點:進場動作和一般換頁不同(改篩選條件不算)
+  const known = useRef<Set<string> | null>(null);
+  const deployed = useRef(new Set<string>());
+  const inNow = new Set(team.map(a => a.id));
+  if (known.current) for (const id of inNow) if (!known.current.has(id)) deployed.current.add(id);
+  for (const id of deployed.current) if (!inNow.has(id)) deployed.current.delete(id);
+  known.current = inNow;
   const shown = team.filter(FILTERS.find(f => f.id === filter)!.test);
 
   const dragged = dragId ? agents.find(a => a.id === dragId) ?? null : null;
@@ -138,7 +145,7 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
           const mark = over && typeof over === 'object' && over.id === a.id ? `mark-${over.side}` : '';
           const ctx = a.context ? Math.min(100, Math.round((a.context.used / a.context.max) * 100)) : null;
           return (
-            <article key={a.id} data-node={a.id} className={`op-card s-${a.state} ${a.id === chiefId ? 'chief' : ''} ${mark} ${dragId === a.id ? 'dragging' : ''}`}
+            <article key={a.id} data-node={a.id} className={`op-card s-${a.state} ${deployed.current.has(a.id) ? 'deployed' : ''} ${a.id === chiefId ? 'chief' : ''} ${mark} ${dragId === a.id ? 'dragging' : ''}`}
               draggable={canOperate && a.id !== chiefId ? true : canOperate && canReserve(a)}
               onDragStart={e => { e.dataTransfer.setData(MIME, a.id); e.dataTransfer.effectAllowed = 'move'; startDrag(a.id); }} onDragEnd={end}
               onDragOver={e => { if (!isNode(e) || (!fromBank && !canSort)) return; e.preventDefault(); e.stopPropagation(); if (dragId === a.id || !canSort) return; const side = a.id === chiefId ? 'after' : sideOf(e); if (!(typeof over === 'object' && over?.id === a.id && over.side === side)) setOver({ id: a.id, side }); }}

@@ -121,6 +121,23 @@
     ok(!pos('Administrator Echo') && !B().chiefPlus().visible, '總管休眠時不顯示「指定總管」');
     await window.nexus.setChief(null); await wait(400);
     ok(B().chiefPlus().visible, '真的沒有總管時才顯示「指定總管」');
+    // 轉場:遮片不擋點擊、會自己移除;離開對話時對話立刻關掉;動態效果關掉就不播
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.__nexusPage('base'); const wipe = await until(() => $('.wipe'), 500);
+    ok(reduced ? !wipe : !!wipe?.classList.contains('w-base') && !document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.wipe'), '切換頁面有轉場,而且不擋點擊');
+    ok(await until(() => !$('.wipe'), 5000), '轉場會自己移除');
+    window.__nexusSelect('Beta'); await until(() => $('.dialog'));
+    $('.dialog button[aria-label="關閉"]').click(); await wait(50);
+    ok(!$('.dialog'), '離開對話時不留殘影:對話立刻關掉');
+    $('.settings-btn').click(); (await until(() => $('.settings-drawer [data-tab]'))).click(); await until(() => $('.motion-mode')); // 上次停在別的分頁:先回第一個分頁
+    $('.motion-mode').click(); await wait(100); $('.motion-mode').click(); await wait(100);
+    ok(document.documentElement.dataset.motion === 'off' && localStorage.getItem('nexus.motion') === 'off', '動態效果可以關掉並記住');
+    await until(() => !$('.wipe')); window.__nexusPage('map'); await wait(60);
+    ok(!$('.wipe'), '動態效果關掉時沒有轉場');
+    await until(() => $('.settings-btn')); if (!$('.motion-mode')) $('.settings-btn').click();
+    (await until(() => $('.motion-mode'))).click(); await wait(100);
+    $('.settings-drawer button[aria-label="關閉"]')?.click(); await wait(200);
+
     // 狀態標籤只在真的改變時亮一下:剛打開頁面不亮(看起來會像全部節點同時有動靜)
     window.__nexusPage('echelon'); await until(() => $('.op-card .st'));
     ok(!$('.st.ping'), '剛打開編隊時,狀態標籤不亮');

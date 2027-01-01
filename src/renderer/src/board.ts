@@ -1,3 +1,4 @@
+import { motionOff } from './motion-mode';
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Matrix, Rectangle, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, type AgentInfo, type AgentState, type LinkInfo, type MeetingView } from '../../shared/types';
@@ -89,9 +90,8 @@ const dashedPoly = (g: Graphics, pts: number[], dash: number, gap: number): Grap
 /** 開會中的節點要不要淡化:待授權與異常(error、lost)需要使用者處理,照常顯示,只留琥珀虛線外框。 */
 export const dimInMeeting = (state: AgentState): boolean => state !== 'awaiting' && state !== 'error' && state !== 'lost';
 
-/** 系統的「減少動態」設定(prefers-reduced-motion):開著時會議室不閃爍、不淡出。 */
-const motionQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-const reducedMotion = () => motionQuery?.matches ?? false;
+/** 不播動態(「動態效果:關」或系統的「減少動態」):會議室不閃爍、不淡出,節點沒有一次性的動態。 */
+const reducedMotion = motionOff;
 
 /** 頭像蓋滿一個方格的貼圖矩陣:等比例縮放,水平置中、垂直略偏上(臉通常在圖的中間偏上)。 */
 const avatarMatrix = (tex: Texture, r: Rect) => {
@@ -198,7 +198,7 @@ class NodeView {
     const key = `${chief}|${a.terminal}|${a.name}|${a.backend}|${backendColorNum(a.backend)}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}`;
     if (key === this.key) return;
     // 第一次畫的節點只淡入,不閃框
-    if (this.seen && a.state !== this.state) this.flashLeft = FLASH_MS;
+    if (this.seen && a.state !== this.state) this.flashLeft = FLASH_MS * (a.state === 'awaiting' ? 2 : 1);
     if (this.seen && selected && !this.selected) this.pickLeft = PICK_MS;
     this.seen = true;
     this.selected = selected;
@@ -276,7 +276,8 @@ class NodeView {
     this.fx.clear();
     this.fxDrawn = true;
     if (this.flashLeft) {
-      const left = this.flashLeft / FLASH_MS;
+      // 新的待授權連跳兩下
+      const left = (this.flashLeft % FLASH_MS || FLASH_MS) / FLASH_MS;
       this.fx.poly(rectPoints(CARD, 2 + 12 * (1 - left * left))).stroke({ width: 2, color: this.fxColor, alpha: 0.9 * left });
     }
     if (this.pickLeft) {

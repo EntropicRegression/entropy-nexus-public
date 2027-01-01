@@ -212,6 +212,23 @@ function SuggestBox({ item, agents }: { item: BoardItem; agents: AgentInfo[] }) 
   );
 }
 
+/** 剛驗收通過(待驗收 → 完成)的項目編號,短暫保留後清掉:完成欄平常收合,所以蓋章蓋在專案的看板上。 */
+function useCleared(items: BoardItem[]): number | null {
+  const [seq, setSeq] = useState<number | null>(null);
+  const was = useRef(new Map<string, BoardItem['status']>());
+  useEffect(() => {
+    const hit = items.find(i => i.status === 'done' && was.current.get(i.id) === 'review');
+    was.current = new Map(items.map(i => [i.id, i.status]));
+    if (hit) setSeq(hit.seq);
+  }, [items]);
+  useEffect(() => {
+    if (seq === null) return;
+    const t = setTimeout(() => setSeq(null), 1200);
+    return () => clearTimeout(t);
+  }, [seq]);
+  return seq;
+}
+
 /** 白板卡片:左側 3px 狀態色條;依狀態提供指派、驗收、退回等動作。點空白處打開詳情。 */
 function Card({ item, all, project, agents, now, ctl, onOpenAgent, compact = false }: {
   item: BoardItem; all: BoardItem[]; project?: BoardProject; agents: AgentInfo[]; now: number; ctl: BoardCtl; onOpenAgent: (id: string) => void; compact?: boolean;
@@ -372,12 +389,14 @@ function ProjectSection({ project, items, all, agents, ctl, onlyPending, onOpenA
   const full = active >= project.limit;
   const live = onlyPending ? items.filter(needsUser) : items;
   const done = items.filter(i => i.status === 'done').sort((a, b) => b.updatedAt - a.updatedAt);
+  const cleared = useCleared(items);
   const shelved = items.filter(i => i.status === 'shelved');
   const stuck = items.filter(i => i.status === 'stuck').length;
   const count = (s: BoardStatus) => items.filter(i => i.status === s).length;
   const card = (i: BoardItem) => <Card key={i.id} item={i} all={all} project={project} agents={agents} now={ctl.now} ctl={ctl} onOpenAgent={onOpenAgent} />;
   return (
     <section className={`bd-proj ${folded ? 'folded' : ''} ${project.paused ? 'paused' : ''}`} data-project={project.id}>
+      {cleared !== null && <div key={cleared} className="bd-cleared" aria-hidden>#{cleared} CLEARED</div>}
       <header className="bd-proj-head">
         <button className="ghost bd-fold" onClick={() => setFolded(v => !v)} title={folded ? '展開這個專案' : '收合這個專案'} aria-expanded={!folded}>{folded ? '▸' : '▾'}</button>
         <span className="bd-proj-title" title={project.id}>{project.name}</span>

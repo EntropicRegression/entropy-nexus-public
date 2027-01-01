@@ -1,3 +1,4 @@
+import { Boot, Wipe } from './Wipe';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   backendLabel, STATE_LABEL, systemVoiceAllowed, type AgentInfo, type AgentState, type Backend, type BackendUsage, type CallView, type Capability, type ContinuableNode, type CompanionView, type DirInfo, type DispatchEntry, type LinkInfo, type MeetingView, type NexusEvent, type ObservedSession, type PermissionMode, type TaskInfo,
@@ -369,6 +370,7 @@ export function App() {
   return (
     <ScheduleContext.Provider value={scheduleAvailable ? sched : null}>
     <div className={`shell ${sideMode ? `side-${sideMode}` : 'side-off'} at-${page} ${covered ? 'covered' : ''} ${portraitMode === 'off' ? 'portrait-off' : ''}`}>
+      <Boot />
       {cliOpen && <CliSetup onClose={() => setCliOpen(false)} />}
       <header className="topbar">
         <div className="brand"><img src={appIcon} alt="" aria-hidden />ENTROPY NEXUS</div>
@@ -461,6 +463,7 @@ export function App() {
         {boardAvailable && boardFull && <BoardFull ctl={board} agents={list} onClose={() => setBoardFull(false)} onOpenAgent={openAgent} />}
         {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onHistory={typeof window.nexus.gitHistory === 'function' ? () => setHistoryId(selected.id) : undefined} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} desktop={companion && companion.allowed && companion.nodeId === selected.id ? { active: companion.active } : null} call={call && call.agentId === selected.id ? call : null} />}
         {room && !selected && <MeetingDialog key={room.id} meeting={room} agents={agents} ended={roomEnded?.id === room.id} onClose={closeRoom} />}
+        <Wipe page={page} covered={covered} />
         {reviewTask && <Review key={reviewTask.id} task={reviewTask} agents={list} onClose={() => setReviewId(null)} />}
         {historyId && agents[historyId] && <History key={historyId} agent={agents[historyId]} onClose={() => setHistoryId(null)} />}
         {showOld && <OldSessions onOpened={id => { setShowOld(false); setSelectedId(id); }} onClose={() => setShowOld(false)} />}
@@ -501,7 +504,7 @@ export function App() {
 }
 
 function LogLine({ e, name }: { e: NexusEvent; name?: string }) {
-  return <span className={`log-line t-${e.type}`}><time>{new Date(e.ts).toLocaleTimeString('zh-TW', { hour12: false })}</time><b title={name}>{name ?? '已移除'}</b><span>{describe(e)}</span></span>;
+  return <span className={`log-line t-${e.type} ${(e.type === 'message' && e.role === 'user') || e.type === 'approval_resolved' || e.type === 'question_resolved' ? 'cmd' : ''}`}><time>{new Date(e.ts).toLocaleTimeString('zh-TW', { hour12: false })}</time><b title={name}>{name ?? '已移除'}</b><span>{describe(e)}</span></span>;
 }
 
 function Clock() {
