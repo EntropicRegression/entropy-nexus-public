@@ -3,8 +3,9 @@ import { backendLabel, STATE_LABEL, type AgentInfo, type Backend, type BackendUs
 import { BoardScene, type BoardMore, type MapPins } from './board';
 import { useAvatar } from './Echelon';
 import { HoverCard } from './Hover';
+import { StateTag } from './StateTag';
 import { askText, folderOf, inTeam, needsYou, useClock } from './pages';
-import { backendColorNum, hex, STATE_CODE } from './theme';
+import { backendColorNum, hex } from './theme';
 
 const PINS_KEY = 'nexus.mapPins';
 const BRIEF_KEY = 'nexus.mapBrief';
@@ -28,7 +29,7 @@ function Brief({ a, chief, parent, task, now, avatarsOn, pinned, onOpen, onUnpin
   const ctx = a.context && a.context.max > 0 ? Math.min(100, Math.round((a.context.used / a.context.max) * 100)) : null;
   return (
     <article className={`mp-card s-${a.state}`} data-node={a.id}>
-      <div className="mp-top"><em className={`st s-${a.state}`}>{a.terminal ? 'TERM 終端機' : `${STATE_CODE[a.state]} ${STATE_LABEL[a.state]}`}</em>{chief && <em className="op-chief">總管</em>}{a.stateSince ? <time title="維持目前狀態的時間">{since(now, a.stateSince)}</time> : null}</div>
+      <div className="mp-top"><StateTag state={a.state} terminal={a.terminal} />{chief && <em className="op-chief">總管</em>}{a.stateSince ? <time title="維持目前狀態的時間">{since(now, a.stateSince)}</time> : null}</div>
       <div className="mp-id">
         <span className="rs-pic" style={{ borderColor: hex(backendColorNum(a.backend)) }}>{url ? <img src={url} alt="" /> : a.name.slice(0, 1)}</span>
         <span><b>{a.name}</b><small>{a.parentId ? `子代理${parent ? ` · ${parent}` : ''}` : backendLabel(a.backend)}{a.model ? ` · ${a.model}` : ''}</small></span>

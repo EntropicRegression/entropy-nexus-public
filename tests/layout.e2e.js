@@ -60,7 +60,7 @@
         await window.__layoutClose();
       }
     }
-    // ---- 第二輪:30 個節點(8 個待授權;4 個休眠,不在地圖上),只檢查地圖和對話視窗。
+    // ---- 第二輪:36 個節點(8 個待授權;4 個休眠,不在地圖上),只檢查地圖和對話視窗。
     // 小視窗一定排不下:要出現「另外 N 個」,點下去列出被收起來的節點,選一個會打開它的對話視窗,而且都不能超出面板或重疊。
     const until = async (fn, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await wait(200); } return null; };
     const click = async (x, y) => { document.title = `INPUT:${Date.now()}|${JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) })}`; await wait(500); };
@@ -75,7 +75,7 @@
     const board = window.__nexusBoard;
     const rectOf = () => document.querySelector('.board canvas').getBoundingClientRect();
     await window.nexus.setMaxActive(32);
-    for (let i = 14; i < 30; i++) ids.push((await window.nexus.createAgent({ name: `節點${String(i + 1).padStart(2, '0')}`, character: '', model: '', backend: backends[i % 3], cwd, permissionMode: 'ask' })).id);
+    for (let i = 14; i < 36; i++) ids.push((await window.nexus.createAgent({ name: `節點${String(i + 1).padStart(2, '0')}`, character: '', model: '', backend: backends[i % 3], cwd, permissionMode: 'ask' })).id);
     await wait(2500);
     // 8 個節點停在「等你回答」,4 個休眠(收進編組庫)
     const asking = ids.slice(14, 22);
@@ -83,22 +83,22 @@
     for (const id of ids.slice(22, 26)) await window.nexus.sleep(id);
     const states = async () => { const c = {}; for (const a of (await window.nexus.getSnapshot()).agents) c[a.state] = (c[a.state] ?? 0) + 1; return c; };
     const settled = await until(async () => { const s = await states(); return s.awaiting === 8 && !s.planning && !s.working ? s : null; }, 20000);
-    check(!!settled, '第二輪:30 個節點,8 個待授權、其餘待命或休眠', JSON.stringify(await states()));
-    // 打開任務抽屜:面板變窄,節點才會排不下(抽屜收著時 30 個節點幾乎都放得下)
+    check(!!settled, '第二輪:36 個節點,8 個待授權、其餘待命或休眠', JSON.stringify(await states()));
+    // 打開任務抽屜:面板變窄,節點才會排不下(抽屜收著時 36 個節點幾乎都放得下)
     window.__layoutDrawer = 'tasks';
     let sawMore = 0;
     for (const [w, h, label] of SIZES) {
-      const size = `30 個節點 ${label} ${w}×${h}`;
+      const size = `36 個節點 ${label} ${w}×${h}`;
       document.title = `SIZE:${w},${h}`;
       await wait(1800);
       await window.__layoutClose();
       await wait(1200);
       log(`=== ${size}:面板 ${JSON.stringify(board.size())}`);
-      check(board.total() === 26, `[${size}] 休眠的 4 個不在地圖上`, board.total());
+      check(board.total() === 32, `[${size}] 休眠的 4 個不在地圖上`, board.total());
       report(size, '主畫面', boardOnly());
       const scales = board.positions().map(p => p.scale);
       log(`   畫出 ${scales.length} 個節點,縮放 ${Math.min(...scales).toFixed(2)}–${Math.max(...scales).toFixed(2)};收起來 ${board.hidden().ids.length} 個`);
-      await shot(`30-${label}-board`);
+      await shot(`36-${label}-board`);
       const more = board.more();
       check(asking.every(id => board.positions().some(p => p.id === id)) || board.positions().length < 10, `[${size}] 等你處理的節點優先顯示`);
       if (more) {
@@ -114,7 +114,7 @@
           const pr = pop.getBoundingClientRect(), stage = document.querySelector('.stage').getBoundingClientRect();
           check(pr.left >= stage.left - 1 && pr.right <= stage.right + 1 && pr.top >= stage.top - 1 && pr.bottom <= stage.bottom + 1 && pr.height >= 90, `[${size}] 清單在主面板區裡`, JSON.stringify({ pop: [pr.left, pr.top, pr.right, pr.bottom], stage: [stage.left, stage.top, stage.right, stage.bottom] }));
           report(size, '「另外 N 個」清單(按鈕點得到)', window.__layoutAudit().filter(i => i.includes('bm-row') || i.includes('關閉清單')));
-          await shot(`30-${label}-more`);
+          await shot(`36-${label}-more`);
           // 選清單裡最後一個節點:打開它的對話視窗,而且它會被換到看得到的位置
           const targetId = hiddenIds[hiddenIds.length - 1];
           const name = rows[rows.length - 1].querySelector('.bm-name').textContent;
@@ -128,7 +128,7 @@
           check(!!dlg && dlg.textContent.includes(name) && !document.querySelector('.board-more'), `[${size}] 從清單選「${name}」會打開它的對話視窗,清單關閉`, JSON.stringify({ dlg: !!dlg, r: [r.left, r.top] }));
           check(board.positions().some(p => p.id === targetId), `[${size}] 選取的節點換到看得到的位置`);
           report(size, '對話視窗(從清單打開)', boardOnly());
-          await shot(`30-${label}-more-dialog`);
+          await shot(`36-${label}-more-dialog`);
           await window.__layoutClose();
           await wait(600);
         }
@@ -143,10 +143,10 @@
       check(!!portrait && portrait.top >= cv.bottom - 1, `[${size}] 立繪不蓋到主面板`, JSON.stringify({ portrait: portrait?.top, board: cv.bottom }));
       log(`   對話視窗打開:面板 ${JSON.stringify(board.size())},畫出 ${board.positions().length} 個,收起來 ${board.hidden().ids.length} 個`);
       report(size, '對話視窗', boardOnly());
-      await shot(`30-${label}-dialog`);
+      await shot(`36-${label}-dialog`);
       await window.__layoutClose();
     }
-    check(sawMore >= 2, `30 個節點時,至少兩種視窗大小出現「另外 N 個」(實際 ${sawMore} 種)`);
+    check(sawMore >= 2, `36 個節點時,至少兩種視窗大小出現「另外 N 個」(實際 ${sawMore} 種)`);
 
     // ---- 第三輪:節點的狀態一直變化(規劃 → 執行 → 待命)時,任何時候都不能跑出面板或重疊
     document.title = 'SIZE:1100,700';
@@ -169,7 +169,7 @@
       const snap = (await window.nexus.getSnapshot()).agents;
       for (const a of snap) statesSeen.add(a.state);
       // 節點都滑到定位時做完整檢查(同一個時間點取狀態和檢查,中間不能等待,否則版面可能又變了)
-      if (board.settled()) { settledChecks++; const issues = boardOnly(); if (issues.length) settledIssues = issues; if (!shotTaken && snap.some(a => a.state === 'working')) { shotTaken = true; await shot('30-移動中'); } }
+      if (board.settled()) { settledChecks++; const issues = boardOnly(); if (issues.length) settledIssues = issues; if (!shotTaken && snap.some(a => a.state === 'working')) { shotTaken = true; await shot('36-移動中'); } }
       if (Date.now() - t0 > 6000 && snap.every(a => a.state === 'idle' || a.state === 'sleeping')) break;
     }
     check(statesSeen.has('planning') && statesSeen.has('working'), `第三輪:節點經過規劃與執行(看到 ${[...statesSeen].join('、')})`);
@@ -177,7 +177,7 @@
     check(settledChecks >= 3 && settledIssues.length === 0, `動畫停下來時的完整檢查都通過(檢查了 ${settledChecks} 次)`, settledIssues.join(';'));
     await wait(1500);
     report('36 個節點 最小視窗 1100×700', '全部回到待命後的主畫面', boardOnly());
-    await shot('30-結束');
+    await shot('36-結束');
     log(total ? `有 ${total} 項不符` : '全部通過');
     log('主控台端結束');
   } catch (err) {

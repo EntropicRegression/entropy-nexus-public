@@ -104,6 +104,9 @@ const usable = (tex: Texture | null) => (tex && tex.width > 1 && tex.height > 1 
  * 一個節點的圖形:硬邊的方形卡片。左緣色條是後台的顏色;左上是 Q 版頭像(沒有時寫名稱的第一個字);
  * 右上是狀態燈、狀態代號與 AUTO;下方是名稱與一行狀態讀數;最下緣是狀態條(執行中有掃描光帶、待授權是警示條紋)。
  */
+/** 一次性動態的長度(毫秒):節點出現、狀態改變、選取、連線長出來。 */
+const ENTER_MS = 240, FLASH_MS = 520, PICK_MS = 180, LINK_MS = 320;
+
 class NodeView {
   readonly root = new Container();
   private body = new Graphics();
@@ -118,6 +121,16 @@ class NodeView {
   private scan = new Graphics();
   /** 開會中:蓋在卡片上的灰紗(降低彩度)與虛線外框。 */
   private veil = new Graphics();
+  /** 一次性的動態:狀態改變時往外擴的框、選取時收攏的角標。 */
+  private fx = new Graphics();
+  private fxColor = 0;
+  /** 各動態還剩多少毫秒。 */
+  private flashLeft = 0;
+  private pickLeft = 0;
+  private enterLeft = ENTER_MS;
+  private fxDrawn = false;
+  private selected = false;
+  private seen = false;
   private tex: Texture | null = null;
   private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 24, fontWeight: '700', fill: COLOR.head } });
   private code = new Text({ text: '', style: { fontFamily: MONO, fontSize: 12, fontWeight: '700', fill: COLOR.dim } });
@@ -151,7 +164,7 @@ class NodeView {
     this.chief.position.set(COL_X, 6);
     this.name.position.set(PIC.x, 25);
     this.readout.position.set(PIC.x, 39);
-    this.root.addChild(this.body, this.avatar, this.initial, this.frame, this.pulse, this.scan, this.code, this.auto, this.chief, this.name, this.readout, this.veil);
+    this.root.addChild(this.body, this.avatar, this.initial, this.frame, this.pulse, this.scan, this.code, this.auto, this.chief, this.name, this.readout, this.veil, this.fx);
     this.root.eventMode = 'static';
     this.root.cursor = 'pointer';
     this.root.hitArea = new Rectangle(CARD.x, CARD.y, CARD.w, CARD.h);
@@ -184,6 +197,12 @@ class NodeView {
   apply(a: AgentInfo, selected: boolean, chief: boolean): void {
     const key = `${chief}|${a.terminal}|${a.name}|${a.backend}|${backendColorNum(a.backend)}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}`;
     if (key === this.key) return;
+    // 第一次畫的節點只淡入,不閃框
+    if (this.seen && a.state !== this.state) this.flashLeft = FLASH_MS;
+    if (this.seen && selected && !this.selected) this.pickLeft = PICK_MS;
+    this.seen = true;
+    this.selected = selected;
+    this.fxColor = a.terminal ? COLOR.run : STATE_COLOR[a.state];
     this.key = key;
     this.state = a.state;
     // 終端機模式:主行程把它記成休眠,但其實正在使用
@@ -249,6 +268,23 @@ class NodeView {
     fitText(this.readout, this.full, TEXT_W);
   }
 
+  /** 畫一次性的動態;沒有在播時不重畫。 */
+  private drawFx(dt: number, still: boolean): void {
+    this.flashLeft = still ? 0 : Math.max(0, this.flashLeft - dt);
+    this.pickLeft = still || !this.selected ? 0 : Math.max(0, this.pickLeft - dt);
+    if (!this.flashLeft && !this.pickLeft) { if (this.fxDrawn) { this.fx.clear(); this.fxDrawn = false; } return; }
+    this.fx.clear();
+    this.fxDrawn = true;
+    if (this.flashLeft) {
+      const left = this.flashLeft / FLASH_MS;
+      this.fx.poly(rectPoints(CARD, 2 + 12 * (1 - left * left))).stroke({ width: 2, color: this.fxColor, alpha: 0.9 * left });
+    }
+    if (this.pickLeft) {
+      const left = this.pickLeft / PICK_MS;
+      brackets(this.fx, CARD, 12, 1 + 12 * left * left).stroke({ width: 2.5, color: COLOR.accent, alpha: 1 - 0.5 * left });
+    }
+  }
+
   /** 畫面上的縮放:子代理節點小一號,但不會比最小縮放還小(字會讀不出來)。 */
   get scale(): number {
     return Math.max(this.zoom * this.subScale, Math.min(this.zoom, MIN_ZOOM));
@@ -273,7 +309,9 @@ class NodeView {
     let alpha = this.state === 'sleeping' && !this.terminal ? 0.62 : 1;
     // 開會中的節點淡化(約 0.6);待授權與異常照常顯示,不能被淡化蓋掉
     if (this.inMeeting && dimInMeeting(this.state)) alpha *= 0.6;
-    this.root.alpha = alpha;
+    this.enterLeft = still ? 0 : Math.max(0, this.enterLeft - dt);
+    this.root.alpha = alpha * (1 - 0.65 * (this.enterLeft / ENTER_MS) ** 2);
+    this.drawFx(dt, still);
     this.pulse.alpha = still ? 1 : this.state === 'planning' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t / 420)) : this.state === 'awaiting' ? 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t / 220)) : 1;
     // 執行中:光帶在下緣來回掃描;減少動態時停在左端
     if (this.state === 'working') this.scan.x = CARD.x + 3 + (still ? 0 : (0.5 - 0.5 * Math.cos(t / 520)) * (CARD.w - 3 - 26));
@@ -472,6 +510,8 @@ export class BoardScene {
   private plan: MapPlan | null = null;
   private planKey = '';
   /** 下一格直接到定位(視窗大小改變時不做動畫)。 */
+  /** 各連線出現的時間:新的連線從呼叫的一方長到目標。 */
+  private linkBorn = new Map<string, number>();
   private snap = true;
   private more = new MoreView(() => this.toggleMore());
   private hiddenIds: string[] = [];
@@ -637,6 +677,8 @@ export class BoardScene {
   /** 更新進行中的協作連線(由核心服務推送)。 */
   setLinks(links: LinkInfo[]): void {
     this.links = links;
+    for (const id of this.linkBorn.keys()) if (!links.some(l => l.id === id)) this.linkBorn.delete(id);
+    for (const l of links) if (!this.linkBorn.has(l.id)) this.linkBorn.set(l.id, this.time);
   }
 
   /** 節點在面板上的連線端點:看得到就是節點中心,被收進「另外 N 個」就是那個標記;都沒有時為 null。 */
@@ -675,6 +717,7 @@ export class BoardScene {
     this.linksDrawn = true;
     for (const l of this.resolveLinks()) {
       const color = l.kind === 'meeting' ? MEETING_COLOR.gold : COLOR.run;
+      const grown = reducedMotion() ? 1 : Math.min(1, (this.time - (this.linkBorn.get(l.id) ?? 0)) / LINK_MS);
       for (const s of l.segments) {
         const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
         if (s.speaking) {
@@ -696,6 +739,7 @@ export class BoardScene {
             .poly([mx + ux * 14, my + uy * 14, mx + ux * 4 - uy * 6, my + uy * 4 + ux * 6, mx + ux * 4 + uy * 6, my + uy * 4 - ux * 6]).fill({ color });
           continue;
         }
+        t1 = t0 + (t1 - t0) * (1 - (1 - grown) ** 3);
         const pts: Array<{ x: number; y: number }> = [];
         for (let i = 0; i <= 16; i++) pts.push(at(t0 + ((t1 - t0) * i) / 16));
         g.moveTo(pts[0].x, pts[0].y);

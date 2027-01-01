@@ -4,7 +4,8 @@ import { moveRelative, topOrder } from '../../shared/node-order';
 import { canReserve } from './Base';
 import { Portrait } from './Portrait';
 import { usePortraitMode } from './portrait-mode';
-import { backendColorNum, hex, STATE_CODE } from './theme';
+import { backendColorNum, hex } from './theme';
+import { StateTag } from './StateTag';
 import { askText, folderOf, inTeam, isFault } from './pages';
 
 type Filter = 'all' | 'wait' | 'plan' | 'run' | 'idle' | 'fault';
@@ -143,7 +144,7 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
               onDragOver={e => { if (!isNode(e) || (!fromBank && !canSort)) return; e.preventDefault(); e.stopPropagation(); if (dragId === a.id || !canSort) return; const side = a.id === chiefId ? 'after' : sideOf(e); if (!(typeof over === 'object' && over?.id === a.id && over.side === side)) setOver({ id: a.id, side }); }}
               onDrop={e => dropTeam(e, a.id, a.id === chiefId ? 'after' : sideOf(e))}>
               <button className="op-main" onClick={() => onSelect(a.id)} title={`打開「${a.name}」的對話`}>
-                <span className="op-top"><i>{String(i + 1).padStart(2, '0')}</i>{a.id === chiefId && <em className="op-chief">總管</em>}<em className={`st s-${a.state}`}>{a.terminal ? 'TERM 終端機' : `${STATE_CODE[a.state]} ${STATE_LABEL[a.state]}`}</em></span>
+                <span className="op-top"><i>{String(i + 1).padStart(2, '0')}</i>{a.id === chiefId && <em className="op-chief">總管</em>}<StateTag state={a.state} terminal={a.terminal} /></span>
                 <span className="op-pic">{portraits && <Portrait backend={a.backend} state={a.state} character={a.character} agentId={a.id} still />}</span>
                 <span className="op-name">{a.name}</span>
                 <span className="op-sub"><i style={{ background: hex(backendColorNum(a.backend)) }} />{backendLabel(a.backend)} · {folderOf(a.cwd)}</span>

@@ -1,0 +1,59 @@
+/*
+ * 動態效果。原則:
+ * - 由事件觸發(換頁、新出現、狀態改變、數字變動),0.35 秒內結束(基地的菱形框 0.6 秒);持續在動的只有「執行中」與「等你處理」。
+ * - 進場從半透明開始、只移動幾個像素:視窗在背景被系統降頻、停在第一格時,內容仍看得到也點得到。
+ * - 系統設定「減少動態」時全部不播。地圖裡的動態在 board.ts(同樣看這個設定)。
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /* 由上往下落定:往下或往右的位移會短暫撐出捲軸 */
+  @keyframes m-rise { from { opacity: 0.35; translate: 0 -6px; } }
+  @keyframes m-from-left { from { opacity: 0.35; translate: -16px 0; } }
+  @keyframes m-from-right { from { opacity: 0.35; translate: 10px 0; } }
+  @keyframes m-ring { from { transform: translate(-50%, -50%) rotate(0deg); } }
+  @keyframes m-bar { from { transform: scaleY(0.2); } }
+  @keyframes m-count { from { opacity: 0.35; translate: 0 -8px; } }
+  @keyframes m-state { from { box-shadow: 0 0 0 5px var(--flash, currentColor); } to { box-shadow: 0 0 0 0 transparent; } }
+  @keyframes m-hazard { to { background-position-x: 16.97px; } }
+  @keyframes m-scan { from { background-position-x: 0; } to { background-position-x: 100%; } }
+
+  /* 導覽:選取的色條由中間長出來 */
+  .rail button.on::before { animation: m-bar 0.18s var(--ease); }
+
+  /* 基地:秘書官由左側進場,各功能入口依序出現 */
+  .hq-portrait { animation: m-from-left 0.32s var(--ease); }
+  .hq-ring { animation: m-ring 0.6s var(--ease); }
+  .hq-tiles > * { animation: m-rise 0.22s var(--ease) backwards; }
+  .hq-tiles > :nth-child(2) { animation-delay: 0.03s; }
+  .hq-tiles > :nth-child(3) { animation-delay: 0.06s; }
+  .hq-tiles > :nth-child(4) { animation-delay: 0.08s; }
+  .hq-tiles > :nth-child(5) { animation-delay: 0.1s; }
+  .hq-tiles > :nth-child(n + 6) { animation-delay: 0.12s; }
+  .hq-tile > strong { animation: m-count 0.22s var(--ease); }
+
+  /* 編隊:卡片依序出現;剛編入的節點也用同一個動作 */
+  .ech-team > * { animation: m-rise 0.22s var(--ease) backwards; }
+  .ech-team > :nth-child(2) { animation-delay: 0.025s; }
+  .ech-team > :nth-child(3) { animation-delay: 0.05s; }
+  .ech-team > :nth-child(4) { animation-delay: 0.075s; }
+  .ech-team > :nth-child(5) { animation-delay: 0.1s; }
+  .ech-team > :nth-child(n + 6) { animation-delay: 0.12s; }
+  .rs-card { animation: m-rise 0.18s var(--ease); }
+
+  /* 狀態改變:標籤外圍亮一下(StateTag.tsx 只在真的改變時加上 ping) */
+  .st.s-awaiting { --flash: var(--warn); }
+  .st.ping { animation: m-state 0.35s ease-out; }
+
+  /* 地圖的簡報與連線、右側抽屜、底部最新一筆紀錄 */
+  .mp-card, .mp-link { animation: m-rise 0.2s var(--ease); }
+  .sidebar { animation: m-from-right 0.18s var(--ease); }
+  .commbar .log > .log-line { animation: m-rise 0.16s var(--ease); }
+
+  /* 額度與記憶空間的長度變化 */
+  .chip-bar > span, .op-ctx i { transition: width 0.3s var(--ease); }
+
+  /* 等你處理:警示條緩慢流動。一次移動約一個像素,每秒只重畫十幾次 */
+  .hq-wait.alert::before, .op-card.s-awaiting::before, .mp-card.s-awaiting::before { background-size: 16.97px 100%; animation: m-hazard 1.4s steps(17) infinite; }
+
+  /* 執行中:卡片下緣的光帶,和地圖上的節點一致 */
+  .op-card.s-working::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; pointer-events: none; background: linear-gradient(var(--run), var(--run)) 0 0 / 34px 100% no-repeat; animation: m-scan 1.6s ease-in-out infinite alternate; }
+}

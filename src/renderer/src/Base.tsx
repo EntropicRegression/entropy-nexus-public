@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { backendLabel, STATE_LABEL, type AgentInfo, type LinkInfo, type MeetingView } from '../../shared/types';
 import { Portrait } from './Portrait';
 import { usePortraitMode } from './portrait-mode';
-import { STATE_CODE } from './theme';
+import { StateTag } from './StateTag';
 import { adjutantOf, askText, folderOf, inTeam, isBusy, isFault, loadAdjutant, needsYou, saveAdjutant, type Page } from './pages';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -12,7 +12,7 @@ function Tile({ cls = '', code, title, count, note, onClick, children }: { cls?:
     <button className={`hq-tile ${cls}`} onClick={onClick}>
       <small aria-hidden>{code}</small>
       <b>{title}</b>
-      {count !== undefined && <strong>{pad(count)}</strong>}
+      {count !== undefined && <strong key={count}>{pad(count)}</strong>}
       {children}
       {note && <span className="hq-note">{note}</span>}
     </button>
@@ -51,13 +51,13 @@ export function Base({ agents, chiefId, links, meetings, boardPending, boardOpen
       <section className="hq-adj" aria-label="秘書官">
         <div className="hq-stage">
           <i className="hq-ring" aria-hidden />
-          {adj && !covered && mode !== 'off' && <div className="hq-portrait"><Portrait key={adj.id} backend={adj.backend} state={adj.state} character={adj.character} agentId={adj.id} /></div>}
+          {adj && !covered && mode !== 'off' && <div key={adj.id} className="hq-portrait"><Portrait backend={adj.backend} state={adj.state} character={adj.character} agentId={adj.id} /></div>}
         </div>
         <header className="hq-id">
           <small aria-hidden>ADJUTANT</small>
           <b title={adj?.name}>{adj?.name ?? '尚無節點'}</b>
           {adj && <span>{backendLabel(adj.backend)} · {folderOf(adj.cwd)}</span>}
-          {adj && <em className={`st s-${adj.state}`}>{STATE_CODE[adj.state]} {STATE_LABEL[adj.state]}</em>}
+          {adj && <StateTag key={adj.id} state={adj.state} />}
         </header>
         {tops.length > 0 && (
           <label className="hq-pick">秘書官
@@ -76,7 +76,7 @@ export function Base({ agents, chiefId, links, meetings, boardPending, boardOpen
         <section className={`hq-tile hq-wait ${total ? 'alert' : ''}`} aria-label="待你處理">
           <small aria-hidden>PRIORITY</small>
           <b>待你處理</b>
-          <strong>{pad(total)}</strong>
+          <strong key={total}>{pad(total)}</strong>
           <div className="hq-list">
             {waiting.slice(0, 3).map((a, i) => (
               <button key={a.id} className={`hq-row s-${a.state} ${i ? '' : 'first'}`} onClick={() => onSelect(a.id)} title={`打開「${a.name}」的對話`}>

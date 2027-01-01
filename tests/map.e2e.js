@@ -121,6 +121,12 @@
     ok(!pos('Administrator Echo') && !B().chiefPlus().visible, '總管休眠時不顯示「指定總管」');
     await window.nexus.setChief(null); await wait(400);
     ok(B().chiefPlus().visible, '真的沒有總管時才顯示「指定總管」');
+    // 狀態標籤只在真的改變時亮一下:剛打開頁面不亮(看起來會像全部節點同時有動靜)
+    window.__nexusPage('echelon'); await until(() => $('.op-card .st'));
+    ok(!$('.st.ping'), '剛打開編隊時,狀態標籤不亮');
+    await window.nexus.send(ids.Gamma, '提問:要哪種顏色?');
+    await until(() => $(`.op-card[data-node="${ids.Gamma}"] .st.ping`));
+    ok(!!$(`.op-card[data-node="${ids.Gamma}"] .st.ping`) && !$(`.op-card[data-node="${ids.Beta}"] .st.ping`), '狀態改變的節點才亮');
     log('主控台端結束');
   } catch (err) { log('失敗', err.stack ?? err.message); }
   document.title = 'QUIT';

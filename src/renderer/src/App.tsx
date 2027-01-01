@@ -486,7 +486,7 @@ export function App() {
         {logOn ? (
           <button className={`log ${logOpen ? 'on' : ''}`} aria-expanded={logOpen} onClick={() => setLogOpen(v => !v)} title={logOpen ? '收起紀錄' : '展開完整紀錄'}>
             <strong>COMM</strong>
-            {lastEvent ? <LogLine e={lastEvent} name={agents[lastEvent.agentId]?.name} /> : <span className="log-line">還沒有紀錄</span>}
+            {lastEvent ? <LogLine key={lastEvent.seq} e={lastEvent} name={agents[lastEvent.agentId]?.name} /> : <span className="log-line">還沒有紀錄</span>}
             <em>{logOpen ? '收起 ▼' : '紀錄 ▲'}</em>
           </button>
         ) : <span className="spacer" />}
