@@ -1,6 +1,6 @@
 // 桌面版的版面檢查(假資料模式,由 tests/layout.sh 啟動;前面會接上 tests/layout-audit-lib.js)。
 // 在幾種視窗大小下逐一打開主要的畫面(情境見 layout-audit-lib.js 的 __LAYOUT_SCENES),
-// 檢查點不到的按鈕與超出區塊的節點,並截圖。
+// 檢查點不到的按鈕與超出面板或重疊的節點,並截圖。
 // LAYOUT_WEB=1 時改成:開啟遠端、印出配對碼,讓 tests/layout-browser.cjs 用瀏覽器檢查瀏覽器版,桌面這邊只等它回報。
 // 視窗大小是畫面內容區的 CSS 像素;Windows 開了顯示縮放時,可用的 CSS 像素會變小:
 //   1366×768 螢幕 125% → 約 1090×540;1920×1080 螢幕 150% → 約 1280×650。
@@ -60,8 +60,8 @@
         await window.__layoutClose();
       }
     }
-    // ---- 第二輪:30 個節點,分散在待命、待授權、總管三個區塊(另有幾個休眠),只檢查主面板和對話視窗。
-    // 小視窗一定排不下:要出現「另外 N 個」,點下去列出被收起來的節點,選一個會打開它的對話視窗,而且都不能超出區塊。
+    // ---- 第二輪:30 個節點(8 個待授權;4 個休眠,不在地圖上),只檢查地圖和對話視窗。
+    // 小視窗一定排不下:要出現「另外 N 個」,點下去列出被收起來的節點,選一個會打開它的對話視窗,而且都不能超出面板或重疊。
     const until = async (fn, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await wait(200); } return null; };
     const click = async (x, y) => { document.title = `INPUT:${Date.now()}|${JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) })}`; await wait(500); };
     const check = (cond, what, extra = '') => { if (!cond) total++; log(cond ? '通過' : '不符', what + (cond || !extra ? '' : ` → ${String(extra).slice(0, 240)}`)); };
@@ -77,7 +77,7 @@
     await window.nexus.setMaxActive(32);
     for (let i = 14; i < 30; i++) ids.push((await window.nexus.createAgent({ name: `節點${String(i + 1).padStart(2, '0')}`, character: '', model: '', backend: backends[i % 3], cwd, permissionMode: 'ask' })).id);
     await wait(2500);
-    // 8 個節點停在「等你回答」(待授權區),4 個休眠(留在待命區)
+    // 8 個節點停在「等你回答」,4 個休眠(收進編組庫)
     const asking = ids.slice(14, 22);
     for (const id of asking) await window.nexus.send(id, '提問');
     for (const id of ids.slice(22, 26)) await window.nexus.sleep(id);
@@ -93,19 +93,21 @@
       await wait(1800);
       await window.__layoutClose();
       await wait(1200);
-      log(`=== ${size}:面板 ${JSON.stringify(board.size())} ${JSON.stringify(board.mode())}`);
+      log(`=== ${size}:面板 ${JSON.stringify(board.size())}`);
+      check(board.total() === 26, `[${size}] 休眠的 4 個不在地圖上`, board.total());
       report(size, '主畫面', boardOnly());
       const scales = board.positions().map(p => p.scale);
-      log(`   畫出 ${scales.length} 個節點,縮放 ${Math.min(...scales).toFixed(2)}–${Math.max(...scales).toFixed(2)};收起來:${JSON.stringify(board.hidden().map(x => [x.zone, x.count]))}`);
+      log(`   畫出 ${scales.length} 個節點,縮放 ${Math.min(...scales).toFixed(2)}–${Math.max(...scales).toFixed(2)};收起來 ${board.hidden().ids.length} 個`);
       await shot(`30-${label}-board`);
-      const more = board.more()[0];
+      const more = board.more();
+      check(asking.every(id => board.positions().some(p => p.id === id)) || board.positions().length < 10, `[${size}] 等你處理的節點優先顯示`);
       if (more) {
         sawMore++;
         // 點「另外 N 個」:列出被收起來的節點
         const c = rectOf();
         await click(c.left + more.x, c.top + more.y);
         const pop = await until(() => document.querySelector('.board-more'), 3000);
-        const hiddenIds = board.hidden().find(x => x.zone === more.zone)?.ids ?? [];
+        const hiddenIds = board.hidden().ids;
         const rows = [...(pop?.querySelectorAll('.bm-row') ?? [])];
         check(!!pop && rows.length === hiddenIds.length && rows.length === more.count, `[${size}] 點「另外 ${more.count} 個」列出被收起來的節點`, JSON.stringify({ pop: !!pop, rows: rows.length, hidden: hiddenIds.length }));
         if (pop) {
@@ -139,14 +141,14 @@
       check(!!dlg && cv.bottom <= dlg.top + 1, `[${size}] 主面板的底邊在對話視窗上方,不重疊`, JSON.stringify({ board: cv.bottom, dialog: dlg?.top }));
       const portrait = document.querySelector('.dlg-portrait')?.getBoundingClientRect();
       check(!!portrait && portrait.top >= cv.bottom - 1, `[${size}] 立繪不蓋到主面板`, JSON.stringify({ portrait: portrait?.top, board: cv.bottom }));
-      log(`   對話視窗打開:面板 ${JSON.stringify(board.size())} ${JSON.stringify(board.mode())},畫出 ${board.positions().length} 個,收起來:${JSON.stringify(board.hidden().map(x => [x.zone, x.count]))}`);
+      log(`   對話視窗打開:面板 ${JSON.stringify(board.size())},畫出 ${board.positions().length} 個,收起來 ${board.hidden().ids.length} 個`);
       report(size, '對話視窗', boardOnly());
       await shot(`30-${label}-dialog`);
       await window.__layoutClose();
     }
     check(sawMore >= 2, `30 個節點時,至少兩種視窗大小出現「另外 N 個」(實際 ${sawMore} 種)`);
 
-    // ---- 第三輪:節點在區塊之間移動(規劃 → 執行 → 待命)時,區塊大小跟著調整,任何時候都不能跑出面板
+    // ---- 第三輪:節點的狀態一直變化(規劃 → 執行 → 待命)時,任何時候都不能跑出面板或重疊
     document.title = 'SIZE:1100,700';
     await wait(1800);
     for (const id of asking) { const q = (await window.nexus.getSnapshot()).agents.find(a => a.id === id)?.pendingQuestion; if (q) await window.nexus.answerQuestion(id, q.requestId, { q1: ['紅色'] }); }
@@ -154,7 +156,7 @@
     for (let i = 0; i < 6; i++) autos.push((await window.nexus.createAgent({ name: `自動${i + 1}`, character: '', model: '', backend: backends[i % 3], cwd, permissionMode: 'auto' })).id);
     await wait(2000);
     for (const id of autos) await window.nexus.send(id, '跑一輪');
-    const zonesSeen = new Set();
+    const statesSeen = new Set();
     let outside = 0, settledChecks = 0, settledIssues = [];
     const t0 = Date.now();
     let shotTaken = false;
@@ -163,14 +165,14 @@
       const sz = board.size();
       const ps = board.positions();
       // 移動途中:節點(含文字)至少要在面板裡,不會跑到事件紀錄或側欄上
-      outside += ps.filter(p => p.x - 56 * p.scale < -1 || p.x + 56 * p.scale > sz.w + 1 || p.y - 34 * p.scale < -1 || p.y + 64 * p.scale > sz.h + 1).length;
+      outside += ps.filter(p => p.x - 75 * p.scale < -1 || p.x + 75 * p.scale > sz.w + 1 || p.y - 32 * p.scale < -1 || p.y + 61 * p.scale > sz.h + 1).length;
       const snap = (await window.nexus.getSnapshot()).agents;
-      for (const a of snap) zonesSeen.add({ idle: 'standby', sleeping: 'standby', planning: 'planning', working: 'active', awaiting: 'auth', error: 'fault', lost: 'fault' }[a.state]);
+      for (const a of snap) statesSeen.add(a.state);
       // 節點都滑到定位時做完整檢查(同一個時間點取狀態和檢查,中間不能等待,否則版面可能又變了)
       if (board.settled()) { settledChecks++; const issues = boardOnly(); if (issues.length) settledIssues = issues; if (!shotTaken && snap.some(a => a.state === 'working')) { shotTaken = true; await shot('30-移動中'); } }
       if (Date.now() - t0 > 6000 && snap.every(a => a.state === 'idle' || a.state === 'sleeping')) break;
     }
-    check(zonesSeen.has('planning') && zonesSeen.has('active'), `第三輪:節點經過規劃區與執行區(看到 ${[...zonesSeen].join('、')})`);
+    check(statesSeen.has('planning') && statesSeen.has('working'), `第三輪:節點經過規劃與執行(看到 ${[...statesSeen].join('、')})`);
     check(outside === 0, '節點移動途中沒有跑出面板', `${outside} 次`);
     check(settledChecks >= 3 && settledIssues.length === 0, `動畫停下來時的完整檢查都通過(檢查了 ${settledChecks} 次)`, settledIssues.join(';'));
     await wait(1500);

@@ -58,6 +58,8 @@
     // 沒有分隔符號也沒有副檔名的單一個字(例如 src)不當成連結,避免一般的單字被誤判
     expect('不是連結的項目', plain.includes('src/nope.ts') && plain.includes('npm run build') && plain.includes('src'), JSON.stringify(plain));
     // Markdown 連結(Antigravity 習慣把檔名寫成 [檔名](file:///路徑))
+    // 連結在回覆逐字顯示時就會出現;等這一回合結束再送下一則(模擬後台忙碌時收到的訊息會直接丟掉)
+    await until('第一回合結束', async () => (await window.nexus.getSnapshot()).agents.find(x => x.id === a.id && x.state === 'idle'), 15000);
     const furl = `file:///${cwd.replace(/\\/g, '/')}/src/main.ts`;
     await window.nexus.send(a.id, `圖片測試
 改了這些檔案:

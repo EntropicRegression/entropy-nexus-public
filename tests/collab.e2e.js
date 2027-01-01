@@ -30,7 +30,7 @@
     let done = false;
     while (!done && Date.now() - t0 < 200000) {
       const links = board.links();
-      if (links.length) samples.push({ links, pos: Object.fromEntries(board.positions().map(p => [p.id, p])) });
+      if (links.length) samples.push({ links, list: $$('.mp-link').map(text), pos: Object.fromEntries(board.positions().map(p => [p.id, p])) });
       done = (await window.nexus.getHistory(A.id)).some(e => e.type === 'message' && e.role === 'user' && e.text.includes('協作檢查完成'));
       await wait(100);
     }
@@ -47,6 +47,8 @@
     ok(ab.length > 3, 'Alpha 呼叫 Beta 期間面板上有一條 Alpha → Beta 的連線', ab.length);
     ok(ab.length > 0 && ab.every(s => ends(s, A.id, B.id)), '連線兩端落在 Alpha 與 Beta 在畫面上的位置');
     ok(bc.length > 3 && bc.every(s => ends(s, B.id, C.id)), 'Beta 呼叫 Gamma 期間有一條 Beta → Gamma 的連線,端點正確', bc.length);
+    ok(ab.some(s => s.list.some(x => x.includes('Alpha → Beta') && x.includes('派工'))), '連線清單列出 Alpha → Beta 派工', ab.map(s => s.list));
+    ok(samples.some(s => s.list.some(x => x.includes('會議') && x.includes('Alpha ↔'))), '連線清單列出會議');
     ok(!samples.some(s => s.links.some(l => l.kind === 'ask' && l.from === C.id)), '沒有不該出現的連線(Gamma 沒呼叫過別人)');
     const meet = find('meeting', A.id);
     ok(meet.length > 0 && meet.some(s => s.links.some(l => l.kind === 'meeting' && l.segments.length === 2)), '會議期間主持人 Alpha 連到兩位參與者', meet.length);

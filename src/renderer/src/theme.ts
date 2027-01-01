@@ -1,4 +1,4 @@
-import type { AgentState, Backend, Capability, Zone } from '../../shared/types';
+import type { AgentState, Backend, Capability } from '../../shared/types';
 import { backendColor, registerBackends } from '../../shared/backends';
 
 // 主面板(PixiJS)的配色,和 styles.css 的 :root 對應:深碳灰基底;琥珀只給選取中,橘是需要你處理,紅是故障,鋼青是執行中
@@ -30,24 +30,6 @@ export const backendColorNum = (backend: Backend): number => parseInt(backendCol
 export function registerCaps(caps: Capability[]): void {
   registerBackends(caps.filter(c => c.custom).map(c => ({ id: c.backend, label: c.label ?? c.backend, color: c.color ?? '' })));
 }
-
-export const ZONE_COLOR: Record<Zone, number> = {
-  standby: COLOR.edge,
-  planning: COLOR.run,
-  active: COLOR.run,
-  auth: COLOR.warn,
-  fault: COLOR.bad,
-  chief: COLOR.chief,
-};
-
-export const ZONE_TITLE: Record<Zone, string> = {
-  planning: '規劃 PLANNING',
-  active: '執行 ACTIVE',
-  standby: '待命 STANDBY',
-  auth: '待授權 AUTH',
-  fault: '異常 FAULT',
-  chief: '總管 COMMAND',
-};
 
 export const STATE_COLOR: Record<AgentState, number> = {
   idle: 0xc5ccd3,

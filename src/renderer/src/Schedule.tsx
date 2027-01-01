@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { AgentInfo } from '../../shared/types';
+import { PanelHead } from './PanelHead';
 import { Help } from './Help';
 import { SCHEDULE_STATUS_LABEL, scheduleNeedsUser, scheduleTime, type ScheduleItem } from '../../shared/schedule';
 
@@ -19,6 +20,9 @@ export interface ScheduleCtl {
   panel: SchedulePanelOpts | null;
   open(opts?: SchedulePanelOpts): void;
   close(): void;
+  /** 表單填到一半時,從別處打開排程被擋下的次數;release 歸零。 */
+  held: number;
+  release(): void;
 }
 
 export const ScheduleContext = createContext<ScheduleCtl | null>(null);
@@ -28,6 +32,8 @@ export function useSchedules(): ScheduleCtl {
   const [list, setList] = useState<ScheduleItem[]>([]);
   const [nodesAllowed, setNodesAllowed] = useState(true);
   const [panel, setPanel] = useState<SchedulePanelOpts | null>(null);
+  // 表單填到一半時又從別處打開排程:留著原本的表單,只提醒(held 是被擋下的次數)
+  const [held, setHeld] = useState(0);
   useEffect(() => {
     if (!scheduleAvailable) return;
     let alive = true;
@@ -39,7 +45,12 @@ export function useSchedules(): ScheduleCtl {
     return () => { alive = false; off(); };
   }, []);
   const pending = list.filter(scheduleNeedsUser).length;
-  return useMemo(() => ({ list, nodesAllowed, pending, panel, open: (o: SchedulePanelOpts = {}) => setPanel(o), close: () => setPanel(null) }), [list, nodesAllowed, pending, panel]);
+  return useMemo(() => ({
+    list, nodesAllowed, pending, panel, held,
+    open: (o: SchedulePanelOpts = {}) => { if (document.querySelector('.sc-form[data-dirty]')) setHeld(n => n + 1); else { setHeld(0); setPanel(o); } },
+    close: () => { setHeld(0); setPanel(null); },
+    release: () => setHeld(0),
+  }), [list, nodesAllowed, pending, panel, held]);
 }
 
 const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -94,7 +105,7 @@ function Row({ s, onEdit }: { s: ScheduleItem; onEdit: (s: ScheduleItem) => void
 function Form({ agents, opts, edit, onDone }: { agents: AgentInfo[]; opts: SchedulePanelOpts; edit: ScheduleItem | null; onDone: () => void }) {
   const tops = agents.filter(a => !a.parentId);
   const [agentId, setAgentId] = useState(edit?.agentId ?? opts.agentId ?? tops[0]?.id ?? '');
-  const initial = localValue(edit && edit.status === 'pending' ? edit.at : Date.now() + 60 * 60 * 1000);
+  const [initial] = useState(() => localValue(edit && edit.status === 'pending' ? edit.at : Date.now() + 60 * 60 * 1000));
   const [when, setWhen] = useState(initial);
   const [prompt, setPrompt] = useState(edit?.prompt ?? '');
   const [busy, setBusy] = useState(false);
@@ -109,7 +120,7 @@ function Form({ agents, opts, edit, onDone }: { agents: AgentInfo[]; opts: Sched
     void p.then(() => onDone()).catch(e => setErr(errText(e))).finally(() => setBusy(false));
   };
   return (
-    <div className="sc-form">
+    <div className="sc-form" data-dirty={prompt !== (edit?.prompt ?? '') || when !== initial || undefined}>
       <div className="sc-form-row">
         <label>節點
           <select value={agentId} disabled={!!edit || !!opts.agentId} onChange={e => setAgentId(e.target.value)}>
@@ -130,8 +141,12 @@ function Form({ agents, opts, edit, onDone }: { agents: AgentInfo[]; opts: Sched
   );
 }
 
+/** 這個 Esc 不是給排程面板的:輸入法選字中、正在面板以外的輸入框或終端機裡打字、正在拖曳地圖上的節點。 */
+const escElsewhere = (e: KeyboardEvent): boolean => e.isComposing || !!document.querySelector('.board canvas.dragging')
+  || (e.target instanceof Element && e.target.matches('input, textarea, select') && !e.target.closest('.sc-panel'));
+
 /** 排程面板:有 agentId 或 itemId 時只列那個節點(或白板項目)的,否則是總表。 */
-export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: AgentInfo[] }) {
+export function SchedulePanel({ ctl, agents, front }: { ctl: ScheduleCtl; agents: AgentInfo[]; front: boolean }) {
   const opts = ctl.panel ?? {};
   const [adding, setAdding] = useState(!!opts.itemId);
   const [edit, setEdit] = useState<ScheduleItem | null>(null);
@@ -139,27 +154,24 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
   const scoped = ctl.list.filter(s => (opts.itemId ? s.itemId === opts.itemId : opts.agentId ? s.agentId === opts.agentId : true));
   const open = scoped.filter(s => s.status === 'pending' || scheduleNeedsUser(s)).sort((a, b) => Number(scheduleNeedsUser(b)) - Number(scheduleNeedsUser(a)) || a.at - b.at);
   const done = scoped.filter(s => s.status === 'fired' || s.status === 'cancelled').sort((a, b) => b.updatedAt - a.updatedAt);
-  // Esc 先關排程面板(捕獲階段攔下,底下的對話視窗不會跟著關)
+  // Esc 先關排程面板(捕獲階段攔下,底下的對話視窗不會跟著關);設定或快速面板蓋在上面時讓它們先關
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); if (adding || edit) { setAdding(false); setEdit(null); } else ctl.close(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && front && !escElsewhere(e)) { e.stopImmediatePropagation(); if (adding || edit) { setAdding(false); setEdit(null); } else ctl.close(); } };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [adding, edit, ctl]);
+  }, [adding, edit, ctl, front]);
   const who = opts.itemId ? `白板 #${opts.itemSeq ?? ''}` : opts.agentId ? agents.find(a => a.id === opts.agentId)?.name ?? '' : '';
   return (
-    <div className="sc-overlay" onClick={e => { if (e.target === e.currentTarget) ctl.close(); }}>
-      <section className="sc-panel" role="dialog" aria-label="排程喚醒">
-        <header className="sc-head">
-          <b>排程喚醒{who ? ` · ${who}` : ''}</b>
+    <section className={`topbar-pop sc-panel ${front ? 'front' : ''}`} role="dialog" aria-label="排程喚醒">
+        <PanelHead code="SCHEDULE" title={`排程喚醒${who ? ` · ${who}` : ''}`} onClose={ctl.close}>
           <Help title="排程喚醒規則">
             到時把提示送進節點的佇列(休眠的先喚醒,在忙的等這一回合結束)。額度到上限時等額度恢復後自動觸發;其他原因(鎖定休眠、佇列暫停……)標成「未觸發」,主控台沒開著時到期的標成「錯過」,都不補跑,交給你補觸發或取消。
             節點(含總管)用 schedule_act 設定:每個節點最多 3 筆待觸發、至少 10 分鐘後、最遠 7 天;在排程喚醒的回合裡再排下一次最多連續 3 次;全主控台每小時最多觸發 10 次。
           </Help>
-          <span className="spacer" />
           {!adding && !edit && <button className="primary" onClick={() => setAdding(true)}>+ 新增</button>}
-          <button className="ghost" onClick={ctl.close} aria-label="關閉">✕</button>
-        </header>
-        {(adding || edit) && <Form key={edit?.id ?? 'new'} agents={agents} opts={opts} edit={edit} onDone={() => { setAdding(false); setEdit(null); }} />}
+        </PanelHead>
+        {ctl.held > 0 && (adding || edit) && <p className="remote-warn" role="alert">這筆排程還沒存。先儲存或取消,再打開別的排程。</p>}
+        {(adding || edit) && <Form key={edit?.id ?? 'new'} agents={agents} opts={opts} edit={edit} onDone={() => { setAdding(false); setEdit(null); ctl.release(); }} />}
         {!ctl.nodesAllowed && <p className="muted sc-note">「允許節點自行設定排程喚醒」已關閉:節點與總管不能用 schedule_act,你仍可以在這裡設定。</p>}
         {open.length === 0 && !adding && <p className="muted sc-note">沒有待觸發或需要處理的排程。</p>}
         <ul className="sc-list">{open.map(s => <Row key={s.id} s={s} onEdit={x => { setAdding(false); setEdit(x); }} />)}</ul>
@@ -173,7 +185,6 @@ export function SchedulePanel({ ctl, agents }: { ctl: ScheduleCtl; agents: Agent
           </label>
           <Help title="節點排程權限" align="right">關掉後節點與總管不能用 schedule_act 設定排程,你仍可以在這裡手動新增。總管替其他節點設定要開著白板的「總管可以喚醒/休眠節點」。</Help>
         </div>
-      </section>
-    </div>
+    </section>
   );
 }

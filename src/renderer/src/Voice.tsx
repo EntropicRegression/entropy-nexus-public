@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SPEECH_ENGINES, systemVoiceAllowed, usedSpeechEngines, type SpeechClipKind, type SpeechEngineId, type SpeechLang, type SpeechPronounce, type VoiceProfile, type VoiceStatus } from '../../shared/types';
+import { PanelHead } from './PanelHead';
 import { pauseSpeech, resumeSpeech, setSpeakOn, setSpeechSystemFallback, useSpeakOn } from './sound';
 import { VoicePack } from './VoicePack';
 import { Help } from './Help';
@@ -441,7 +442,7 @@ export function VoiceQuick({ onClose, onFull }: { onClose: () => void; onFull: (
   };
   return (
     <div className="topbar-pop quick-pop voice voice-quick" role="dialog" aria-label="語音快速控制">
-      <div className="remote-head"><b>語音</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
+      <PanelHead code="COMMS" title="語音" onClose={onClose} />
       <div className="quick-body">
         <div className="quick-row">
           <span className="quick-label">語音播報(朗讀)<Help title="語音播報念什麼">{SPEAK_HELP}</Help></span>

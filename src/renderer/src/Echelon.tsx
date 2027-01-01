@@ -23,7 +23,7 @@ const MIME = 'application/x-nexus-node';
 
 /** 角色的 Q 版頭像(主控台內的圖檔);沒有就是 null。讀過的留著。 */
 const avatars = new Map<string, Promise<string | null>>();
-function useAvatar(character: string, on: boolean): string | null {
+export function useAvatar(character: string, on: boolean): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     setUrl(null);

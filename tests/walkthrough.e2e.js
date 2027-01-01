@@ -46,7 +46,10 @@
     const pos = window.__nexusBoard.positions().find(p => p.id === mine.id);
     await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await wait(500);
-    check('點主面板上的節點開啟對話視窗', $('.dlg-id b')?.textContent === '走查一號', $('.dlg-id b')?.textContent);
+    check('點一下地圖上的節點:顯示簡報,不開對話', $('.mp-card b')?.textContent === '走查一號' && !$('.dialog'));
+    await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
+    await wait(500);
+    check('再點一下開啟對話視窗', $('.dlg-id b')?.textContent === '走查一號', $('.dlg-id b')?.textContent);
 
     // 3. 鍵盤輸入指令、Enter 送出;節點提問,點選項作答;回覆即時串流
     await click($('.dlg-input textarea'));
@@ -110,7 +113,7 @@
     // 8. 終止節點
     window.__nexusSelect('走查一號');
     await wait(500);
-    await click(btn('.dialog', '終止'));
+    await click($('.dialog .dlg-more-btn')); await click($('.dlg-more-menu .dlg-terminate'));
     await wait(300);
     await click(btn('.dialog', '直接刪除(只存統計)'));
     await wait(300);

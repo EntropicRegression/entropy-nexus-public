@@ -14,6 +14,10 @@
 .topbar button.side-btn.on { color: var(--text); border-color: var(--edge); background: var(--tint-3); }
 .topbar button.chip { line-height: 18px; white-space: nowrap; }
 .topbar button.chip b { font: 600 12px var(--mono); }
+/* 頂部太擠時先縮短額度條,保住百分比數字 */
+.topbar .caps > .chip { flex: 0 1 auto; min-width: 0; }
+.chip > * { flex: none; }
+.topbar .chip > .chip-bar { flex: 0 1 auto; min-width: 8px; }
 .chip-bar { width: 44px; height: 5px; background: var(--sink); box-shadow: 0 0 0 1px var(--line-soft); }
 .chip-bar > span { display: block; height: 100%; background: var(--edge); }
 .chip-bar.low > span { background: var(--warn); }
@@ -163,6 +167,7 @@ button.hq-tile:hover { background-color: var(--elev-2); border-color: var(--line
 .op-foot button:hover:not(:disabled) { color: var(--text); }
 .op-new { border-style: dashed; border-color: var(--line); background-color: transparent; background-image: none; }
 .op-add { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: none; background: none; }
+.op-add:hover, .op-old:hover { background: var(--tint-1); }
 .op-add b { width: 48px; height: 48px; font: 300 30px/44px var(--font); text-align: center; color: var(--head); border: 1px solid var(--line); }
 .op-old { border: none; border-top: 1px dashed var(--line); background: none; color: var(--dim); }
 .ech-empty { grid-column: 1 / -1; margin: 6px 2px; color: var(--dim); }
@@ -217,3 +222,57 @@ button.hq-tile:hover { background-color: var(--elev-2); border-color: var(--line
   .hq-pick { left: 0; right: 0; top: 0; padding: 8px 18px; }
 }
 @media (max-height: 600px) { .hq-tile.wide .hq-note { display: none; } }
+
+/* ---------- 作戰地圖(白板 #280):節點自由分布,右側是簡報與連線 ---------- */
+.stage .page.map { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.stage .page.map.with-brief { grid-template-columns: minmax(0, 1fr) 272px; }
+.map-field { grid-column: 1; grid-row: 2; position: relative; min-width: 0; min-height: 0; }
+.stage .page.map .board { inset: 0; }
+.map-bar { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 8px; padding: 10px 14px 0; }
+.map-bar button { padding: 3px 10px; font-size: 12px; color: var(--dim); background: var(--void); }
+.map-bar button:hover { color: var(--text); }
+.map-bar b { font: 600 12px var(--mono); color: var(--text); }
+.map-brief { grid-column: 2; grid-row: 1 / -1; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 14px; overflow-y: auto; border-left: 1px solid var(--line); background: var(--void); }
+.map-brief h3 { flex: none; margin: 0; font: 600 12px/18px var(--font); letter-spacing: 1px; color: var(--dim); }
+.map-brief h3:not(:first-child) { margin-top: 8px; }
+.map-brief h3 b { font-family: var(--mono); color: var(--text); }
+.mp-none { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dim); }
+.mp-card { flex: none; position: relative; display: flex; flex-direction: column; gap: 9px; padding: 14px 12px 12px; border: 1px solid var(--line-soft); background-color: var(--panel-solid); }
+.mp-card, .mp-links { user-select: text; }
+.mp-card.s-awaiting { border-color: var(--warn); background-color: #2a241a; }
+.mp-card.s-awaiting::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 5px; background: var(--hazard); }
+.mp-card.s-error, .mp-card.s-lost { border-color: var(--bad); }
+.mp-top { display: flex; align-items: center; gap: 6px; }
+.mp-top em { font-style: normal; }
+.mp-top time { margin-left: auto; font: 12px var(--mono); color: var(--dim); }
+.mp-id { display: flex; align-items: center; gap: 10px; }
+.mp-id .rs-pic { width: 52px; height: 52px; font-size: 22px; line-height: 50px; }
+.mp-id .rs-pic img { filter: none; }
+.mp-id > span:last-child { min-width: 0; display: flex; flex-direction: column; }
+.mp-id b { font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
+.mp-id small { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.mp-now { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.s-awaiting .mp-now { color: var(--warn-text); }
+.s-error .mp-now, .s-lost .mp-now { color: var(--bad); }
+.mp-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 0; padding-top: 8px; font-size: 12px; border-top: 1px solid var(--line-soft); }
+.mp-card dt { color: var(--dim); }
+.mp-card dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-unpin { font-size: 12px; }
+.mp-links { display: flex; flex-direction: column; gap: 6px; }
+.mp-link { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; text-align: left; white-space: normal; border-color: var(--line-soft); border-left: 3px solid var(--run); background: var(--panel); }
+.mp-link.meet { border-left-color: var(--gold); }
+.mp-link span { display: flex; align-items: baseline; gap: 8px; }
+.mp-link b { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.mp-link em { flex: none; font-style: normal; font-size: 12px; color: var(--run); }
+.mp-link.meet em { color: var(--gold-text); }
+.mp-link small { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+
+/* ---------- 排程、語音、遠端、設定、說明:同一個位置、同一種標題列 ---------- */
+.topbar-pop.sc-panel, .topbar-pop.settings-drawer { width: 620px; max-width: calc(100vw - var(--rail) - 16px); }
+.topbar-pop.sc-panel { padding: 12px 16px 16px; user-select: text; }
+.topbar-pop.sc-panel.front { z-index: 42; }
+.panel-head { align-items: center; gap: 10px; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
+.panel-head small { font: 600 11px var(--mono); letter-spacing: 2px; color: var(--mute); }
+.panel-head b { font-size: 15px; letter-spacing: 1px; color: var(--head); }
+.settings-drawer .panel-head { margin-bottom: 0; border-bottom: none; }
+@media (max-width: 1100px) { .stage .page.map.with-brief { grid-template-columns: minmax(0, 1fr) 236px; } }

@@ -1,10 +1,12 @@
 // README 截圖(假資料模式,由 tests/readme-shots.sh 啟動):排出一個有代表性的畫面再截圖。
 //   board:兩個節點執行中、一個等你回答、一則排隊中的指令、幾個完成的任務;儀表有額度與花費
+//   base:同一個時刻的基地首頁
 //   dialog:打開一個節點的對話視窗,顯示有排版的回覆與程式碼區塊
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const shot = async name => { document.title = `SHOT:${name}`; await wait(1200); };
+  // 視窗被別的視窗蓋住時,第一次截圖拿到的可能是舊畫面:先空拍一次,再拍要用的那張
+  const shot = async name => { document.title = `SHOT:${name}-pre`; await wait(800); document.title = `SHOT:${name}`; await wait(1200); };
   const snap = () => window.nexus.getSnapshot();
   const agent = async id => (await snap()).agents.find(a => a.id === id);
   const until = async (fn, ms = 40000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await wait(150); } return null; };
@@ -13,8 +15,6 @@
   const settled = () => until(() => window.__nexusBoard?.settled?.(), 8000);
   const now = Math.round(Date.now() / 1000);
   try {
-    // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
-    localStorage.setItem('nexus.dlgHalf', '1');
     // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
@@ -72,6 +72,9 @@
     }
     log(ok ? '通過 主畫面截圖時狀態穩定' : '不符 拍不到穩定的主畫面');
     await wait(800);
+    window.__nexusPage('base'); await wait(900);
+    await shot('base');
+    window.__nexusPage('map'); await wait(900);
 
     // 對話視窗:Atlas 的回覆有排版與程式碼區塊
     await Promise.all([idle(vega.id), idle(orion.id)]);
@@ -82,6 +85,8 @@
     const d = document.querySelector('.dialog');
     const r = d?.getBoundingClientRect();
     log(d && r.height > 200 && d.textContent.includes('function') ? '通過 對話視窗顯示程式碼區塊' : `不符 對話視窗 ${d ? `${Math.round(r.width)}x${Math.round(r.height)} ${d.textContent.slice(0, 60)}` : '不存在'}`);
+    // 截圖會放進公開的說明文件:本機的暫存路徑換成示範路徑
+    d.querySelector('.path').textContent = 'D:\\projects\\webapp';
     await shot('dialog');
     log('主控台端結束');
   } catch (err) {

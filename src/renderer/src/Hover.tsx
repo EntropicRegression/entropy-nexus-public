@@ -43,9 +43,9 @@ export function HoverCard({ agent: a, usage, x, y }: { agent: AgentInfo; usage?:
   // 額度依模型分組的後台只顯示這個節點的模型所屬的那一組
   const windows = usageWindowsFor(a.model, usage?.windows ?? []);
   // 靠近右邊或下緣時把卡片翻到另一側,避免超出視窗
-  const flip = x > (document.querySelector('.stage')?.clientWidth ?? window.innerWidth) - 300;
+  const flip = x > (document.querySelector('.map-field')?.clientWidth ?? window.innerWidth) - 322;
   const up = y > window.innerHeight - 420;
-  const transform = `translate(${flip ? 'calc(-100% - 60px)' : '60px'}, ${up ? 'calc(-100% + 34px)' : '-34px'})`;
+  const transform = `translate(${flip ? 'calc(-100% - 82px)' : '82px'}, ${up ? 'calc(-100% + 34px)' : '-34px'})`;
   return (
     <div className="hovercard right" style={{ left: x, top: y, transform }}>
       <div className="hc-head">

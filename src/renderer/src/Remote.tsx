@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AgentInfo, AuditEntry, RemoteAccess, RemoteRole, RemoteStatus, RingSettingsView } from '../../shared/types';
+import { PanelHead } from './PanelHead';
 import { ObservePanel } from './Observe';
 import { Help } from './Help';
 
@@ -257,7 +258,7 @@ export function RemoteQuick({ onClose, onFull }: { onClose: () => void; onFull: 
   const test = () => { setMsg(''); window.nexus.ringTest().then(r => setMsg(r.message)).catch(e => setMsg(clean(e))); };
   return (
     <div className="topbar-pop quick-pop remote-quick" role="dialog" aria-label="遠端快速控制">
-      <div className="remote-head"><b>遠端與來電</b><span className="spacer" /><button className="ghost" onClick={onClose} aria-label="關閉">✕</button></div>
+      <PanelHead code="LINK" title="遠端與來電" onClose={onClose} />
       <div className="quick-body">
         {!st ? <div className="empty">讀取中…</div> : <>
           <div className="quick-row">

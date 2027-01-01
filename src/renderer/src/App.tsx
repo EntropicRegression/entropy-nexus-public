@@ -11,7 +11,6 @@ import { warningText } from '../../shared/dashboard';
 import { compactWindows, Dashboard, DashboardFull, leftPct, usedLevel, useWarnings, winTitle } from './Dashboard';
 import { Echelon } from './Echelon';
 import { needsYou, useClock, type Page } from './pages';
-import { HoverCard } from './Hover';
 import { VoiceQuick } from './Voice';
 import { OldSessions } from './OldSessions';
 import { PersonaEditor } from './PersonaEditor';
@@ -26,10 +25,10 @@ import { BoardDrawer, BoardFull, BoardSide, SideTabs, boardAvailable, useBoard }
 import { scheduleTime } from '../../shared/schedule';
 import { quotaWarnPercent } from '../../shared/dashboard';
 import { ScheduleContext, SchedulePanel, scheduleAvailable, useSchedules } from './Schedule';
-import { BoardScene, type BoardMore } from './board';
+import { MapPage } from './Map';
 import { Icon } from './Icons';
 import { chime, enqueueSpeech, initSpeech, isMuted, setMuted, setSpeechSystemFallback, stopSpeaking } from './sound';
-import { backendColorNum, registerCaps, ZONE_TITLE, hex } from './theme';
+import { backendColorNum, registerCaps, hex } from './theme';
 import { setPortraitMode, usePortraitMode } from './portrait-mode';
 import { nextPortraitMode } from '../../shared/l2d';
 import appIcon from './assets/icon-64.png';
@@ -53,6 +52,9 @@ function capFlows(list: FlowRunView[]): FlowRunView[] {
   return list.filter(r => !(r.status === 'halted' || r.status === 'stopped' || r.status === 'completed') || keep.has(r.id));
 }
 
+/** 排程面板裡有正在填的表單:切換頁面時不要關掉。 */
+const schedEditing = (): boolean => !!document.querySelector('.sc-panel .sc-form');
+
 /** 流程詳情裡有正在輸入或還沒送出的內容(手動補報表單、裁示欄、提交訊息):Esc 不要關掉詳情。 */
 function flowPanelBusy(): boolean {
   const panel = document.querySelector('.flow-detail');
@@ -75,7 +77,7 @@ export function App() {
   const [autopilot, setAutopilot] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  /** 新增節點面板是不是從總管區塊的「+」打開的(新增後指定為總管,也可以直接指定現有節點)。 */
+  /** 新增節點面板是不是從地圖的「+」打開的(新增後指定為總管,也可以直接指定現有節點)。 */
   const [addingChief, setAddingChief] = useState(false);
   const [chiefId, setChiefId] = useState<string | null>(null);
   /** 桌面助手(只有桌面畫面的快照有;瀏覽器版是 null,不顯示設定)。 */
@@ -105,14 +107,15 @@ export function App() {
   const [topPop, setTopPop] = useState<'voice' | 'remote' | 'help' | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const lastTab = useRef<SettingsTab>('display');
-  const openSettings = (tab: SettingsTab) => { lastTab.current = tab; setTopPop(null); setSettingsTab(tab); };
+  // 排程和設定用同一個位置:後打開的蓋在上面(兩邊都可能有打到一半的內容,不互相關掉)
+  const [front, setFront] = useState<'settings' | 'schedule'>('settings');
+  const openSettings = (tab: SettingsTab) => { setFront('settings'); lastTab.current = tab; setTopPop(null); setSettingsTab(tab); };
   // 快速面板蓋在設定抽屜上面,不關抽屜(抽屜裡打到一半的內容留著)
   const togglePop = (pop: 'voice' | 'remote' | 'help') => setTopPop(cur => (cur === pop ? null : pop));
   const [observed, setObserved] = useState<Record<string, ObservedSession>>({});
   // 總覽儀表:需要資料庫才算得出來的部分(預算、花費、任務統計)由主行程推送;showDash 是完整內容有沒有展開
   const [dash, setDash] = useState<DashboardData | null>(null);
   const [showDash, setShowDash] = useState(false);
-  const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   // 協作流程(M4):只有桌面畫面的快照附上 flows;null 表示這個畫面沒有流程功能(遠端或功能沒啟用),不顯示流程的操作
   const [flows, setFlows] = useState<FlowRunView[] | null>(null);
   const [flowOpen, setFlowOpen] = useState<string | null>(null);
@@ -136,6 +139,7 @@ export function App() {
   const [speaking, setSpeaking] = useState(false);
   // 總任務白板(只有桌面畫面):右側欄停在哪個分頁、大白板有沒有展開
   const sched = useSchedules();
+  useEffect(() => { if (sched.panel) { setFront('schedule'); setTopPop(null); } }, [sched.panel, sched.held]);
   const board = useBoard(Object.values(agents).filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}`).sort().join(','));
   const [sideTab, setSideTab] = useState<'tasks' | 'board'>('tasks');
   // 中央的頁面(白板 #279):基地、編隊、地圖、白板。白板記得是從哪一頁打開的,收合時回到那一頁
@@ -349,7 +353,7 @@ export function App() {
   // 白板卡片的「任務 ↗」:打開承辦節點的對話視窗
   const openAgent = (id: string) => { if (agentsRef.current[id]) setSelectedId(id); };
   // 左側導覽:切換頁面時收起蓋在中央的東西(變更檢視、白板項目、套用流程與新增節點可能有打到一半的內容,不動;對話的草稿會自動保留)
-  const goPage = (p: Page) => { if (p === 'board' && page !== 'board') boardFrom.current = page; setPage(p); setHover(null); setSelectedId(null); if (room) closeRoom(); setTopPop(null); setSettingsTab(null); setShowDash(false); if (sched.panel) sched.close(); if (flowOpen && !flowPanelBusy()) setFlowOpen(null); setHistoryId(null); setShowOld(false); };
+  const goPage = (p: Page) => { if (p === 'board' && page !== 'board') boardFrom.current = page; setPage(p); setSelectedId(null); if (room) closeRoom(); setTopPop(null); if (!document.querySelector('.settings-drawer[data-touched]')) setSettingsTab(null); setShowDash(false); if (sched.panel && !schedEditing()) sched.close(); if (flowOpen && !flowPanelBusy()) setFlowOpen(null); setHistoryId(null); setShowOld(false); };
   const covered = !!selected || !!room;
   const at = (p: Page) => page === p && !covered;
   const sideMode = adding ? 'add' : drawer;
@@ -387,7 +391,7 @@ export function App() {
         <span className="stat">節點 <b>{list.filter(a => !a.parentId).length}</b></span>
         {/* 待處理警示:對話全畫面時也看得到,按一下跳到下一個 */}
         <button className={`stat need-you ${needYou ? 'warn' : ''}`} disabled={!needYou || onlyCurrent} onClick={() => { const only = waitingNodes.length === 1 && waitingNodes[0].id === selectedId; if ((only || !nextWaiting()) && fullAccess) sched.open(); }} title={needYou ? (onlyCurrent ? '目前開著的就是唯一在等你的節點' : '跳到下一個需要你處理的節點(Alt+N)') : '沒有需要你處理的事'}>{needYou ? '▲ ' : ''}{selected && needYou && !onlyCurrent ? '下一個待處理' : '待處理'} <b>{needYou}</b></button>
-        <button className="ghost limit-pill need-full" data-top-toggle onClick={() => (settingsTab === 'exec' ? setSettingsTab(null) : openSettings('exec'))} title="同時執行上限與額度上限;按一下到「設定 → 執行與額度」調整">
+        <button className="ghost limit-pill need-full" data-top-toggle onClick={() => (settingsTab === 'exec' && !(sched.panel && front === 'schedule') ? setSettingsTab(null) : openSettings('exec'))} title="同時執行上限與額度上限;按一下到「設定 → 執行與額度」調整">
           上限 <b>{maxActive}</b> · 額度 <b>{quotaStop === 0 ? '不限' : `${quotaStop}%`}</b>
         </button>
         {speaking && <button className="ghost mute stop-speak" onClick={() => { stopSpeaking(); setSpeaking(false); }} title="停止目前的朗讀(並清空還沒念的)">停止朗讀</button>}
@@ -398,13 +402,13 @@ export function App() {
         <nav className="rail" aria-label="主要功能">
           <button className={page === 'base' ? 'on' : ''} data-nav="base" aria-current={at('base') ? 'page' : undefined} onClick={() => goPage('base')} title="基地:秘書官、待處理事項與各功能的入口"><Icon name="base" />基地</button>
           <button className={page === 'echelon' ? 'on' : ''} data-nav="echelon" aria-current={at('echelon') ? 'page' : undefined} onClick={() => goPage('echelon')} title="編隊:所有節點與編組庫"><Icon name="echelon" />編隊</button>
-          <button className={page === 'map' ? 'on' : ''} data-nav="map" aria-current={at('map') ? 'page' : undefined} onClick={() => goPage('map')} title="地圖:節點、派工連線與會議"><Icon name="map" />地圖</button>
+          <button className={page === 'map' ? 'on' : ''} data-nav="map" aria-current={at('map') ? 'page' : undefined} onClick={() => goPage('map')} title="地圖:編隊裡的節點、進行中的派工與會議"><Icon name="map" />地圖</button>
           {boardAvailable && <button className={`bd-top ${page === 'board' ? 'on' : ''}`} data-nav="board" aria-current={at('board') ? 'page' : undefined} onClick={() => (at('board') ? setBoardFull(false) : goPage('board'))} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);再按一下回到上一頁` : '總任務白板;再按一下回到上一頁'}><Icon name="board" />白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
-          {scheduleAvailable && <button className={`need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (sched.panel ? sched.close() : sched.open())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}><Icon name="schedule" />排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
+          {scheduleAvailable && <button className={`need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (!sched.panel ? sched.open() : settingsTab && front === 'settings' ? setFront('schedule') : sched.close())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}><Icon name="schedule" />排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
           <button className={`need-full ${topPop === 'voice' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('voice')} title="語音:朗讀(語音播報)、語音模式等常用開關;完整設定在「設定」"><Icon name="voice" />語音</button>
           <button className={`need-full ${topPop === 'remote' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('remote')} title="遠端:允許手機或另一台電腦的瀏覽器連進來、總管來電;配對與外部觀察在「設定」"><Icon name="remote" />遠端</button>
           <span className="rail-gap" aria-hidden />
-          <button className={`settings-btn ${settingsTab ? 'on' : ''}`} data-top-toggle onClick={() => (settingsTab ? setSettingsTab(null) : openSettings(lastTab.current))} title="設定:顯示與提示、執行與額度、語音服務、遠端與觀察、整合與後台" aria-label="設定"><Icon name="settings" />設定</button>
+          <button className={`settings-btn ${settingsTab ? 'on' : ''}`} data-top-toggle onClick={() => (settingsTab && !(sched.panel && front === 'schedule') ? setSettingsTab(null) : openSettings(lastTab.current))} title="設定:顯示與提示、執行與額度、語音服務、遠端與觀察、整合與後台" aria-label="設定"><Icon name="settings" />設定</button>
           <button className={`help ${topPop === 'help' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('help')} title="說明:頂部列與上限、額度、閒置休眠等規則" aria-label="說明"><Icon name="help" />說明</button>
         </nav>
       </header>
@@ -413,7 +417,7 @@ export function App() {
       {!flowApply && flowOpen && flows && fullAccess && flowsAvailable && (() => { const r = flows.find(x => x.id === flowOpen); return r ? <FlowDetail key={r.id} run={r} agents={list} onClose={() => setFlowOpen(null)} /> : null; })()}
       {showDash && <DashboardFull dispatches={dispatches} tasks={tasks} agents={list} caps={caps} usage={usage} data={dash} quotaStop={quotaStop} observed={observedList} onClose={() => setShowDash(false)} onSelect={setSelectedId} />}
       {boardAvailable && <BoardDrawer ctl={board} agents={list} onOpenAgent={openAgent} />}
-      {scheduleAvailable && sched.panel && <SchedulePanel key={JSON.stringify(sched.panel)} ctl={sched} agents={list} />}
+      {scheduleAvailable && sched.panel && <SchedulePanel key={JSON.stringify(sched.panel)} ctl={sched} agents={list} front={!topPop && (front === 'schedule' || !settingsTab)} />}
       {topPop === 'voice' && <VoiceQuick onClose={() => setTopPop(null)} onFull={() => openSettings('voice')} />}
       {topPop === 'remote' && <RemoteQuick onClose={() => setTopPop(null)} onFull={() => openSettings('remote')} />}
       {topPop === 'help' && <TopbarHelp onClose={() => setTopPop(null)} schedule={scheduleAvailable} companion={!!companion && !!window.nexus.setCompanionAllowed && !!window.nexus.setDesktopAssistant} maxActive={maxActive} quotaStop={quotaStop} quotaResume={quotaResume} idleSleep={idleSleep} />}
@@ -453,9 +457,8 @@ export function App() {
           schedPending={scheduleAvailable ? sched.pending : null} schedNext={nextSchedule ? `下一筆 ${scheduleTime(nextSchedule.at)}` : '沒有等待中的排程'}
           onPage={goPage} onSelect={setSelectedId} onSchedule={() => sched.open()} onVoice={() => setTopPop('voice')} onRemote={() => setTopPop('remote')} onSettings={() => openSettings(lastTab.current)} />}
         {page === 'echelon' && <Echelon agents={list} chiefId={chiefId} order={nodeOrder} meetings={meetings} avatarsOn={avatarsOn} onSelect={setSelectedId} onRoom={openRoom} onAdd={openAdd} onOld={() => setShowOld(true)} />}
-        {page === 'map' && <Board agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} selectedId={selectedId} avatars={avatarsOn} chiefId={chiefId} order={nodeOrder} canReorder={fullAccess} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onHover={setHover} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />}
+        {page === 'map' && <MapPage agents={call ? list.map(a => (a.id === call.agentId && a.state !== 'awaiting' && a.state !== 'error' ? { ...a, detail: `通話中(${call.deviceName})` } : a)) : list} tasks={tasks} usage={usage} selectedId={selectedId} avatarsOn={avatarsOn} chiefId={chiefId} order={nodeOrder} canReorder={fullAccess} links={links} meetings={meetings} roomId={room ? room.id : null} onRoom={openRoom} onSelect={setSelectedId} onEchelon={() => goPage('echelon')} onAddChief={() => { if (fullAccess) { setAdding(true); setAddingChief(true); } }} />}
         {boardAvailable && boardFull && <BoardFull ctl={board} agents={list} onClose={() => setBoardFull(false)} onOpenAgent={openAgent} />}
-        {page === 'map' && hover && agents[hover.id] && <HoverCard agent={agents[hover.id]} usage={usage[agents[hover.id].backend]} x={hover.x} y={hover.y} />}
         {selected && <Dialog key={selected.id} agent={selected} cap={caps.find(c => c.backend === selected.backend)} parentName={selected.parentId ? agents[selected.parentId]?.name ?? '' : ''} reviewTaskId={latestTask(selected.id)} onReview={setReviewId} onHistory={typeof window.nexus.gitHistory === 'function' ? () => setHistoryId(selected.id) : undefined} onClose={() => setSelectedId(null)} onOpen={setSelectedId} isChief={selected.id === chiefId} desktop={companion && companion.allowed && companion.nodeId === selected.id ? { active: companion.active } : null} call={call && call.agentId === selected.id ? call : null} />}
         {room && !selected && <MeetingDialog key={room.id} meeting={room} agents={agents} ended={roomEnded?.id === room.id} onClose={closeRoom} />}
         {reviewTask && <Review key={reviewTask.id} task={reviewTask} agents={list} onClose={() => setReviewId(null)} />}
@@ -523,117 +526,6 @@ function describe(e: NexusEvent): string {
     case 'subagent': return e.phase === 'start' ? `啟動子代理:${e.name}` : `子代理結束:${e.name}${e.failed ? '(失敗)' : ''}`;
     case 'error': return `錯誤:${e.message}`;
   }
-}
-
-/** PixiJS 主面板的 React 外殼。 */
-/** 存節點順序(白板 #180);存不進去(例如權限不足)時把畫面改回主行程的順序。 */
-function saveOrder(ids: string[], revert?: () => void): void {
-  void window.nexus.setNodeOrder(ids).catch(e => { console.error('節點順序存不進去', e); revert?.(); });
-}
-
-function Board({ agents, selectedId, avatars, chiefId, order, canReorder, links, meetings, roomId, onRoom, onSelect, onHover, onAddChief }: { agents: AgentInfo[]; selectedId: string | null; avatars: boolean; chiefId: string | null; order: string[]; canReorder: boolean; links: LinkInfo[]; meetings: MeetingView[]; roomId: string | null; onRoom: (meetingId: string) => void; onSelect: (id: string | null) => void; onHover: (h: { id: string; x: number; y: number } | null) => void; onAddChief: () => void }) {
-  const hoverRef = useRef(onHover);
-  hoverRef.current = onHover;
-  const addChiefRef = useRef(onAddChief);
-  addChiefRef.current = onAddChief;
-  const roomRef = useRef(onRoom);
-  roomRef.current = onRoom;
-  const latestRooms = useRef({ meetings, roomId });
-  latestRooms.current = { meetings, roomId };
-  const host = useRef<HTMLDivElement>(null);
-  const scene = useRef<BoardScene | null>(null);
-  const latest = useRef({ agents, selectedId, avatars, chiefId });
-  const latestOrder = useRef({ order, canReorder });
-  latestOrder.current = { order, canReorder };
-  const latestLinks = useRef(links);
-  latestLinks.current = links;
-  latest.current = { agents, selectedId, avatars, chiefId };
-  // 區塊排不下時「另外 N 個」的清單:點面板上的標記打開,列出被收起來的節點
-  const [more, setMore] = useState<BoardMore | null>(null);
-  const moreRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!more) return;
-    const close = () => scene.current?.closeMore();
-    // 點清單和面板以外的地方、或按 Esc 就關掉(面板上的點擊由面板自己處理)
-    const onDown = (e: PointerEvent) => { if (e.target instanceof Node && !moreRef.current?.contains(e.target) && !host.current?.contains(e.target)) close(); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-    document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('keydown', onKey, true);
-    return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey, true); };
-  }, [more !== null]);
-
-  useEffect(() => {
-    let dead = false;
-    const s = new BoardScene(id => { s.closeMore(); onSelect(id); }, h => hoverRef.current(h), () => addChiefRef.current(), setMore, id => roomRef.current(id), ids => saveOrder(ids, () => s.setOrder(latestOrder.current.order, true)));
-    void s.init(host.current!).then(() => {
-      if (dead) { s.destroy(); return; }
-      scene.current = s;
-      s.setOrder(latestOrder.current.order);
-      s.setReorder(latestOrder.current.canReorder);
-      s.setAvatars(latest.current.avatars);
-      s.setLinks(latestLinks.current);
-      s.setMeetings(latestRooms.current.meetings, latestRooms.current.roomId);
-      s.sync(latest.current.agents, latest.current.selectedId, latest.current.chiefId);
-    });
-    return () => { dead = true; scene.current?.destroy(); scene.current = null; };
-  }, [onSelect]);
-
-  useEffect(() => { scene.current?.sync(agents, selectedId, chiefId); }, [agents, selectedId, chiefId]);
-  useEffect(() => { scene.current?.setAvatars(avatars); }, [avatars]);
-  useEffect(() => { scene.current?.setOrder(order); }, [order]);
-  useEffect(() => { scene.current?.setReorder(canReorder); }, [canReorder]);
-  useEffect(() => { scene.current?.setLinks(links); }, [links]);
-  useEffect(() => { scene.current?.setMeetings(meetings, roomId); }, [meetings, roomId]);
-
-  // 「另外 N 個」清單裡的「移到最前面」(白板 #180)
-  const toFront = (id: string) => scene.current?.moveToFront(id);
-
-  // 清單放在標記的上方或下方(看哪邊空間大),不超出面板
-  const box = host.current?.parentElement;
-  const zoneName = more ? ZONE_TITLE[more.zone].split(' ')[0] : '';
-  const moreStyle = (() => {
-    if (!more || !box) return undefined;
-    const W = box.clientWidth, H = box.clientHeight, width = Math.min(232, W - 16);
-    const top = more.y - 34 * more.zoom, bottom = more.y + 64 * more.zoom;
-    const left = Math.max(8, Math.min(more.x - width / 2, W - width - 8));
-    return H - bottom >= top
-      ? { left, width, top: bottom + 4, maxHeight: Math.max(96, Math.min(360, H - bottom - 12)) }
-      : { left, width, bottom: `calc(100% - ${Math.round(top - 4)}px)`, maxHeight: Math.max(96, Math.min(360, top - 12)) };
-  })();
-  return (
-    <>
-      <div className="board" ref={host} />
-      {more && moreStyle && (
-        <div className="board-more" ref={moreRef} style={moreStyle} role="dialog" aria-label={`${zoneName}區塊的其他節點`}>
-          <div className="bm-head">
-            <b>{zoneName}</b><span>另外 {more.ids.length + more.rooms.length} 個</span>
-            <button className="ghost" aria-label="關閉清單" onClick={() => scene.current?.closeMore()}>×</button>
-          </div>
-          <div className="bm-list">
-            {more.rooms.map(id => meetings.find(m => m.id === id)).filter((m): m is MeetingView => !!m).map(m => (
-              <button key={m.id} className="bm-row bm-room" onClick={() => { scene.current?.closeMore(); onRoom(m.id); }} title={`旁聽會議「${m.topic}」`}>
-                <i />
-                <span className="bm-name">會議室 · {m.topic}</span>
-                <span className="bm-state">{m.round > 0 ? `第 ${m.round}/${m.rounds} 輪` : '開場'}</span>
-              </button>
-            ))}
-            {more.ids.map(id => agents.find(a => a.id === id)).filter((a): a is AgentInfo => !!a).map(a => (
-              <div key={a.id} className="bm-item">
-                <button className={`bm-row s-${a.state}`} onClick={() => { scene.current?.closeMore(); onSelect(a.id); }} title={`打開「${a.name}」的對話視窗`}>
-                  <i style={{ background: hex(backendColorNum(a.backend)) }} />
-                  <span className="bm-name">{a.parentId ? '↳ ' : ''}{a.name}</span>
-                  <span className="bm-state">{a.detail || STATE_LABEL[a.state]}</span>
-                </button>
-                {canReorder && !a.parentId && (
-                  <button className="ghost bm-front" onClick={() => toFront(a.id)} title={`把「${a.name}」移到最前面:在每個區塊都排在最前面,不會再被收進「另外 N 個」`} aria-label={`把「${a.name}」移到最前面`}>⤒</button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  );
 }
 
 function AddNode({ caps, agents, chief = false, onDone }: { caps: Capability[]; agents: AgentInfo[]; chief?: boolean; onDone: () => void }) {

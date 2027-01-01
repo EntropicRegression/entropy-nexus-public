@@ -14,19 +14,6 @@ export interface CustomBackendView { items: CustomBackend[]; palette: string[] }
 /** 統一的七種狀態;三家 CLI 的事件都由轉接器翻譯成這一組。 */
 export type AgentState = 'idle' | 'planning' | 'working' | 'awaiting' | 'error' | 'lost' | 'sleeping';
 
-/** 主面板的區塊。chief(總管)不對應任何狀態:被指定為總管的節點固定放在這裡。 */
-export type Zone = 'standby' | 'planning' | 'active' | 'auth' | 'fault' | 'chief';
-
-export const STATE_ZONE: Record<AgentState, Exclude<Zone, 'chief'>> = {
-  idle: 'standby',
-  sleeping: 'standby',
-  planning: 'planning',
-  working: 'active',
-  awaiting: 'auth',
-  error: 'fault',
-  lost: 'fault',
-};
-
 export const STATE_LABEL: Record<AgentState, string> = {
   idle: '待命',
   planning: '規劃中',

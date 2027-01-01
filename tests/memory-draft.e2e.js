@@ -62,6 +62,8 @@
     await wait(900);
     const canvas = document.querySelector('.board canvas').getBoundingClientRect();
     const pos = window.__nexusBoard.positions().find(p => p.id === a.id);
+    // 第一下選取、第二下打開對話
+    await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await until('對話視窗開啟', () => document.querySelector('.dlg-id b')?.textContent === '甲號', 8000);
     ok(!button(), '儲存過之後累積不夠,對話視窗沒有按鈕');

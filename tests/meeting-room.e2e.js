@@ -46,8 +46,8 @@
     ok(snap.agents.length === 6 && B().total() === 6, '會議室不是節點(agents 與面板的節點數不變)', `agents=${snap.agents.length} total=${B().total()}`);
     await until(() => B().settled(), 5000);
     const roomA = () => B().rooms().find(r => r.id === mA.id), roomB = () => B().rooms().find(r => r.id === mB.id);
-    const active = B().rect('active');
-    ok(B().rooms().every(r => r.visible && inside(active, r)), '會議室都在執行區裡', JSON.stringify({ active, rooms: B().rooms().map(r => ({ x: r.x, y: r.y })) }));
+    const area = { x: 0, y: 0, ...B().size() };
+    ok(B().rooms().every(r => r.visible && inside(area, r)), '會議室都在地圖上', JSON.stringify({ area, rooms: B().rooms().map(r => ({ x: r.x, y: r.y })) }));
     ok(!B().positions().some(p => p.id === mA.id || p.id === mB.id), '會議室不在節點清單裡');
     await until(() => roomA().avatarOf === 'RoomHost', 5000);
     ok(roomA().avatarOf === 'RoomHost', '第一間會議室的頭像是主持人 Host 的頭像', roomA().avatarOf);

@@ -1,6 +1,6 @@
 /**
- * 主面板節點的排列順序(白板 #180):使用者在待命區拖動調換順序,存成一份最上層節點的 id 清單(設定 nodeOrder)。
- * 這份順序套用到所有區塊;清單裡沒有的節點(新加入的)依建立時間接在後面,子代理緊跟在呼叫它的節點後面。
+ * 主面板節點的排列順序(白板 #180):使用者在編隊頁拖動調換順序,存成一份最上層節點的 id 清單(設定 nodeOrder)。
+ * 編隊與地圖的自動排列都照它;清單裡沒有的節點(新加入的)依建立時間接在後面,子代理緊跟在呼叫它的節點後面。
  */
 
 /** 排序需要的節點欄位。 */
@@ -67,21 +67,6 @@ export function moveRelative(ids: readonly string[], id: string, ref: string, wh
 
 /** 把 id 移到最前面。 */
 export const moveToFront = (ids: readonly string[], id: string): string[] => (ids.includes(id) ? [id, ...ids.filter(x => x !== id)] : [...ids]);
-
-/**
- * 拖動放開時算出新的順序。zoneList 是拖動預覽中那個區塊的節點(含子代理,已經把被拖的節點放在新位置)。
- * 被拖的節點放到它後面第一個最上層節點的前面;後面沒有就放到它前面最後一個最上層節點的後面;區塊裡只有它自己時不變。
- */
-export function dropOrder(all: readonly string[], zoneList: readonly OrderAgent[], id: string): string[] {
-  const at = zoneList.findIndex(a => a.id === id);
-  if (at < 0) return [...all];
-  const top = (a: OrderAgent) => a.id !== id && all.includes(a.id);
-  const next = zoneList.slice(at + 1).find(top);
-  if (next) return moveRelative(all, id, next.id, 'before');
-  const prev = [...zoneList.slice(0, at)].reverse().find(top);
-  if (prev) return moveRelative(all, id, prev.id, 'after');
-  return [...all];
-}
 
 /** 兩份順序是否相同。 */
 export const sameOrder = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
