@@ -688,6 +688,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     core.callDeviceName = id => remoteDeviceName(id);
     // 通話掛斷後:通話期間累積的白板通知合併補送
     core.onCallReleased = () => chiefNotifier?.tick();
+    core.onStartupRelease = () => chiefNotifier?.tick();
     // 通話回覆的角色語音:用主控台的本機語音合成與總管角色的參考錄音;不能用時手機改用系統語音
     // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路;
     // NEXUS_FAKE_TTS_MS 是每個字元的合成耗時(毫秒),模擬本機合成的速度(實測英文約每字 0.3 秒 ≈ 每字元 50 毫秒)
@@ -782,7 +783,12 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       task: id => c.taskById(id),
       queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
-      changed: (prev, next) => { chiefNotifier?.onChange(prev, next); desktopStatusWriter?.request(); },
+      changed: (prev, next) => {
+        chiefNotifier?.onChange(prev, next);
+        desktopStatusWriter?.request();
+        // 使用者動了白板就算開始工作(啟動時的核對在自動喚醒之前,逾時檢查不是使用者,都不算)
+        if (next.log[next.log.length - 1]?.actor.kind === 'user') c.noteUserWork();
+      },
       // 派給休眠節點時自動喚醒(白板 #128):使用者派的一律喚醒;總管(或節點)派的才看「總管可以喚醒/休眠節點」這個設定
       autoWake: (agentId, actor) => c.autoWakeForBoard(agentId, { byChief: actor.kind !== 'user', chiefPower: s.getSetting('board:chiefPower') !== '0' }),
       // 回合結束後太久沒回報(白板 #178):使用者管理的專案發系統通知(boardNotify 在下面定義,呼叫時已經有了)
@@ -830,7 +836,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       settingsOf: id => bsvc.settingsOf(id),
       // 總管在通話中:白板通知送進這通電話(總管接著處理、回覆念給手機),不等掛斷(白板 #96)
       enqueue: (agentId, text) => (c.calls.followUp(agentId, text) ? 'call' : c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' })),
-      held: agentId => !!c.calls.heldBy(agentId) && !c.calls.followUpOpen(agentId),
+      held: agentId => c.heldAfterStartup(agentId) || (!!c.calls.heldBy(agentId) && !c.calls.followUpOpen(agentId)),
       notifyUser: boardNotify,
       // 白板 #42:精簡通知(純進度不叫醒總管、重複不列、待驗收/卡住快路徑),預設開
       quiet: () => s.getSetting('board:notifyQuiet') !== '0',

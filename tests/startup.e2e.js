@@ -24,6 +24,12 @@
       await window.nexus.sleep(asleep.id);
       await window.nexus.sleep(adj.id);
       localStorage.setItem('nexus.adjutant', adj.id);
+      await window.nexus.setChief(adj.id);
+      const worker = await mk('Worker', 'a');
+      await until('承辦節點待命', async () => (await byName('Worker')).state === 'idle');
+      const pid = (await window.nexus.boardState()).projects.find(p => p.members.some(m => m.id === worker.id)).id;
+      await window.nexus.boardCreate({ projectId: pid, title: '關閉時還在做', body: '〔測試執行:90000〕', assigneeId: worker.id });
+      await until('項目進行中', async () => (await window.nexus.boardState()).items.some(i => i.status === 'doing'));
       void window.nexus.send(queued.id, '請提問');
       await until('節點在等回答', async () => (await byName('Queued')).state === 'awaiting');
       await window.nexus.enqueue(queued.id, '重開後才要做的事');
@@ -40,6 +46,16 @@
       const snapEvents = (await snap()).events;
       ok(snapEvents.some(e => e.agentId === gone.id && /找不到工作目錄/.test(e.text ?? '')), '略過的原因寫在對話裡');
       ok(q.queued.length === 1 && q.queuePaused === '主控台重新開啟', '佇列先暫停,不自動送出', JSON.stringify([q.queued.length, q.queuePaused]));
+      // 關閉時進行中的項目被標成卡住,總管的通知要等使用者開始工作才送
+      const told = async () => (await snap()).events.some(e => e.agentId === q.adj && /白板更新通知/.test(e.text ?? ''));
+      q.adj = (await byName('Adjutant')).id;
+      ok((await window.nexus.boardState()).items.some(i => i.status === 'stuck'), '關閉時進行中的項目標成卡住');
+      await wait(5000);
+      ok(!(await told()) && (await byName('Adjutant')).state === 'idle', '自動喚醒的總管不會自己開工');
+      void window.nexus.send((await byName('Open')).id, '程式碼');
+      await until('使用者開始工作後通知總管', told);
+      ok(true, '使用者開始工作後才補送白板通知');
+      await until('總管與節點停下來', async () => { const s = await states(); return s.Open === 'idle' && s.Adjutant === 'idle'; }, 40000);
       await window.nexus.sleep((await byName('Open')).id);
     } else if (run === 3) {
       await until('資料夾回來的節點接回', async () => { const s = await states(); return s.Gone === 'idle' && s.Queued === 'idle' && s.Adjutant === 'idle'; });

@@ -181,6 +181,13 @@ export class Core {
   /** 已經寫進設定的「還開著的節點」,內容相同就不重寫。 */
   private openSaved: string | null = null;
   private startupDone = false;
+  /** 啟動時自動喚醒、使用者還沒開始工作的節點:主控台累積的通知先不送給它們(見 heldAfterStartup)。 */
+  private quietWoken = new Set<string>();
+  private startupReleased = false;
+  /** 使用者開始工作後呼叫:累積的白板通知可以補送了。 */
+  onStartupRelease: (() => void) | null = null;
+  /** 啟動時在背景進行的自訂後台探測。 */
+  private customProbe: Promise<unknown> = Promise.resolve();
   private closing = false;
   /** 只給測試:主行程在測試模式才設,覆蓋門檻(毫秒),並讓看門狗每秒檢查。 */
   private idleSleepTestMs = 0;
@@ -339,14 +346,16 @@ export class Core {
       if (this.customIds.has(adapter.backend)) continue;
       this.capabilities.set(adapter.backend, this.withInfo(await adapter.probe()));
     }
-    if (this.customIds.size) void this.reprobe([...this.customIds]).catch(e => console.error('探測自訂後台失敗', e));
+    if (this.customIds.size) this.customProbe = this.reprobe([...this.customIds]).catch(e => console.error('探測自訂後台失敗', e));
     // 重開後行程都不在了:先還原成休眠;上次還開著的記下來,畫面載入後由 startupWake 接回
     const loaded = this.store.loadAgents();
     this.openSaved = this.store.getSetting('openNodes') ?? null;
     this.toRestore = new Set(lastOpen(this.openSaved, loaded));
+    const now = Date.now();
     for (const a of loaded) {
       a.state = 'sleeping';
-      a.stateSince = Date.now();
+      // 上次還開著的算比較近期:沒指定秘書官也沒有總管時,才不會選到使用者原本就收起來的節點
+      a.stateSince = this.toRestore.has(a.id) ? now : now - 1;
       a.detail = '';
       a.simulated = this.isSimulated(a.backend);
       // 假資料時期留下的 session 不能拿去續接真正的 CLI
@@ -1471,6 +1480,7 @@ export class Core {
       throw new Error(this.fixing.has(id) ? '這個節點正在修復,請稍候再送。' : '這個節點正在轉移工作區,請稍候再送。');
     }
     if (!agent || !session) { if (fromQueue && agent) this.requeue(agent, fromQueue); return; }
+    if (origin !== 'autopilot') this.releaseStartup();
     // 通話預約:總管被手機通話預約時,不是那通電話送的一律不進這個 session(放在插話判斷之前,通話的回合不能被插話)
     const held = this.calls.heldBy(id);
     if (held && from?.call?.callId !== held) {
@@ -1833,6 +1843,7 @@ ${text}
     // 使用者自己按了「繼續」:不再等額度恢復後自動繼續
     if (agent?.quotaHold) this.quotaResume.drop(id);
     if (!agent?.queuePaused) return;
+    this.releaseStartup();
     agent.queuePaused = null;
     this.saveQueue(agent);
     this.schedulePump();
@@ -2026,6 +2037,8 @@ ${text}
     if (!this.agents.has(id) || this.agents.get(id)?.parentId) return;
     this.dropSubsOf(id);
     this.leaveTerminal(id);
+    // 之後使用者自己喚醒就照平常通知
+    this.quietWoken.delete(id);
     await this.stopSession(id);
     this.onAdapterEvent(id, { type: 'state', state: 'sleeping', detail: '' });
   }
@@ -2209,19 +2222,39 @@ ${text}
   async startupWake(adjutantId: string | null): Promise<void> {
     if (this.startupDone) return;
     this.startupDone = true;
-    const plan = startupPlan([...this.agents.values()], this.toRestore, adjutantId, this.startup);
+    const order = startupPlan([...this.agents.values()], this.toRestore, adjutantId, this.startup);
+    // 自訂後台要等探測完才知道能不能用(每家最多 15 秒),排在最後,不拖慢其他節點
+    const isCustom = (id: string) => this.customIds.has(this.agents.get(id)?.backend ?? '');
+    const plan = [...order.filter(id => !isCustom(id)), ...order.filter(isCustom)];
     if (!this.startup.team) { this.toRestore.clear(); this.saveOpen(); }
     for (const [i, id] of plan.entries()) {
       if (i) await new Promise(r => setTimeout(r, STARTUP_GAP_MS));
+      if (isCustom(id)) await this.customProbe;
       if (this.closing) return;
       const agent = this.agents.get(id);
       // 等待期間使用者可能已經自己喚醒、收回或刪除
       if (!agent || isOpen(agent) || this.wakeBlocker(id) || (id !== adjutantId && !this.toRestore.has(id))) continue;
-      const why = !existsSync(agent.cwd) ? '找不到工作目錄' : this.capabilities.get(agent.backend)?.available === false ? `${backendLabel(agent.backend)} 目前無法使用` : null;
+      const why = !existsSync(agent.cwd) ? '找不到工作目錄' : !this.adapters[agent.backend] ? `找不到後台「${backendLabel(agent.backend)}」` : this.capabilities.get(agent.backend)?.available === false ? `${backendLabel(agent.backend)} 目前無法使用` : null;
       if (why) { this.note(id, `打開主控台時沒有自動喚醒:${why}。處理好之後可以手動喚醒。`); continue; }
       if (this.pauseQueue(agent, '主控台重新開啟')) this.note(id, `主控台重新開啟,佇列先暫停(還有 ${agent.queued.length} 筆)。按佇列的「繼續」後才會送出。`);
+      if (!this.startupReleased) this.quietWoken.add(id);
       await this.wake(id).catch(e => console.error('自動喚醒節點失敗', e));
     }
+  }
+
+  /** 這個節點是啟動時自動喚醒的,而使用者還沒開始工作:白板通知先留著,不讓它自己跑回合、用掉額度。 */
+  heldAfterStartup(id: string): boolean { return this.quietWoken.has(id); }
+
+  /** 使用者動了白板;自動喚醒之前的變化是啟動時的核對,不算。 */
+  noteUserWork(): void { if (this.startupDone) this.releaseStartup(); }
+
+  /** 使用者開始工作了(任何節點收到指令、按佇列的「繼續」、動了白板):恢復平常的通知。 */
+  releaseStartup(): void {
+    if (this.startupReleased) return;
+    this.startupReleased = true;
+    if (!this.quietWoken.size) return;
+    this.quietWoken.clear();
+    setTimeout(() => { if (!this.closing) this.onStartupRelease?.(); }, 0);
   }
 
   /** 只給測試:用毫秒覆蓋閒置門檻(主行程只在測試模式呼叫),看門狗改成每秒檢查。 */
@@ -2256,6 +2289,8 @@ ${text}
     const adapter = this.adapters[agent.backend];
     if (!adapter) {
       this.onAdapterEvent(agent.id, { type: 'error', message: `找不到後台「${backendLabel(agent.backend)}」(可能已經從設定移除),無法啟動這個節點。` });
+      // 沒有 session 也就不會再有狀態事件,不能停在「續接中」
+      this.onAdapterEvent(agent.id, { type: 'state', state: 'error', detail: '找不到後台' });
       return;
     }
     const session = adapter.start(
