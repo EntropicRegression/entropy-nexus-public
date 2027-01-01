@@ -33,7 +33,9 @@ const ADJUTANT_KEY = 'nexus.adjutant';
 export const loadAdjutant = (): string => localStorage.getItem(ADJUTANT_KEY) ?? '';
 export const saveAdjutant = (id: string): void => { if (id) localStorage.setItem(ADJUTANT_KEY, id); else localStorage.removeItem(ADJUTANT_KEY); };
 
-let fallbackId = '';
+// 沒有指定也沒有總管時選到的節點;記下來,重開後還是同一個
+const FALLBACK_KEY = 'nexus.adjutantAuto';
+let fallbackId = localStorage.getItem(FALLBACK_KEY) ?? '';
 /**
  * 秘書官是哪個節點:使用者指定的 → 總管 → 最近活動的節點。
  * 最近活動的節點選定後就固定,直到它從面板移除(不自動輪換)。
@@ -43,6 +45,7 @@ export function adjutantOf(tops: AgentInfo[], picked: string, chiefId: string | 
   const fixed = find(picked) ?? find(chiefId) ?? find(fallbackId);
   if (fixed) return fixed;
   const recent = [...tops].sort((a, b) => Number(a.state === 'sleeping') - Number(b.state === 'sleeping') || (b.stateSince ?? b.createdAt) - (a.stateSince ?? a.createdAt))[0] ?? null;
-  fallbackId = recent?.id ?? '';
+  // 節點還沒載入時不要蓋掉上次選的
+  if (recent) { fallbackId = recent.id; localStorage.setItem(FALLBACK_KEY, recent.id); }
   return recent;
 }

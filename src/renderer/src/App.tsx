@@ -12,7 +12,7 @@ import { Base } from './Base';
 import { warningText } from '../../shared/dashboard';
 import { compactWindows, Dashboard, DashboardFull, leftPct, usedLevel, useWarnings, winTitle } from './Dashboard';
 import { Echelon } from './Echelon';
-import { needsYou, useClock, type Page } from './pages';
+import { adjutantOf, loadAdjutant, needsYou, useClock, type Page } from './pages';
 import { VoiceQuick } from './Voice';
 import { OldSessions } from './OldSessions';
 import { PersonaEditor } from './PersonaEditor';
@@ -98,6 +98,7 @@ export function App() {
   const [quotaStop, setQuotaStop] = useState(0);
   const [quotaResume, setQuotaResume] = useState(false);
   const [idleSleep, setIdleSleep] = useState({ on: false, minutes: 60 });
+  const [startup, setStartup] = useState({ team: true, adjutant: true });
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [usage, setUsage] = useState<Partial<Record<Backend, BackendUsage>>>({});
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -190,6 +191,8 @@ export function App() {
       setQuotaStop(s.quotaStop);
       setQuotaResume(!!s.quotaResume);
       if (s.idleSleep) setIdleSleep(s.idleSleep);
+      if (s.startup) setStartup(s.startup);
+      void window.nexus.startupWake?.(adjutantOf(s.agents.filter(a => !a.parentId), loadAdjutant(), s.chiefId ?? null)?.id ?? null);
       setChiefId(s.chiefId ?? null);
       setCompanion(s.companion ?? null);
       setNodeOrder(s.nodeOrder ?? []);
@@ -226,6 +229,7 @@ export function App() {
       if (u.quotaStop !== undefined) setQuotaStop(u.quotaStop);
       if (u.quotaResume !== undefined) setQuotaResume(u.quotaResume);
       if (u.idleSleep) setIdleSleep(u.idleSleep);
+      if (u.startup) setStartup(u.startup);
       if (u.task) { const t = u.task; setTasks(prev => (prev.some(x => x.id === t.id) ? prev.map(x => (x.id === t.id ? t : x)) : [...prev, t])); }
       if (u.tasks) setTasks(u.tasks);
       if (u.usage) { const x = u.usage; setUsage(prev => ({ ...prev, [x.backend]: x })); }
@@ -432,7 +436,7 @@ export function App() {
           logOn={logOn} onLog={toggleLog}
           muted={muted} onMuted={() => { setMuted(!muted); setMutedState(!muted); }}
           onKeys={() => { setSettingsTab(null); setShowKeys(v => !v); }}
-          maxActive={maxActive} quotaStop={quotaStop} quotaResume={quotaResume} idleSleep={idleSleep}
+          maxActive={maxActive} quotaStop={quotaStop} quotaResume={quotaResume} idleSleep={idleSleep} startup={startup}
           sched={scheduleAvailable ? sched : null} simulated={caps.some(c => c.simulated)} autopilot={autopilot}
           companion={companion} agents={list} chiefId={chiefId}
           cliAvailable={cliAvailable} onCli={() => { setSettingsTab(null); setCliOpen(true); }} />

@@ -370,6 +370,8 @@ export interface Snapshot {
   maxActive: number;
   /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
   idleSleep: { on: boolean; minutes: number };
+  /** 打開主控台時自動喚醒:team 是上次關閉時還開著的節點,adjutant 是秘書官(預設都開)。 */
+  startup: { team: boolean; adjutant: boolean };
   /** 某後台的額度用到這個百分比就不再送出新指令;0 表示不限制。 */
   quotaStop: number;
   /** 額度恢復後自動繼續(白板 #218,預設關閉)。 */
@@ -506,6 +508,7 @@ export interface Update {
   autopilot?: boolean;
   maxActive?: number;
   idleSleep?: { on: boolean; minutes: number };
+  startup?: { team: boolean; adjutant: boolean };
   quotaStop?: number;
   quotaResume?: boolean;
   /** 排程喚醒的清單或設定改了(白板 #179;只推給桌面畫面)。 */
@@ -960,6 +963,10 @@ export interface NexusApi {
   setMaxActive(n: number): Promise<void>;
   /** 閒置自動休眠的開關與門檻(分鐘,至少 60,會被夾進範圍)。 */
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
+  /** 打開主控台時自動喚醒的開關;只傳其中一項時另一項不變。 */
+  setStartup(patch: { team?: boolean; adjutant?: boolean }): Promise<void>;
+  /** 桌面畫面載入後呼叫:喚醒秘書官與上次還開著的節點(每次啟動只做一次;瀏覽器版沒有)。 */
+  startupWake?(adjutantId: string | null): Promise<void>;
   /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
   setQuotaResume(on: boolean): Promise<void>;
   /** 桌面助手(只有桌面畫面能用):指定節點(null 表示解除;不能是總管)、允許桌面角色連線。 */

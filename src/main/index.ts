@@ -296,6 +296,8 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
   return {
     // 排程喚醒(白板 #179):只給主控台那台電腦的桌面畫面(遠端的方法表不給)
     ...(source === 'desktop' ? {
+      // 測試模式預設不自動喚醒(多數驗收重開後要從休眠開始),由 NEXUS_TEST_STARTUP=1 打開
+      startupWake: (id: unknown) => (testMode && process.env.NEXUS_TEST_STARTUP !== '1' ? undefined : c.startupWake(typeof id === 'string' && id ? id : null)),
     scheduleState: () => ({ schedules: sched().list(), nodesAllowed: store?.getSetting('schedule:nodes') !== '0' }),
     scheduleCreate: (input: { agentId?: unknown; at?: unknown; prompt?: unknown; itemId?: unknown }) => sched().create({ agentId: String(input?.agentId ?? ''), at: Number(input?.at), prompt: String(input?.prompt ?? ''), ...(typeof input?.itemId === 'string' && input.itemId ? { itemId: input.itemId } : {}), by: userActor }),
     scheduleUpdate: (id: string, patch: { at?: unknown; prompt?: unknown }) => sched().update(String(id ?? ''), { ...(patch?.at !== undefined ? { at: Number(patch.at) } : {}), ...(typeof patch?.prompt === 'string' ? { prompt: patch.prompt } : {}) }, userActor),
@@ -384,6 +386,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     openPr: (id: string) => c.openPullRequest(id),
     quotaStop: (n: number) => c.setQuotaStop(n),
     quotaResume: (on: boolean) => c.setQuotaResume(on === true),
+    startup: (patch: { team?: boolean; adjutant?: boolean }) => c.setStartup(patch ?? {}),
     nodeOrder: (ids: unknown) => c.setNodeOrder(ids),
     setDailyBudget: (backend: Backend, percent: number | null) => c.setDailyBudget(backend, percent),
     remoteStatus: () => remoteStatus(),

@@ -41,7 +41,7 @@ export interface SettingsProps {
   muted: boolean; onMuted: () => void;
   onKeys: () => void;
   // 執行與額度
-  maxActive: number; quotaStop: number; quotaResume: boolean; idleSleep: { on: boolean; minutes: number };
+  maxActive: number; quotaStop: number; quotaResume: boolean; idleSleep: { on: boolean; minutes: number }; startup: { team: boolean; adjutant: boolean };
   sched: ScheduleCtl | null; simulated: boolean; autopilot: boolean;
   // 整合與後台
   companion: CompanionView | null; agents: AgentInfo[]; chiefId: string | null;
@@ -145,6 +145,20 @@ export function SettingsDrawer(p: SettingsProps) {
               <input type="number" className="idle-sleep-min" min={60} step={10} value={idleDraft ?? p.idleSleep.minutes} disabled={!p.idleSleep.on} onChange={e => setIdleDraft(e.target.value)} onBlur={e => commitIdleDraft(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { e.stopPropagation(); setIdleDraft(null); } }} />分
             </label>
             <Help title="閒置休眠">待命超過門檻(分鐘,至少 60)的節點自動休眠,省下常駐的行程。總管、通話或開會中、有排隊指令、等授權、有進行中的節點互相呼叫、終端機模式、被鎖定休眠的節點不會;白板派工會自動喚醒休眠的節點。預設關閉。</Help>
+          </div>
+          <div className="set-row">
+            <label className="limit startup-team" title="打開主控台時,自動喚醒上次關閉時還開著的節點。預設開啟。">
+              <input type="checkbox" className="startup-team-on" checked={p.startup.team} onChange={e => void window.nexus.setStartup({ team: e.target.checked })} />
+              <span>啟動時接回編隊</span>
+            </label>
+            <Help title="啟動時接回編隊">打開主控台時,上次關閉時還在編隊裡的節點自動喚醒並接回原本的對話。只喚醒,不送出指令;佇列裡還有指令的節點會先暫停佇列,按「繼續」才送出。預設開啟。</Help>
+          </div>
+          <div className="set-row">
+            <label className="limit startup-adjutant" title="打開主控台時,直接喚醒基地的秘書官。預設開啟。">
+              <input type="checkbox" className="startup-adjutant-on" checked={p.startup.adjutant} onChange={e => void window.nexus.setStartup({ adjutant: e.target.checked })} />
+              <span>啟動時喚醒秘書官</span>
+            </label>
+            <Help title="啟動時喚醒秘書官">打開主控台時直接喚醒基地首頁的秘書官,上次關閉時在休眠也一樣;鎖定休眠的節點不會。預設開啟。</Help>
           </div>
           {p.sched && (
             <div className="set-row">

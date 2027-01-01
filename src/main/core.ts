@@ -32,6 +32,7 @@ import { parseChiefTerms, updateChiefTerms, type ChiefTerm } from './chief-tenur
 import { addTaskCost, excludeSuspectSpend, suspectCumulative } from '../shared/spend-suspect';
 import { chiefStatsSection, computeNodeStats, isWorkTask, rosterDiff, strengthsLine, type RosterEntry, type StatsNode } from '../shared/node-stats';
 import { clampIdleMinutes, IDLE_SLEEP_DEFAULT, linkBlocker, shouldAutoSleep } from '../shared/idle-sleep';
+import { isOpen, lastOpen, startupPlan, type StartupSettings } from '../shared/startup';
 import { normalizeAgyAllow } from '../shared/agy-allow';
 import { caseNumber, chiefSummaryPrompt, decideSummarizer, extractSection, SELF_SUMMARY_PROMPT, splitReview, writeArchive, type SummarySource } from './memory-archive';
 import { addFrontMatterField, nodeProfilePath, profileNodeId } from './memory-write';
@@ -72,6 +73,8 @@ export interface BoardHooks {
   canResume?(itemId: string, taskId: string): boolean;
 }
 
+/** 打開主控台自動喚醒節點時,兩個節點之間的間隔。 */
+const STARTUP_GAP_MS = 400;
 /** 執行中超過這段時間沒有任何事件就標成失聯;NEXUS_STALL_MS 可在測試時縮短。 */
 const STALL_MS = Number(process.env.NEXUS_STALL_MS) || 10 * 60 * 1000;
 const BUSY = new Set(['planning', 'working', 'awaiting']);
@@ -171,6 +174,14 @@ export class Core {
   private maxActive = 4;
   /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
   private idleSleep = { on: false, minutes: IDLE_SLEEP_DEFAULT };
+  /** 打開主控台時自動喚醒(預設都開)。 */
+  private startup: StartupSettings = { team: true, adjutant: true };
+  /** 上次關閉時還開著、這次還沒接回的節點;狀態一有變化就移出。 */
+  private toRestore = new Set<string>();
+  /** 已經寫進設定的「還開著的節點」,內容相同就不重寫。 */
+  private openSaved: string | null = null;
+  private startupDone = false;
+  private closing = false;
   /** 只給測試:主行程在測試模式才設,覆蓋門檻(毫秒),並讓看門狗每秒檢查。 */
   private idleSleepTestMs = 0;
   /** 正在自動休眠的節點(sleep 是非同步的,期間狀態還是待命,避免下一次檢查重複處理)。 */
@@ -329,8 +340,11 @@ export class Core {
       this.capabilities.set(adapter.backend, this.withInfo(await adapter.probe()));
     }
     if (this.customIds.size) void this.reprobe([...this.customIds]).catch(e => console.error('探測自訂後台失敗', e));
-    // 重開後行程都不在了:還原成休眠,由使用者喚醒續接
-    for (const a of this.store.loadAgents()) {
+    // 重開後行程都不在了:先還原成休眠;上次還開著的記下來,畫面載入後由 startupWake 接回
+    const loaded = this.store.loadAgents();
+    this.openSaved = this.store.getSetting('openNodes') ?? null;
+    this.toRestore = new Set(lastOpen(this.openSaved, loaded));
+    for (const a of loaded) {
       a.state = 'sleeping';
       a.stateSince = Date.now();
       a.detail = '';
@@ -405,6 +419,8 @@ export class Core {
     const saved = Number(this.store.getSetting('maxActive'));
     if (Number.isInteger(saved) && saved >= 1) this.maxActive = saved;
     this.idleSleep = { on: this.store.getSetting('idleSleepOn') === '1', minutes: clampIdleMinutes(this.store.getSetting('idleSleepMinutes') ?? IDLE_SLEEP_DEFAULT) };
+    this.startup = { team: this.store.getSetting('startupTeam') !== '0', adjutant: this.store.getSetting('startupAdjutant') !== '0' };
+    this.saveOpen();
     try {
       const budgets = JSON.parse(this.store.getSetting('dailyBudget') ?? '{}') as Record<string, unknown>;
       for (const backend of Object.keys(this.adapters) as Backend[]) { const v = normalizeBudget(budgets?.[backend]); if (v !== null) this.budgets.set(backend, v); }
@@ -436,6 +452,7 @@ export class Core {
       autopilot: this.autopilot,
       maxActive: this.maxActive,
       idleSleep: this.idleSleep,
+      startup: this.startup,
       quotaStop: this.quotaStop,
       quotaResume: this.quotaResumeOn,
       nodeOrder: this.liveOrder(),
@@ -1430,6 +1447,7 @@ export class Core {
     this.store.markRemoved(id);
     this.store.closeSegment(id, '封存');
     this.agents.delete(id);
+    this.saveOpen();
     try { this.board?.agentRemoved(id); } catch (e) { console.error('白板更新失敗', e); }
     if (this.chiefId === id) { this.chiefId = null; this.store.setSetting('chief', ''); this.recordChief(); this.broadcast({ chiefId: null }); }
     if (this.desktopId === id) { this.desktopId = null; this.store.setSetting('desktopAssistant', ''); this.configureCompanion(); }
@@ -2083,6 +2101,7 @@ ${text}
         () => { void this.closeTerminal(id); });
     } catch (err) {
       agent.terminal = false;
+      this.saveOpen();
       this.broadcast({ agent: { ...agent } });
       throw new Error(`無法啟動終端機:${(err as Error).message}`);
     }
@@ -2099,7 +2118,7 @@ ${text}
   private leaveTerminal(id: string): void {
     const agent = this.agents.get(id);
     if (hasTerminal(id)) closeTerminal(id);
-    if (agent?.terminal) { agent.terminal = false; this.broadcast({ agent: { ...agent } }); }
+    if (agent?.terminal) { agent.terminal = false; this.saveOpen(); this.broadcast({ agent: { ...agent } }); }
   }
 
   termAttach(id: string): string { return terminalBuffer(id); }
@@ -2166,6 +2185,45 @@ ${text}
     this.broadcast({ idleSleep: next });
   }
 
+  setStartup(patch: Partial<StartupSettings>): void {
+    const next = { team: typeof patch.team === 'boolean' ? patch.team : this.startup.team, adjutant: typeof patch.adjutant === 'boolean' ? patch.adjutant : this.startup.adjutant };
+    this.startup = next;
+    this.store.setSetting('startupTeam', next.team ? '1' : '0');
+    this.store.setSetting('startupAdjutant', next.adjutant ? '1' : '0');
+    this.broadcast({ startup: next });
+  }
+
+  /** 記下目前還開著的節點(含還沒接回的)。隨時更新,主控台異常結束時也留得住;關閉過程中停下的不算。 */
+  private saveOpen(): void {
+    if (this.closing) return;
+    const json = JSON.stringify([...this.agents.values()].filter(a => isOpen(a) || this.toRestore.has(a.id)).map(a => a.id));
+    if (json === this.openSaved) return;
+    this.openSaved = json;
+    this.store.setSetting('openNodes', json);
+  }
+
+  /**
+   * 桌面畫面載入後呼叫一次(重新整理不會再做):喚醒秘書官與上次關閉時還開著的節點。秘書官由畫面決定,所以從那裡傳進來。
+   * 只接回對話,不送任何指令:佇列裡還有指令的先暫停,由使用者按「繼續」。一個一個隔開啟動,避免同時開太多行程。
+   */
+  async startupWake(adjutantId: string | null): Promise<void> {
+    if (this.startupDone) return;
+    this.startupDone = true;
+    const plan = startupPlan([...this.agents.values()], this.toRestore, adjutantId, this.startup);
+    if (!this.startup.team) { this.toRestore.clear(); this.saveOpen(); }
+    for (const [i, id] of plan.entries()) {
+      if (i) await new Promise(r => setTimeout(r, STARTUP_GAP_MS));
+      if (this.closing) return;
+      const agent = this.agents.get(id);
+      // 等待期間使用者可能已經自己喚醒、收回或刪除
+      if (!agent || isOpen(agent) || this.wakeBlocker(id) || (id !== adjutantId && !this.toRestore.has(id))) continue;
+      const why = !existsSync(agent.cwd) ? '找不到工作目錄' : this.capabilities.get(agent.backend)?.available === false ? `${backendLabel(agent.backend)} 目前無法使用` : null;
+      if (why) { this.note(id, `打開主控台時沒有自動喚醒:${why}。處理好之後可以手動喚醒。`); continue; }
+      if (this.pauseQueue(agent, '主控台重新開啟')) this.note(id, `主控台重新開啟,佇列先暫停(還有 ${agent.queued.length} 筆)。按佇列的「繼續」後才會送出。`);
+      await this.wake(id).catch(e => console.error('自動喚醒節點失敗', e));
+    }
+  }
+
   /** 只給測試:用毫秒覆蓋閒置門檻(主行程只在測試模式呼叫),看門狗改成每秒檢查。 */
   setIdleSleepTestMs(ms: number): void {
     if (!(ms > 0)) return;
@@ -2180,6 +2238,7 @@ ${text}
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     if (this.autopilotTimer) clearInterval(this.autopilotTimer);
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     if (this.dayTimer) clearInterval(this.dayTimer);
@@ -2245,7 +2304,7 @@ ${text}
         agent.state = e.state;
         agent.detail = e.detail ?? '';
         // 要在 trackTask 清掉中斷標記之前判斷
-        if (!agent.parentId) this.queueOnState(agent, e.state);
+        if (!agent.parentId) { this.toRestore.delete(agentId); this.saveOpen(); this.queueOnState(agent, e.state); }
         break;
       case 'approval_request':
         agent.pendingApproval = { requestId: e.requestId, tool: e.tool, summary: e.summary, detail: e.detail ?? '', canAllowSession: e.canAllowSession ?? false };
