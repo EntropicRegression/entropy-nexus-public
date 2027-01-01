@@ -1,3 +1,4 @@
+import { uiSound } from './sound';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { backendLabel, STATE_LABEL, type AgentInfo, type MeetingView } from '../../shared/types';
 import { moveRelative, topOrder } from '../../shared/node-order';
@@ -100,7 +101,7 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
   const startDrag = (id: string | null) => { dragState.current = agents.find(a => a.id === id)?.state ?? ''; setDragId(id); };
   // 只有「全部」時能調整順序:篩選後看不到其他卡片,放下的位置會和看到的不同
   const canSort = fullAccess && filter === 'all';
-  const wake = (id: string) => void window.nexus.wake(id).catch(fail('編入編隊失敗'));
+  const wake = (id: string) => void window.nexus.wake(id).then(() => uiSound('deploy')).catch(fail('編入編隊失敗'));
   const rest = (id: string) => void window.nexus.sleep(id).catch(fail('收進編組庫失敗'));
   const place = (id: string, ref: string, side: 'before' | 'after') => {
     if (!canSort || id === chiefId || ref === id) return;

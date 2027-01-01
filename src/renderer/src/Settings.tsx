@@ -1,3 +1,4 @@
+import { setUiSoundOn, useUiSoundOn } from './sound';
 import { MOTION_LABEL, nextMotion, useMotionMode } from './motion-mode';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentInfo, CompanionState, CompanionView } from '../../shared/types';
@@ -63,6 +64,7 @@ export function SettingsDrawer(p: SettingsProps) {
   const [seen, setSeen] = useState<Set<SettingsTab>>(() => new Set([p.tab]));
   useEffect(() => { setSeen(cur => (cur.has(p.tab) ? cur : new Set(cur).add(p.tab))); }, [p.tab]);
   const motion = useMotionMode();
+  const uiSoundOn = useUiSoundOn();
   const pane = (id: SettingsTab, body: () => ReactNode) => ((seen.has(id) || p.tab === id) ? <div className="d-pane" data-tab-pane={id} hidden={p.tab !== id}>{body()}</div> : null);
   const { companion } = p;
   return (
@@ -101,6 +103,11 @@ export function SettingsDrawer(p: SettingsProps) {
             <button className={`ghost mute ${p.muted ? '' : 'on'}`} onClick={p.onMuted} title="待授權與異常時的提示音">{p.muted ? '提示音 關' : '提示音 開'}</button>
             <span className="set-label">待授權與異常提示音</span>
             <Help title="提示音">節點進入待授權或異常時響一聲,其他狀態保持安靜。</Help>
+          </div>
+          <div className="pop-row">
+            <button className={`ghost mute ui-sound ${uiSoundOn ? 'on' : ''}`} onClick={() => setUiSoundOn(!uiSoundOn)} title="切換頁面、進出對話、送出指令等操作的短促音效">{uiSoundOn ? '介面音效 開' : '介面音效 關'}</button>
+            <span className="set-label">操作時的介面音效</span>
+            <Help title="介面音效">你自己操作時的短促回饋:切換頁面、進出對話、送出指令、回覆授權、編入節點、白板驗收通過。預設關閉,和待授權的提示音分開;節點之間的派工不出聲。</Help>
           </div>
           <div className="pop-row">
             <button className="ghost mute keys-open" onClick={p.onKeys} title="顯示快捷鍵(F1)">快捷鍵</button>

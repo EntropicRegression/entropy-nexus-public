@@ -1,3 +1,4 @@
+import { uiSound } from './sound';
 import { Boot, Wipe } from './Wipe';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -330,6 +331,7 @@ export function App() {
       } else if (cur?.pendingApproval && (k === 'a' || k === 's' || k === 'd')) {
         e.preventDefault();
         if (k === 's' && !cur.pendingApproval.canAllowSession) return;
+        uiSound(k === 'd' ? 'back' : 'send');
         void window.nexus.respondApproval(cur.id, cur.pendingApproval.requestId, k === 'a' ? 'allow' : k === 's' ? 'allow_session' : 'deny');
       } else if (k === 'i' && cur && (cur.state === 'planning' || cur.state === 'working' || cur.state === 'awaiting')) {
         e.preventDefault();

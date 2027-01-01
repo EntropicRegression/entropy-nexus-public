@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motionFull } from './motion-mode';
 import type { Page } from './pages';
+import { uiSound } from './sound';
 
 const CODE: Record<Page, string> = { base: 'HQ // COMMAND', echelon: 'ECHELON // ROSTER', map: 'SECTOR // MAP', board: 'OPS // BOARD' };
 
@@ -14,6 +15,8 @@ export function Wipe({ page, covered }: { page: Page; covered: boolean }) {
   const was = useRef({ page, covered });
   useLayoutEffect(() => {
     const kind = was.current.page !== page ? page : was.current.covered && !covered ? 'back' : null;
+    if (covered && !was.current.covered) uiSound('open');
+    else if (kind) uiSound(kind === 'back' ? 'back' : 'nav');
     was.current = { page, covered };
     if (covered) setFx(null);
     else if (kind && motionFull()) setFx(f => ({ n: (f?.n ?? 0) + 1, kind }));

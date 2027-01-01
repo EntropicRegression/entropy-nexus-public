@@ -1,3 +1,4 @@
+import { uiSound } from './sound';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { ItemScheduleTag, ScheduleButton } from './Schedule';
 import { backendLabel, STATE_LABEL, type AgentInfo, type BoardOptions } from '../../shared/types';
@@ -219,7 +220,7 @@ function useCleared(items: BoardItem[]): number | null {
   useEffect(() => {
     const hit = items.find(i => i.status === 'done' && was.current.get(i.id) === 'review');
     was.current = new Map(items.map(i => [i.id, i.status]));
-    if (hit) setSeq(hit.seq);
+    if (hit) { setSeq(hit.seq); uiSound('clear'); }
   }, [items]);
   useEffect(() => {
     if (seq === null) return;

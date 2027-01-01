@@ -121,6 +121,19 @@
     ok(!pos('Administrator Echo') && !B().chiefPlus().visible, '總管休眠時不顯示「指定總管」');
     await window.nexus.setChief(null); await wait(400);
     ok(B().chiefPlus().visible, '真的沒有總管時才顯示「指定總管」');
+    // 介面音效:預設關閉;打開後只有自己操作時出聲
+    ok(!window.__nexusUiSounds, '介面音效預設關閉,前面的操作都沒有出聲');
+    $('.settings-btn').click(); (await until(() => $('.settings-drawer [data-tab]'))).click(); (await until(() => $('.ui-sound'))).click(); await wait(100);
+    $('.settings-drawer button[aria-label="關閉"]').click(); window.__nexusUiSounds = [];
+    window.__nexusPage('echelon'); await wait(150); window.__nexusSelect('Beta'); await until(() => $('.dialog'));
+    $('.dialog button[aria-label="關閉"]').click(); await wait(150);
+    ok(window.__nexusUiSounds.join() === 'nav,open,back', '切換頁面、進出對話各有音效', window.__nexusUiSounds);
+    await window.nexus.sleep(ids.Delta); await until(() => $(`.rs-card[data-node="${ids.Delta}"]`)); window.__nexusUiSounds = [];
+    $(`.rs-card[data-node="${ids.Delta}"] .rs-main`).click(); await until(() => window.__nexusUiSounds.length, 5000);
+    await window.nexus.send(ids.Beta, '別處送來的指令'); await wait(300);
+    ok(window.__nexusUiSounds.join() === 'deploy', '編入有音效;不是自己在對話裡送出的不出聲', window.__nexusUiSounds);
+    await until(() => !$('.wipe'));
+
     // 轉場:遮片不擋點擊、會自己移除;離開對話時對話立刻關掉;動態效果關掉就不播
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.__nexusPage('base'); const wipe = await until(() => $('.wipe'), 500);

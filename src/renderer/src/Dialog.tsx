@@ -1,3 +1,4 @@
+import { uiSound } from './sound';
 import { memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { ATTACHMENT_LABEL, attachmentKind, backendLabel, STATE_LABEL, type AgentInfo, type ApprovalDecision, type CallView, type Capability, type MeetingView, type NexusEvent, type PermissionMode, type WorktreeStatus } from '../../shared/types';
 import { Markdown, MdImage } from './Markdown';
@@ -209,6 +210,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
   const send = () => {
     if (!canSend) return;
     const list = files.length ? `\n\n附加的檔案:\n${files.map(f => `- ${f}`).join('\n')}` : '';
+    uiSound('send');
     void window.nexus.send(a.id, (text.trim() || '請看附加的檔案。') + list, files);
     setText('');
     setTall(false);
@@ -500,9 +502,9 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
               <span>{p.tool} · {p.summary}</span>
               {p.detail && <details><summary>檢視完整內容</summary><pre>{p.detail}</pre></details>}
             </div>
-            <button className="primary warn need-op" onClick={() => void window.nexus.respondApproval(a.id, p.requestId, 'allow')}>允許</button>
-            {p.canAllowSession && <button className="need-op" onClick={() => void window.nexus.respondApproval(a.id, p.requestId, 'allow_session')}>本次 session 都允許</button>}
-            <button className="need-op" onClick={() => void window.nexus.respondApproval(a.id, p.requestId, 'deny')}>拒絕</button>
+            <button className="primary warn need-op" onClick={() => { uiSound('send'); void window.nexus.respondApproval(a.id, p.requestId, 'allow'); }}>允許</button>
+            {p.canAllowSession && <button className="need-op" onClick={() => { uiSound('send'); void window.nexus.respondApproval(a.id, p.requestId, 'allow_session'); }}>本次 session 都允許</button>}
+            <button className="need-op" onClick={() => { uiSound('back'); void window.nexus.respondApproval(a.id, p.requestId, 'deny'); }}>拒絕</button>
           </div>
         )}
 

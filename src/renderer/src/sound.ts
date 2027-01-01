@@ -37,6 +37,54 @@ export function chime(kind: 'ask' | 'fault'): void {
   } catch { /* 沒有音訊裝置時略過 */ }
 }
 
+// 介面音效:使用者自己操作時的短促回饋(切換頁面、進出對話、送出、編入、驗收)。預設關閉,和提示音分開設定。
+// 全部即時合成,沒有音檔;音量比提示音小,不會蓋過待授權的提醒。節點之間的派工與自動送出不出聲。
+const UI_KEY = 'nexus.uiSound';
+export type UiSound = 'nav' | 'open' | 'back' | 'send' | 'deploy' | 'clear';
+const uiListeners = new Set<() => void>();
+export const isUiSoundOn = (): boolean => localStorage.getItem(UI_KEY) === '1';
+export const setUiSoundOn = (on: boolean): void => { localStorage.setItem(UI_KEY, on ? '1' : '0'); uiListeners.forEach(f => f()); if (on) uiSound('send'); };
+export const useUiSoundOn = (): boolean => useSyncExternalStore(f => { uiListeners.add(f); return () => { uiListeners.delete(f); }; }, isUiSoundOn);
+
+let noise: AudioBuffer | null = null;
+/** 繼電器的「喀」聲:一小段經過帶通濾波、快速衰減的雜訊。 */
+function click(freq: number, start: number, duration: number, gain: number): void {
+  if (!ctx) return;
+  if (!noise) {
+    noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.2), ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const t = ctx.currentTime + start;
+  const src = ctx.createBufferSource(), band = ctx.createBiquadFilter(), amp = ctx.createGain();
+  src.buffer = noise;
+  band.type = 'bandpass';
+  band.frequency.value = freq;
+  band.Q.value = 1.4;
+  amp.gain.setValueAtTime(gain, t);
+  amp.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+  src.connect(band).connect(amp).connect(ctx.destination);
+  src.start(t, 0, duration + 0.02);
+}
+
+export function uiSound(kind: UiSound): void {
+  if (!isUiSoundOn()) return;
+  try {
+    ctx ??= new AudioContext();
+    // 自我檢查用:依序記下播過的音效(只留最近 20 個)
+    const dbg = window as unknown as { __nexusUiSounds?: UiSound[] };
+    dbg.__nexusUiSounds = [...(dbg.__nexusUiSounds ?? []), kind].slice(-20);
+    switch (kind) {
+      case 'nav': click(2400, 0, 0.03, 0.12); click(1100, 0.045, 0.04, 0.09); break;
+      case 'open': click(1800, 0, 0.03, 0.1); tone(520, 0.03, 0.09, 0.025); tone(780, 0.08, 0.12, 0.025); break;
+      case 'back': click(1300, 0, 0.04, 0.1); tone(520, 0.02, 0.09, 0.02); break;
+      case 'send': click(2800, 0, 0.02, 0.08); tone(990, 0.02, 0.07, 0.03); tone(1320, 0.08, 0.1, 0.03); break;
+      case 'deploy': click(420, 0, 0.09, 0.22); tone(392, 0.05, 0.12, 0.03); tone(588, 0.13, 0.18, 0.03); break;
+      case 'clear': click(300, 0, 0.12, 0.28); tone(660, 0.1, 0.14, 0.035); tone(880, 0.18, 0.14, 0.035); tone(1320, 0.26, 0.26, 0.03); break;
+    }
+  } catch { /* 沒有音訊裝置時略過 */ }
+}
+
 // 朗讀回覆:回合完成時用系統語音念出 agent 的最後一則回覆。預設關閉,設定記在本機。
 const SPEAK_KEY = 'nexus.speak';
 
