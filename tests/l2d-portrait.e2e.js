@@ -50,6 +50,7 @@
     // 剛打開時停在基地,第一個節點就是秘書官
     if (has && gl) {
       await until('秘書官播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 20000);
+      await until('上線動畫', () => window.__nexusL2d.act(), 2000).catch(() => null);
       expect('秘書官第一次出現播上線動畫', window.__nexusL2d.act() === 'online', String(window.__nexusL2d.act()));
       await shot('l2d-5-online');
       await until('上線動畫播完', () => !window.__nexusL2d.act(), 10000);
@@ -62,6 +63,7 @@
       const rect = cv?.getBoundingClientRect();
       expect('canvas 填滿立繪框、靜態圖藏起來', !!cv && rect.width > 100 && rect.height > 100 && getComputedStyle(frame().querySelector('img')).visibility === 'hidden', rect ? `${Math.round(rect.width)}×${Math.round(rect.height)}` : '');
       expect('佔一個動畫名額', holders().length === 1, JSON.stringify(holders()));
+      await until('平常的表情', () => frame().dataset.l2dState, 3000).catch(() => null);
       expect('平常的表情', frame().dataset.l2dState === 'neutral:', frame().dataset.l2dState);
       await wait(1500);
       await shot('l2d-1-live');
@@ -91,6 +93,8 @@
       let last = null;
       for (let i = 0; i < 5; i++) { last = tap(0.5, 0.35); await wait(120); }
       expect('一直點 → 搖頭抗議', last === 'annoyed', String(last));
+      tap(0.5, 0.35);
+      expect('抗議時再點不會打斷', act() === 'annoyed', String(act()));
       await rest();
       expect('反應播完仍在播放、回到平常的表情', l2d() === 'live' && frame().dataset.l2dState === 'neutral:', `${l2d()} ${frame().dataset.l2dState}`);
       // 休眠:asleep 對應到模型的 sleepy 表情(閉眼參數每幀套用)

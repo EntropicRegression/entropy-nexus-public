@@ -15,7 +15,7 @@ import { isHead, isScaled, resolveGesture, TapCounter, trackAt, type L2dReaction
 import { motionOff } from './motion-mode';
 import { speechLevel, wantLipSync } from './sound';
 
-const BLINK = 1, BREATH = 2, LOOK = 4;
+const BLINK = 1, BREATH = 2, LOOK = 4, LIP = 8;
 const ALL = BLINK | BREATH | LOOK;
 
 let runtime: Promise<P2LRuntime> | null = null;
@@ -117,11 +117,13 @@ function tick(now: number): void {
 function step(e: Entry, now: number): void {
   const p = e.player;
   const dt = Math.min((now - e.last) / 1000, 0.1);
+  // 反應照實際經過的時間走,更新很慢時(視窗被蓋住)也會準時結束
+  const passed = Math.min(now - e.last, 1000);
   e.last = now;
   const asleep = e.state.mood === 'asleep';
   // 每幀都套用的參數(例如 asleep 閉眼)
   for (const [k, v] of e.state.params) p.setParameter(k, v);
-  if (e.act) stepAct(e, e.act, dt * 1000);
+  if (e.act) stepAct(e, e.act, passed);
   // 視線:狀態有指定就固定,否則跟著滑鼠
   if (e.state.look && !e.act) p.lookAt(e.state.look[0], e.state.look[1]);
   else if (Number.isFinite(mouse.x)) {
@@ -134,7 +136,12 @@ function step(e: Entry, now: number): void {
   // 休眠時不做嘴型:p2l.js 的 lipSync() 會把自動眨眼一起打開
   const level = e.agentId && !asleep ? speechLevel(e.agentId) : 0;
   e.lip = level > e.lip ? level : e.lip * 0.6 + level * 0.4;
-  if (e.lip > 0.02) { p.lipSync(e.lip); e.lipOn = true; }
+  if (e.lip > 0.02) {
+    p.lipSync(e.lip);
+    e.lipOn = true;
+    // lipSync() 會把自動眨眼打開;反應正在控制眼睛時關回去
+    if (e.act) p.behaviors(flagsOf(e) | LIP);
+  }
   else if (e.lipOn) { p.lipSync(0); p.behaviors(flagsOf(e)); e.lipOn = false; e.lip = 0; }
   p.update(dt);
   p.draw();
@@ -267,7 +274,8 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
     const taps = new TapCounter();
     apply(e.state, true);
     // 第一幀之前就擺好低頭閉眼的姿勢,才不會先看到睜眼的樣子
-    if (o.online && !motionOff() && react('online')) stepAct(e, e.act!, 0);
+    // 正在等你處理或出錯的不播,表情要馬上看得到
+    if (o.online && !motionOff() && o.mood !== 'asking' && o.mood !== 'troubled' && react('online')) stepAct(e, e.act!, 0);
     const resize = new ResizeObserver(fit);
     resize.observe(o.canvas);
     // 元素不在畫面上(捲走、display:none、對話視窗收起)時不畫
@@ -303,8 +311,8 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
         if (woke && mood !== 'asking' && mood !== 'troubled' && !motionOff()) react('online');
       },
       tap: (x, y) => {
-        // 上線動畫播完之前不打斷
-        if (disposed || e.act?.g.kind === 'online' || !onModel(player, x, y)) return null;
+        // 上線動畫與搖頭抗議播完之前不打斷(還在連點的話,抗議會一閃就被蓋掉)
+        if (disposed || e.act?.g.kind === 'online' || e.act?.g.kind === 'annoyed' || !onModel(player, x, y)) return null;
         if (e.state.mood === 'asleep') return react('asleep');
         if (taps.tap(performance.now())) return react('annoyed');
         const head = isHead(player.toRig(x, y)[1], player.hitTest(x, y), focus, player.height, o.manifest.headBottom);
