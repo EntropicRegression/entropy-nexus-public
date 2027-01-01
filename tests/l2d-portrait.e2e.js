@@ -112,6 +112,41 @@
       expect('醒來時播上線動畫', act() === 'online', String(act()));
       await until('醒來', () => frame()?.dataset.l2dState === 'neutral:', 15000).catch(() => null);
       expect('醒來回到平常的表情', frame()?.dataset.l2dState === 'neutral:', frame()?.dataset.l2dState);
+      // ---- 收到指令、任務完成、狀態的動作片段(playing 是播放器實際在播的片段)
+      await rest();
+      const playing = () => window.__nexusL2d.playing();
+      const C = n => `modifier:m${n}:6d6f74696f6e`;
+      const state = async () => (await window.nexus.getSnapshot()).agents.find(x => x.id === sample.id).state;
+      const motion = async to => {
+        if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click();
+        await wait(300);
+        document.querySelector('.settings-drawer [data-tab="display"]').click();
+        await wait(300);
+        for (let i = 0; i < 3 && document.documentElement.dataset.motion !== to; i++) { document.querySelector('.settings-drawer button.motion-mode').click(); await wait(100); }
+        document.querySelector('.topbar .settings-btn').click();
+        await wait(300);
+        return document.documentElement.dataset.motion === to;
+      };
+      // 執行期間每 20 毫秒記下反應與片段的組合
+      const run = async ms => {
+        const seen = [];
+        window.nexus.send(sample.id, `〔測試執行:${ms}〕`);
+        const look = () => { const k = `${frame().dataset.l2dState.split(':')[0]}|${act()}|${playing()}`; if (seen.at(-1) !== k) seen.push(k); };
+        const t0 = Date.now();
+        while (Date.now() - t0 < ms + 600 || (await state()) !== 'idle' || act()) { look(); await wait(20); if (Date.now() - t0 > 20000) break; }
+        look();
+        return seen;
+      };
+      expect('動態效果切成關', await motion('off'));
+      const q = await run(900);
+      expect('減少動態:執行中不播狀態的片段,也沒有收到指令與完成的動作', q.some(k => k.startsWith('busy|')) && q.every(k => k.endsWith('|null|null')), JSON.stringify(q));
+      expect('動態效果切回完整', await motion('full'));
+      const w = await run(3500);
+      expect('收到指令的動作沒有被執行中的片段蓋掉', w.includes(`busy|order|${C(30)}`) && !w.includes(`busy|order|${C(28)}`), JSON.stringify(w));
+      expect('播完換上執行中的片段', w.includes(`busy|null|${C(28)}`));
+      expect('任務完成播一次,之後回到平常', w.some(k => k.endsWith(`|done|${C(31)}`)) && w.at(-1) === 'neutral|null|null');
+      const again = await run(900);
+      expect('冷卻時間內不重播', again.every(k => k.split('|')[1] === 'null') && again.includes(`busy|null|${C(28)}`), JSON.stringify(again));
       // 同一個對話視窗裡換角色:L2D → L2D 要用新的 canvas 重新播放(舊的 canvas 卸載時 loseContext 過)
       if (chars.includes('anima2')) {
         const old = frame().querySelector('canvas.l2d-canvas');

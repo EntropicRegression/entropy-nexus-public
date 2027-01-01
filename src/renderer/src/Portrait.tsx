@@ -3,6 +3,7 @@ import type { AgentState, Backend } from '../../shared/types';
 import { LIVE_SLOTS, LiveSlots, parseL2dManifest, runtimeCompatible, type L2dManifest, type L2dPlace } from '../../shared/l2d';
 import { backendColorNum, STATE_COLOR, hex } from './theme';
 import { getPortraitMode, subscribePortraitMode, usePortraitMode } from './portrait-mode';
+import { onCue } from './l2d-cue';
 import type { LiveHandle } from './l2d-live';
 
 type Mood = 'neutral' | 'thinking' | 'busy' | 'asking' | 'troubled' | 'asleep';
@@ -67,7 +68,7 @@ let liveModule: typeof import('./l2d-live') | null = null;
 subscribePortraitMode(() => { if (getPortraitMode() !== 'live') liveModule?.clearModelCache(); });
 
 // 除錯與測試用:目前的名額與排隊
-(window as unknown as { __nexusL2d?: unknown }).__nexusL2d = { act: () => current?.info().act ?? null, holders: () => slots.holders(), queued: () => slots.queued() };
+(window as unknown as { __nexusL2d?: unknown }).__nexusL2d = { act: () => current?.info().act ?? null, playing: () => current?.info().playing ?? null, holders: () => slots.holders(), queued: () => slots.queued() };
 
 /**
  * 立繪。節點有指定角色且立繪資料夾裡有對應圖檔時顯示圖檔,表情隨狀態切換;否則顯示內建的 [REDACTED] 預設圖。
@@ -157,6 +158,8 @@ export function Portrait({ backend, state, character, place = 'dialog', agentId 
   }, [mood, live]);
 
   useEffect(() => { if (live !== 'live') return; const h = handle.current; current = h; return () => { if (current === h) current = null; }; }, [live]);
+  // 收到指令、任務完成
+  useEffect(() => (live === 'live' && agentId ? onCue(agentId, cue => handle.current?.cue(cue) ?? false) : undefined), [live, agentId]);
   const showLive = live === 'live';
   const pending = mode === 'live' && (live === 'wait' || live === 'loading' || live === 'live');
   if (character && (!broken || pending)) {

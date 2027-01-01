@@ -1,11 +1,11 @@
 /**
- * L2D 立繪的互動:點角色的反應,以及上線(剛醒來、剛打開主控台)的動畫。純邏輯,不碰播放器。
+ * L2D 立繪的互動:點角色的反應,以及上線(剛醒來、剛打開主控台)、收到指令、任務完成的動畫。純邏輯,不碰播放器。
  *
  * 動作用標準參數(ParamAngleX、ParamBodyAngleX、ParamEyeLOpen……)的關鍵影格做成,不依賴模型裡有沒有動作片段;
  * 模型沒有的參數與表情略過。manifest 的 reactions 可以換成模型自己的表情或動作片段。
  */
 
-export const L2D_REACTIONS = ['head', 'body', 'annoyed', 'asleep', 'online'] as const;
+export const L2D_REACTIONS = ['head', 'body', 'annoyed', 'asleep', 'online', 'order', 'done'] as const;
 export type L2dReaction = (typeof L2D_REACTIONS)[number];
 
 /** manifest 的 reactions 裡一種反應的設定;沒寫的欄位用內建的。 */
@@ -82,6 +82,9 @@ export const GESTURES: Record<L2dReaction, Gesture> = {
       ...eyes([[0, 0], [0.2, 0], [0.3, 0.45], [0.35, 0.1], [0.46, 1.1], [0.55, 1], [1, 1]]),
     },
   },
+  // 收到指令、任務完成:沒有內建動作,manifest 有寫才播(觸發規則見 l2d-cues.ts)
+  order: { ms: 1500, expressions: [], exprAt: 0, tracks: {} },
+  done: { ms: 2000, expressions: [], exprAt: 0, tracks: {} },
 };
 
 /** 眼睛開合用倍數,其他參數用加的。 */

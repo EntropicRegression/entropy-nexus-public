@@ -1,3 +1,4 @@
+import { cueTask, seedCues } from './l2d-cue';
 import { uiSound } from './sound';
 import { Boot, Wipe } from './Wipe';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -201,6 +202,7 @@ export function App() {
       setMeetings(s.meetings ?? []);
       setDispatches(s.dispatches ?? []);
       setTasks(s.tasks);
+      seedCues(s.tasks);
       setUsage(Object.fromEntries(s.usage.map(u => [u.backend, u])));
       setObserved(Object.fromEntries((s.observed ?? []).map(o => [o.sessionId, o])));
       setDash(prev => prev ?? s.dashboard ?? null);
@@ -230,7 +232,7 @@ export function App() {
       if (u.quotaResume !== undefined) setQuotaResume(u.quotaResume);
       if (u.idleSleep) setIdleSleep(u.idleSleep);
       if (u.startup) setStartup(u.startup);
-      if (u.task) { const t = u.task; setTasks(prev => (prev.some(x => x.id === t.id) ? prev.map(x => (x.id === t.id ? t : x)) : [...prev, t])); }
+      if (u.task) { const t = u.task; cueTask(t); setTasks(prev => (prev.some(x => x.id === t.id) ? prev.map(x => (x.id === t.id ? t : x)) : [...prev, t])); }
       if (u.tasks) setTasks(u.tasks);
       if (u.usage) { const x = u.usage; setUsage(prev => ({ ...prev, [x.backend]: x })); }
       if (u.dashboard) setDash(u.dashboard);

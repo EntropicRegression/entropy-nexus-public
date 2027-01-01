@@ -24,7 +24,14 @@ cp build/icon.png "$P/posteronly/l2d/poster.png"
 S="tests/fixtures/l2d-sample"
 if [ -f "$S/model.p2lrt" ]; then
   mkdir -p "$P/anima/l2d" "$P/anima2/l2d"
-  cp "$S/manifest.json" "$S/model.p2lrt" "$S/poster.png" "$P/anima/l2d/"
+  cp "$S/model.p2lrt" "$S/poster.png" "$P/anima/l2d/"
+  # 加上狀態的動作片段與收到指令、任務完成的反應(片段用範例模型自己有的)
+  node -e '
+    const fs = require("fs"), m = JSON.parse(fs.readFileSync(process.argv[1], "utf8")), c = n => `modifier:m${n}:6d6f74696f6e`;
+    m.states.busy = { clip: c(28) };
+    m.reactions = { order: { clip: c(30), expression: null, ms: 1500 }, done: { clip: c(31), expression: null, ms: 1600 } };
+    fs.writeFileSync(process.argv[2], JSON.stringify(m));
+  ' "$S/manifest.json" "$P/anima/l2d/manifest.json"
   cp "$S/manifest.json" "$S/model.p2lrt" "$P/anima2/l2d/"
   echo "測試角色" > "$P/anima2/persona.md"
 fi

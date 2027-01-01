@@ -12,7 +12,8 @@ import { P2LPlayer, type P2LRuntime } from './vendor/p2l/p2l.js';
 import wasmBase64 from './vendor/p2l/p2l_runtime.wasm?base64';
 import { abiCompatible, dueFrame, focusView, formatSupported, L2D_LIMITS, resolveState, type L2dManifest, type L2dMood, type L2dPlace, type ResolvedState } from '../../shared/l2d';
 import { isHead, isScaled, resolveGesture, TapCounter, trackAt, type L2dReaction, type ResolvedGesture } from '../../shared/l2d-react';
-import { motionOff } from './motion-mode';
+import type { L2dCue } from '../../shared/l2d-cues';
+import { motionOff, onMotionChange } from './motion-mode';
 import { speechLevel, wantLipSync } from './sound';
 
 const BLINK = 1, BREATH = 2, LOOK = 4, LIP = 8;
@@ -198,9 +199,11 @@ export interface LiveHandle {
   setMood(mood: L2dMood): void;
   /** 點了畫面上的這個位置:點到角色就做反應,回傳是哪一種;點到空白處是 null。 */
   tap(clientX: number, clientY: number): L2dReaction | null;
+  /** 收到指令、任務完成:manifest 有設定而且看得到角色時播,回傳有沒有播。 */
+  cue(kind: L2dCue): boolean;
   dispose(): void;
   /** 除錯與測試用:模型實際有的表情、動作,以及目前套用的設定。 */
-  info(): { expressions: string[]; clips: string[]; state: ResolvedState; act: L2dReaction | null };
+  info(): { expressions: string[]; clips: string[]; state: ResolvedState; /** 播放器實際在播的動作片段。 */ playing: string | null; act: L2dReaction | null };
 }
 
 /** stop → dispose → loseContext;context 已經被收回時不再 loseContext。 */
@@ -232,6 +235,13 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
     // 目前套用的表情;一樣的不重設,免得又淡入一次
     let worn: string | null = null;
     const wear = (id: string | null) => { if (id !== worn) { worn = id; player.expression(id); } };
+    // 狀態的動作片段:減少動態時不播;反應正在播自己的片段時只記下來,播完(endAct)再換上
+    const syncClip = () => {
+      const want = motionOff() ? null : e.state.clip;
+      if (want === clip) return;
+      clip = want;
+      if (!e.act?.g.clip) player.play(clip);
+    };
     let asleep = false;
     const apply = (s: ResolvedState, first = false) => {
       const prev = first ? [] : e.state.params;
@@ -239,7 +249,7 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
       for (const [k] of prev) if (!s.params.some(([n]) => n === k)) player.setParameter(k, ranges.get(k)?.default ?? 0);
       // 反應播到一半時表情先不換,播完再套用
       if (!e.act) wear(s.expression);
-      if (s.clip !== clip) { player.play(s.clip); clip = s.clip; }
+      syncClip();
       // 休眠:關掉自動眨眼(只留呼吸與視線),醒來再打開;嘴型同步也先關掉
       const sleepNow = s.mood === 'asleep';
       if (sleepNow !== asleep || first) {
@@ -282,6 +292,8 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
     const seen = new IntersectionObserver(list => { for (const it of list) e.visible = it.isIntersecting; if (e.visible) kick(); });
     seen.observe(o.canvas);
     const unwantLip = o.agentId ? wantLipSync(o.agentId) : () => {};
+    // 播到一半改成減少動態:馬上停下反應與狀態的片段
+    const offMotion = onMotionChange(() => { if (motionOff()) endAct(); syncClip(); });
     let disposed = false;
     const dispose = (lost = false) => {
       if (disposed) return;
@@ -290,6 +302,7 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
       seen.disconnect();
       resize.disconnect();
       unwantLip();
+      offMotion();
       o.canvas.removeEventListener('webglcontextlost', onLost);
       release(player, lost);
     };
@@ -318,8 +331,19 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
         const head = isHead(player.toRig(x, y)[1], player.hitTest(x, y), focus, player.height, o.manifest.headBottom);
         return react(head ? 'head' : 'body');
       },
+      cue: kind => {
+        // 看不到、睡著、上線動畫或搖頭抗議播到一半時略過,不補播
+        if (disposed || motionOff() || !e.visible || document.hidden || document.querySelector('.boot')) return false;
+        if (e.state.mood === 'asleep' || e.act?.g.kind === 'online' || e.act?.g.kind === 'annoyed') return false;
+        // 佇列的下一個任務緊接著開始時,讓完成的動作播完
+        if (kind === 'order' && e.act?.g.kind === 'done') return false;
+        if (react(kind) === null) return false;
+        // 只設了表情、而現在的狀態不換表情:沒有東西可播,不算播過
+        if (e.act && !e.act.g.clip && !e.act.g.expression && !e.act.g.tracks.length) { endAct(); return false; }
+        return true;
+      },
       dispose: () => dispose(false),
-      info: () => ({ expressions: [...player.expressions], clips: [...player.clips], state: e.state, act: e.act?.g.kind ?? null }),
+      info: () => ({ expressions: [...player.expressions], clips: [...player.clips], state: e.state, playing: player.clips[rt.p2l_clip_playing(player.rig)] ?? null, act: e.act?.g.kind ?? null }),
     };
   } catch (err) {
     if (cleanup) cleanup(); else release(player, false);

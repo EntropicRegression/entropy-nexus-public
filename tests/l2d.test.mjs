@@ -11,6 +11,7 @@ import {
   abiCompatible, formatSupported, modelMajor, LIVE_FPS,
 } from '../src/shared/l2d.ts';
 
+import { CUE_COOLDOWN, CueCooldown, TaskCues } from '../src/shared/l2d-cues.ts';
 import { GESTURES, isHead, L2D_REACTIONS, resolveGesture, TapCounter, trackAt } from '../src/shared/l2d-react.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -64,6 +65,49 @@ await test('反應換成模型有的:沒有的參數與表情略過,片段優先
   assert.deepEqual([s.clip, s.expression, s.tracks.length], [null, 'smile', 0]);
   assert.equal(resolveGesture('asleep', undefined, rig, true), null);
   assert.equal(resolveGesture('head', undefined, { expressions: [], clips: [], parameters: [] }), null);
+});
+
+await test('收到指令與任務完成:沒寫就不播,有寫才播', () => {
+  const rig = { expressions: ['smile'], clips: ['Nod'], parameters: ['ParamAngleZ'] };
+  for (const k of ['order', 'done']) {
+    assert.equal(resolveGesture(k, undefined, rig), null);
+    assert.equal(resolveGesture(k, { clip: 'Nod', ms: null }, rig).clip, 'Nod');
+    assert.equal(resolveGesture(k, { clip: 'None', ms: null }, rig), null);
+  }
+});
+
+await test('任務更新:剛開始與剛完成各算一次,已有的、失敗的、內部的與會議不算', () => {
+  const t = (id, status = 'running', o = {}) => ({ id, status, endedAt: status === 'running' || status === 'awaiting' ? null : 1, source: 'desktop', ...o });
+  const c = new TaskCues();
+  assert.equal(c.next(t('early')), null);
+  c.seed([t('old', 'done'), t('going')]);
+  assert.equal(c.next(t('early')), null);
+  assert.equal(c.next(t('old', 'done')), null);
+  assert.equal(c.next(t('going')), null);
+  assert.equal(c.next(t('going', 'done')), 'done');
+  assert.equal(c.next(t('a')), 'order');
+  assert.equal(c.next(t('a', 'awaiting')), null);
+  assert.equal(c.next(t('a', 'done')), 'done');
+  assert.equal(c.next(t('a', 'done')), null);
+  assert.equal(c.next(t('b')), 'order');
+  assert.equal(c.next(t('b', 'failed')), null);
+  assert.equal(c.next(t('b')), null);
+  assert.equal(c.next(t('b', 'done')), 'done');
+  assert.equal(c.next(t('late', 'done')), null);
+  for (const o of [{ source: 'case' }, { source: 'interop', from: { id: 'x', name: 'x', meeting: true } }]) {
+    const d = new TaskCues(); d.seed([]);
+    assert.deepEqual([d.next(t('x', 'running', o)), d.next(t('x', 'done', o))], [null, null]);
+  }
+});
+
+await test('冷卻:每個節點、每種反應分開算', () => {
+  const c = new CueCooldown();
+  assert.equal(c.ready('a', 'order', 5), true);
+  c.played('a', 'order', 5);
+  assert.equal(c.ready('a', 'order', 4 + CUE_COOLDOWN.order), false);
+  assert.equal(c.ready('a', 'order', 5 + CUE_COOLDOWN.order), true);
+  assert.equal(c.ready('a', 'done', 6), true);
+  assert.equal(c.ready('b', 'order', 6), true);
 });
 
 await test('連點計數與頭的判斷', () => {

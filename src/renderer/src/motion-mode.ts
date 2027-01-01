@@ -17,6 +17,12 @@ apply();
 const query = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
 /** 不播動態:使用者關掉,或系統設定減少動態。 */
 export const motionOff = (): boolean => mode === 'off' || (query?.matches ?? false);
+/** motionOff 可能改變時通知(換設定,或系統設定改了)。 */
+export function onMotionChange(f: () => void): () => void {
+  listeners.add(f);
+  query?.addEventListener('change', f);
+  return () => { listeners.delete(f); query?.removeEventListener('change', f); };
+}
 /** 播轉場與開機畫面。 */
 export const motionFull = (): boolean => mode === 'full' && !motionOff();
 export function nextMotion(): void {
