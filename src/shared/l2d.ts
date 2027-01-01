@@ -9,6 +9,8 @@
  *   portraits/<角色>/l2d/poster.png      載入中、靜態模式、沒有靜態立繪時顯示(檔名寫在 manifest 的 poster)
  */
 
+import { L2D_REACTIONS, REACTION_MS, type L2dReaction, type L2dReactionMap } from './l2d-react.ts';
+
 export const L2D_MOODS = ['neutral', 'thinking', 'busy', 'asking', 'troubled', 'asleep'] as const;
 export type L2dMood = (typeof L2D_MOODS)[number];
 
@@ -66,6 +68,10 @@ export interface L2dManifest {
   view: Record<L2dPlace, L2dFocus | null>;
   /** 6 種表情的對應;manifest 沒寫的用 DEFAULT_STATES。 */
   states: Record<L2dMood, L2dStateMap>;
+  /** 點擊與上線的反應(reactions,選用);沒寫的用內建的(l2d-react.ts)。 */
+  reactions: Partial<Record<L2dReaction, L2dReactionMap>>;
+  /** 頭的下緣(模型畫布的 y,選用),用來分辨點到頭還是身體。 */
+  headBottom: number | null;
   /** 幀率上限(fpsCap,選用);預設 LIVE_FPS,夾在 FPS_RANGE 之間。 */
   fps: number;
 }
@@ -186,13 +192,35 @@ export function parseL2dManifest(raw: unknown): ManifestResult {
     const mine = s && typeof s === 'object' && !Array.isArray(s) ? parseState((s as Record<string, unknown>)[mood], mood, warnings) : null;
     states[mood] = mine ?? structuredClone(DEFAULT_STATES[mood]);
   }
+  const reactions: L2dManifest['reactions'] = {};
+  const rs = o.reactions;
+  if (rs !== undefined) {
+    if (!rs || typeof rs !== 'object' || Array.isArray(rs)) warnings.push('reactions 不是物件,全部用內建的');
+    else for (const k of L2D_REACTIONS) {
+      const v = (rs as Record<string, unknown>)[k];
+      if (v === undefined) continue;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) { warnings.push(`reactions.${k} 不是物件,改用內建的`); continue; }
+      const r = v as Record<string, unknown>;
+      const map: L2dReactionMap = { clip: null, ms: null };
+      if (r.expression !== undefined) {
+        const e = name(r.expression);
+        if (e === undefined) warnings.push(`reactions.${k}.expression 格式不對`); else map.expression = e;
+      }
+      const clip = name(r.clip);
+      if (clip === undefined) warnings.push(`reactions.${k}.clip 格式不對`); else map.clip = clip;
+      if (r.ms !== undefined) { if (isNum(r.ms)) map.ms = Math.round(clamp(r.ms, REACTION_MS[0], REACTION_MS[1])); else warnings.push(`reactions.${k}.ms 不是數字`); }
+      reactions[k] = map;
+    }
+  }
+  let headBottom: number | null = null;
+  if (o.headBottom !== undefined) { if (isNum(o.headBottom)) headBottom = o.headBottom; else warnings.push('headBottom 不是數字'); }
   const nm = typeof o.name === 'string' ? o.name.slice(0, 80) : '';
   let fps = LIVE_FPS;
   if (o.fpsCap !== undefined) {
     if (isNum(o.fpsCap)) fps = Math.round(clamp(o.fpsCap, FPS_RANGE[0], FPS_RANGE[1]));
     else warnings.push('fpsCap 不是數字');
   }
-  return { ok: true, manifest: { format: 1, runtime, name: nm, model, poster, canvas, view, states, fps }, warnings };
+  return { ok: true, manifest: { format: 1, runtime, name: nm, model, poster, canvas, view, states, reactions, headBottom, fps }, warnings };
 }
 
 /** manifest 記的 psd2live 版本和打包的播放器相容嗎?沒寫版本視為相容(交給載入結果判斷)。 */

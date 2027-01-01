@@ -60,12 +60,14 @@ function webglAvailable(): boolean {
 /** 動態立繪目前的狀況(畫在 data-l2d 上,除錯與測試用):none 沒有 L2D、wait 排隊等名額、loading 載入中、live 播放中、failed 失敗改用靜態圖。 */
 type LiveState = 'none' | 'wait' | 'loading' | 'live' | 'failed';
 
+/** 正在播放的那一個(自我檢查用)。 */
+let current: LiveHandle | null = null;
 /** 已經載入的播放端模組;切到靜態或關時用它放掉留著的模型位元組。 */
 let liveModule: typeof import('./l2d-live') | null = null;
 subscribePortraitMode(() => { if (getPortraitMode() !== 'live') liveModule?.clearModelCache(); });
 
 // 除錯與測試用:目前的名額與排隊
-(window as unknown as { __nexusL2d?: unknown }).__nexusL2d = { holders: () => slots.holders(), queued: () => slots.queued() };
+(window as unknown as { __nexusL2d?: unknown }).__nexusL2d = { act: () => current?.info().act ?? null, holders: () => slots.holders(), queued: () => slots.queued() };
 
 /**
  * 立繪。節點有指定角色且立繪資料夾裡有對應圖檔時顯示圖檔,表情隨狀態切換;否則顯示內建的 [REDACTED] 預設圖。
@@ -73,7 +75,7 @@ subscribePortraitMode(() => { if (getPortraitMode() !== 'live') liveModule?.clea
  * 任何一步失敗(manifest 不對、版本不相容、沒有 WebGL、載入失敗、沒有名額、WebGL 被收回)都留在靜態圖
  * (這個表情的圖 → neutral → poster,由主行程依序找)。
  */
-export function Portrait({ backend, state, character, place = 'dialog', agentId = '', still = false }: { backend: Backend; state: AgentState; character: string; place?: L2dPlace; agentId?: string; /** 只用靜態圖(同時會出現很多張的地方),不佔動態立繪的名額。 */ still?: boolean }) {
+export function Portrait({ backend, state, character, place = 'dialog', agentId = '', still = false, greet = false }: { backend: Backend; state: AgentState; character: string; place?: L2dPlace; agentId?: string; /** 這次打開主控台第一次出現時播上線動畫(基地的秘書官)。 */ greet?: boolean; /** 只用靜態圖(同時會出現很多張的地方),不佔動態立繪的名額。 */ still?: boolean }) {
   const mood = MOOD[state] ?? 'neutral';
   const setting = usePortraitMode();
   const mode = still && setting === 'live' ? 'still' : setting;
@@ -120,11 +122,14 @@ export function Portrait({ backend, state, character, place = 'dialog', agentId 
         for (let i = 0; i < 10 && !mine() && !cancelled; i++) await new Promise(r => requestAnimationFrame(r));
         const cv = mine();
         if (cancelled || !cv) { slots.release(id); if (!cancelled) setLive('failed'); return; }
+        // 還在休眠的等它醒來時才播(setMood)
+        const online = greet && !greeted.has(agentId) && moodRef.current !== 'asleep';
         const h = await mod.mountLive({
-          canvas: cv, character, manifest, version, place, mood: moodRef.current, agentId,
+          canvas: cv, character, manifest, version, place, mood: moodRef.current, agentId, online,
           onLost: () => { handle.current = null; slots.release(id); setLive('failed'); },
         });
         if (cancelled) { h.dispose(); slots.release(id); return; }
+        if (greet) greeted.add(agentId);
         handle.current = h;
         setLive('live');
       } catch (e) {
@@ -151,11 +156,12 @@ export function Portrait({ backend, state, character, place = 'dialog', agentId 
     if (frame.current) frame.current.dataset.l2dState = `${s.mood}:${s.expression ?? ''}`;
   }, [mood, live]);
 
+  useEffect(() => { if (live !== 'live') return; const h = handle.current; current = h; return () => { if (current === h) current = null; }; }, [live]);
   const showLive = live === 'live';
   const pending = mode === 'live' && (live === 'wait' || live === 'loading' || live === 'live');
   if (character && (!broken || pending)) {
     return (
-      <div ref={frame} className={`portrait-frame mood-${mood} ${showLive ? 'l2d-on' : ''}`} data-l2d={mode === 'live' ? live : 'off'} style={{ borderColor: hex(backendColorNum(backend)) }}>
+      <div ref={frame} className={`portrait-frame mood-${mood} ${showLive ? 'l2d-on' : ''}`} data-l2d={mode === 'live' ? live : 'off'} onClick={showLive ? e => { handle.current?.tap(e.clientX, e.clientY); } : undefined} style={{ borderColor: hex(backendColorNum(backend)) }}>
         {!broken && <img src={window.nexus.uploadFile ? `/api/portrait?c=${encodeURIComponent(character)}&mood=${mood}` : `nexus-portrait://c/${encodeURIComponent(character)}/${mood}`} alt={`${character} 的立繪`} onError={() => setBroken(true)} draggable={false} />}
         {mode === 'live' && live !== 'failed' && <canvas key={gen} data-gen={gen} ref={canvas} className="l2d-canvas" aria-label={`${character} 的動態立繪`} />}
       </div>
@@ -163,6 +169,9 @@ export function Portrait({ backend, state, character, place = 'dialog', agentId 
   }
   return <Silhouette backend={backend} state={state} mood={mood} />;
 }
+
+/** 這次打開主控台已經播過上線動畫的秘書官(離開基地再回來不重播)。 */
+const greeted = new Set<string>();
 
 /** 沒有自訂立繪時的預設圖:[REDACTED] 字樣,上方保留隨狀態切換的指示(平常、思考、忙碌、詢問、困擾)。 */
 function Silhouette({ backend, state, mood }: { backend: Backend; state: AgentState; mood: Mood }) {

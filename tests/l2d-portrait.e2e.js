@@ -47,6 +47,13 @@
     for (const [name, character] of [...(has ? [['Sample', SAMPLE]] : []), ['Plain', 'plain'], ['Broken', 'broken'], ['BadModel', 'badmodel'], ['PosterOnly', 'posteronly']]) {
       await window.nexus.createAgent({ name, character, model: '', backend: 'claude', cwd, permissionMode: 'ask' });
     }
+    // 剛打開時停在基地,第一個節點就是秘書官
+    if (has && gl) {
+      await until('秘書官播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 20000);
+      expect('秘書官第一次出現播上線動畫', window.__nexusL2d.act() === 'online', String(window.__nexusL2d.act()));
+      await shot('l2d-5-online');
+      await until('上線動畫播完', () => !window.__nexusL2d.act(), 10000);
+    }
     await wait(800);
     const s1 = has ? (window.__nexusSelect('Sample'), await until('範例角色的立繪載入完成', () => (['live', 'failed'].includes(l2d()) ? l2d() : null))) : '';
     if (!has) { /* 沒有範例模型:不檢查實際播放 */ } else if (gl) {
@@ -58,6 +65,34 @@
       expect('平常的表情', frame().dataset.l2dState === 'neutral:', frame().dataset.l2dState);
       await wait(1500);
       await shot('l2d-1-live');
+      // ---- 點擊反應:真的點在畫面上(elementFromPoint 確認沒有被別的東西蓋住)
+      const act = () => window.__nexusL2d.act();
+      const tap = (fx, fy) => {
+        const r = frame().getBoundingClientRect();
+        const x = r.left + r.width * fx, y = r.top + r.height * fy;
+        const el = document.elementFromPoint(x, y);
+        if (!frame().contains(el)) return `被蓋住:${el?.className}`;
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+        return act();
+      };
+      let frames = 0; (function f() { frames++; requestAnimationFrame(f); })();
+      const rest = async () => { const n = frames; await until('反應播完', () => !act(), 8000).catch(e => { throw new Error(`${e.message}(這段時間畫面更新 ${frames - n} 次;0 次表示測試視窗被蓋住)`); }); };
+      const h1 = tap(0.5, 0.35);
+      expect('點頭 → 摸頭的反應', h1 === 'head', String(h1));
+      await wait(500);
+      await shot('l2d-4-head');
+      await rest();
+      const b1 = tap(0.5, 0.8);
+      expect('點身體 → 身體的反應', b1 === 'body', String(b1));
+      await rest();
+      const none = tap(0.02, 0.02);
+      expect('點空白處沒有反應', none === null, String(none));
+      await wait(4200);
+      let last = null;
+      for (let i = 0; i < 5; i++) { last = tap(0.5, 0.35); await wait(120); }
+      expect('一直點 → 搖頭抗議', last === 'annoyed', String(last));
+      await rest();
+      expect('反應播完仍在播放、回到平常的表情', l2d() === 'live' && frame().dataset.l2dState === 'neutral:', `${l2d()} ${frame().dataset.l2dState}`);
       // 休眠:asleep 對應到模型的 sleepy 表情(閉眼參數每幀套用)
       const sample = (await window.nexus.getSnapshot()).agents.find(x => x.name === 'Sample');
       await window.nexus.sleep(sample.id);
@@ -65,7 +100,12 @@
       expect('休眠時換成 sleepy 表情、仍在播放', st === 'asleep:sleepy' && l2d() === 'live', `${st} ${l2d()}`);
       await wait(1500);
       await shot('l2d-1b-asleep');
+      const z = tap(0.5, 0.35);
+      expect('休眠中被點 → 半睜眼又睡著', z === 'asleep', String(z));
+      await rest();
       await window.nexus.wake(sample.id);
+      await until('上線動畫', () => act() === 'online', 8000).catch(() => null);
+      expect('醒來時播上線動畫', act() === 'online', String(act()));
       await until('醒來', () => frame()?.dataset.l2dState === 'neutral:', 15000).catch(() => null);
       expect('醒來回到平常的表情', frame()?.dataset.l2dState === 'neutral:', frame()?.dataset.l2dState);
       // 同一個對話視窗裡換角色:L2D → L2D 要用新的 canvas 重新播放(舊的 canvas 卸載時 loseContext 過)
@@ -88,6 +128,29 @@
       } else log('略過換角色的檢查(沒有範例模型可以複製)');
     } else {
       expect('沒有 WebGL 時退回靜態圖', s1 === 'failed' && frame().querySelector('img')?.naturalWidth > 0, s1);
+    }
+
+    // ---- 基地的秘書官:點了有反應,離開再回來不重播上線動畫
+    if (gl && has) {
+      const sample = (await window.nexus.getSnapshot()).agents.find(x => x.name === 'Sample');
+      localStorage.setItem('nexus.adjutant', sample.id);
+      const goBase = async () => {
+        document.querySelector('.rail [data-nav="echelon"]')?.click();
+        await wait(700);
+        document.querySelector('.rail [data-nav="base"]')?.click();
+        await until('秘書官播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 15000);
+      };
+      await goBase();
+      await wait(300);
+      const f = document.querySelector('.hq-portrait .portrait-frame'), r = f.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height * 0.3, el = document.elementFromPoint(x, y);
+      if (f.contains(el)) el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+      expect('點秘書官有反應', window.__nexusL2d.act() === 'head', `${window.__nexusL2d.act()} ${el?.className}`);
+      await wait(500);
+      await shot('l2d-6-base-tap');
+      await goBase();
+      await wait(200);
+      expect('離開基地再回來不重播', window.__nexusL2d.act() === null, String(window.__nexusL2d.act()));
     }
 
     // ---- 沒有 L2D 或壞掉的角色:靜態圖,不佔名額

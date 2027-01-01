@@ -258,6 +258,7 @@ button.mute { font-size: 12px; }
 /* L2D 動態立繪(白板 #252):canvas 疊在靜態圖上面;播放中才把靜態圖藏起來,載入中、排隊、失敗時看到的都是靜態圖 */
 .portrait-frame { position: relative; }
 .portrait-frame .l2d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.portrait-frame.l2d-on { cursor: pointer; }
 .portrait-frame.l2d-on img { visibility: hidden; }
 .portrait-frame.mood-asleep .l2d-canvas { filter: brightness(0.75); }
 .dlg-portrait { align-items: stretch; }

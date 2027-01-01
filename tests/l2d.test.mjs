@@ -11,6 +11,8 @@ import {
   abiCompatible, formatSupported, modelMajor, LIVE_FPS,
 } from '../src/shared/l2d.ts';
 
+import { GESTURES, isHead, L2D_REACTIONS, resolveGesture, TapCounter, trackAt } from '../src/shared/l2d-react.ts';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const SAMPLE = join(ROOT, 'tests', 'fixtures', 'l2d-sample');
 let passed = 0;
@@ -27,6 +29,51 @@ await test('最小的 manifest:只有 format 與 model,其他用預設', () => {
   assert.deepEqual(r.manifest.view, { dialog: null, meeting: null });
   for (const m of L2D_MOODS) assert.deepEqual(r.manifest.states[m], DEFAULT_STATES[m]);
   assert.deepEqual(r.warnings, []);
+});
+
+await test('reactions:格式對的收下,錯的欄位忽略並記下', () => {
+  assert.deepEqual(parseL2dManifest(base).manifest.reactions, {});
+  const r = parseL2dManifest({ ...base, headBottom: 800, reactions: { head: { expression: 'shy', clip: 'Nod', ms: 99999 }, body: { expression: null }, annoyed: 3, asleep: { ms: 'x', clip: 5 }, other: {} } });
+  assert.equal(r.manifest.headBottom, 800);
+  assert.deepEqual(r.manifest.reactions, { head: { expression: 'shy', clip: 'Nod', ms: 10000 }, body: { expression: null, clip: null, ms: null }, asleep: { clip: null, ms: null } });
+  assert.equal(r.warnings.length, 3);
+  assert.equal(parseL2dManifest({ ...base, reactions: [] }).warnings.length, 1);
+});
+
+await test('內建動作:時間依序、從頭到尾,結束時回到原位', () => {
+  for (const k of L2D_REACTIONS) for (const [p, t] of Object.entries(GESTURES[k].tracks)) {
+    assert.equal(t[0][0], 0, `${k} ${p}`);
+    assert.equal(t.at(-1)[0], 1, `${k} ${p}`);
+    for (let i = 1; i < t.length; i++) assert.ok(t[i][0] > t[i - 1][0], `${k} ${p}`);
+    const rest = /^ParamEye[LR]Open$/.test(p) && k !== 'asleep' ? 1 : 0;
+    assert.equal(t.at(-1)[1], rest, `${k} ${p}`);
+  }
+  const t = [[0, 0], [0.5, 10], [1, 0]];
+  assert.deepEqual([-1, 0, 0.25, 0.5, 1, 2].map(x => trackAt(t, x)), [0, 0, 5, 10, 0, 0]);
+});
+
+await test('反應換成模型有的:沒有的參數與表情略過,片段優先,減少動態時只換表情', () => {
+  const rig = { expressions: ['smile'], clips: ['Nod'], parameters: ['ParamAngleZ'] };
+  const g = resolveGesture('head', undefined, rig);
+  assert.equal(g.expression, 'smile');
+  assert.deepEqual(g.tracks.map(([p]) => p), ['ParamAngleZ']);
+  const c = resolveGesture('head', { clip: 'Nod', ms: 900, expression: null }, rig);
+  assert.deepEqual([c.clip, c.ms, c.expression, c.tracks.length], ['Nod', 900, null, 0]);
+  assert.equal(resolveGesture('head', { clip: 'None', ms: null }, rig).tracks.length, 1);
+  const s = resolveGesture('head', { clip: 'Nod', ms: null }, rig, true);
+  assert.deepEqual([s.clip, s.expression, s.tracks.length], [null, 'smile', 0]);
+  assert.equal(resolveGesture('asleep', undefined, rig, true), null);
+  assert.equal(resolveGesture('head', undefined, { expressions: [], clips: [], parameters: [] }), null);
+});
+
+await test('連點計數與頭的判斷', () => {
+  const c = new TapCounter(3, 1000);
+  assert.deepEqual([0, 100, 200, 300, 2000, 2100, 2200].map(t => c.tap(t)), [false, false, true, false, false, false, true]);
+  assert.equal(isHead(9999, 'HitAreaHead', null, 2000, null), true);
+  assert.equal(isHead(700, 'HitArea1', [0, 100, 800, 1400], 2000, null), true);
+  assert.equal(isHead(900, null, [0, 100, 800, 1400], 2000, null), false);
+  assert.equal(isHead(600, null, null, 2000, null), false);
+  assert.equal(isHead(600, null, null, 2000, 650), true);
 });
 
 await test('格式不對的 manifest 整份拒絕', () => {

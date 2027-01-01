@@ -11,6 +11,8 @@
 import { P2LPlayer, type P2LRuntime } from './vendor/p2l/p2l.js';
 import wasmBase64 from './vendor/p2l/p2l_runtime.wasm?base64';
 import { abiCompatible, dueFrame, focusView, formatSupported, L2D_LIMITS, resolveState, type L2dManifest, type L2dMood, type L2dPlace, type ResolvedState } from '../../shared/l2d';
+import { isHead, isScaled, resolveGesture, TapCounter, trackAt, type L2dReaction, type ResolvedGesture } from '../../shared/l2d-react';
+import { motionOff } from './motion-mode';
 import { speechLevel, wantLipSync } from './sound';
 
 const BLINK = 1, BREATH = 2, LOOK = 4;
@@ -87,6 +89,13 @@ interface Entry {
   last: number;
   lipOn: boolean;
   lip: number;
+  /** 正在播的反應(點擊、上線);t 是已經播了幾毫秒。 */
+  act: { g: ResolvedGesture; t: number; expressed: boolean } | null;
+  /** 參數的預設值與範圍。 */
+  ranges: Map<string, { min: number; max: number; default: number }>;
+  /** 換表情(一樣的不重設)。 */
+  wear: (id: string | null) => void;
+  endAct: () => void;
 }
 
 const entries = new Set<Entry>();
@@ -112,8 +121,9 @@ function step(e: Entry, now: number): void {
   const asleep = e.state.mood === 'asleep';
   // 每幀都套用的參數(例如 asleep 閉眼)
   for (const [k, v] of e.state.params) p.setParameter(k, v);
+  if (e.act) stepAct(e, e.act, dt * 1000);
   // 視線:狀態有指定就固定,否則跟著滑鼠
-  if (e.state.look) p.lookAt(e.state.look[0], e.state.look[1]);
+  if (e.state.look && !e.act) p.lookAt(e.state.look[0], e.state.look[1]);
   else if (Number.isFinite(mouse.x)) {
     const r = e.canvas.getBoundingClientRect();
     const x = (mouse.x - (r.left + r.width / 2)) / Math.max(r.width * 2, 1);
@@ -125,9 +135,41 @@ function step(e: Entry, now: number): void {
   const level = e.agentId && !asleep ? speechLevel(e.agentId) : 0;
   e.lip = level > e.lip ? level : e.lip * 0.6 + level * 0.4;
   if (e.lip > 0.02) { p.lipSync(e.lip); e.lipOn = true; }
-  else if (e.lipOn) { p.lipSync(0); p.behaviors(asleep ? BREATH | LOOK : ALL); e.lipOn = false; e.lip = 0; }
+  else if (e.lipOn) { p.lipSync(0); p.behaviors(flagsOf(e)); e.lipOn = false; e.lip = 0; }
   p.update(dt);
   p.draw();
+}
+
+/** 休眠時、以及反應正在控制眼睛時關掉自動眨眼。 */
+const flagsOf = (e: Entry): number => (e.state.mood === 'asleep' || e.act?.g.tracks.some(([k]) => isScaled(k)) ? BREATH | LOOK : ALL);
+
+/** 反應的一幀:在狀態的參數上面疊動作,到時間就還原。開機畫面還蓋著時停在第一格。 */
+function stepAct(e: Entry, act: NonNullable<Entry['act']>, ms: number): void {
+  if (act.g.kind !== 'online' || !document.querySelector('.boot')) act.t += ms;
+  const t = act.t / act.g.ms;
+  if (t >= 1) { e.endAct(); return; }
+  if (!act.expressed && t >= act.g.exprAt) {
+    act.expressed = true;
+    if (act.g.expression) e.wear(act.g.expression);
+  }
+  for (const [k, track] of act.g.tracks) {
+    const r = e.ranges.get(k);
+    if (!r) continue;
+    const base = e.state.params.find(([n]) => n === k)?.[1] ?? r.default;
+    const v = isScaled(k) ? r.default * trackAt(track, t) : base + trackAt(track, t);
+    e.player.setParameter(k, Math.max(r.min, Math.min(r.max, v)));
+  }
+}
+
+/** 點到的位置有沒有畫到角色(透明的地方不算)。畫完馬上讀,不需要保留繪圖緩衝區。 */
+function onModel(p: P2LPlayer, clientX: number, clientY: number): boolean {
+  const r = p.canvas.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  p.draw();
+  const px = new Uint8Array(4);
+  p.gl.bindFramebuffer(p.gl.FRAMEBUFFER, null);
+  p.gl.readPixels(Math.floor(((clientX - r.left) / r.width) * p.canvas.width), Math.floor((1 - (clientY - r.top) / r.height) * p.canvas.height), 1, 1, p.gl.RGBA, p.gl.UNSIGNED_BYTE, px);
+  return px[3] > 24;
 }
 
 function kick(): void {
@@ -147,9 +189,11 @@ function listen(): void {
 
 export interface LiveHandle {
   setMood(mood: L2dMood): void;
+  /** 點了畫面上的這個位置:點到角色就做反應,回傳是哪一種;點到空白處是 null。 */
+  tap(clientX: number, clientY: number): L2dReaction | null;
   dispose(): void;
   /** 除錯與測試用:模型實際有的表情、動作,以及目前套用的設定。 */
-  info(): { expressions: string[]; clips: string[]; state: ResolvedState };
+  info(): { expressions: string[]; clips: string[]; state: ResolvedState; act: L2dReaction | null };
 }
 
 /** stop → dispose → loseContext;context 已經被收回時不再 loseContext。 */
@@ -162,7 +206,7 @@ function release(player: P2LPlayer, lost: boolean): void {
  * 在 canvas 上建立一個 player。失敗會丟出錯誤(呼叫端退回靜態圖);WebGL context 被瀏覽器收回時呼叫 onLost。
  * canvas 要已經在畫面上、有大小,而且是新的(用過 loseContext 的 canvas 不能再用)。version 是主行程給的模型檔版本。
  */
-export async function mountLive(o: { canvas: HTMLCanvasElement; character: string; manifest: L2dManifest; version: string; place: L2dPlace; mood: L2dMood; agentId: string; onLost: () => void }): Promise<LiveHandle> {
+export async function mountLive(o: { canvas: HTMLCanvasElement; character: string; manifest: L2dManifest; version: string; place: L2dPlace; mood: L2dMood; agentId: string; /** 一出現就播上線動畫。 */ online?: boolean; onLost: () => void }): Promise<LiveHandle> {
   listen();
   const [rt, bytes] = await Promise.all([loadRuntime(), modelBytes(o.character, o.version)]);
   const support = typeof rt.p2l_format_support === 'function' ? cString(rt, rt.p2l_format_support()) : '';
@@ -175,25 +219,55 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
     const fit = () => { player.view = focusView(focus, player.width, player.height, o.canvas.clientWidth, o.canvas.clientHeight); };
     fit();
     // 參數的預設值:離開設過參數的表情(例如 asleep 把眼睛設成 0)時要還原,setParameter 設的值會一直留著
-    const defaults = new Map(player.parameterRanges().map(r => [r.id, r.default]));
-    const e: Entry = { player, canvas: o.canvas, agentId: o.agentId, state: resolveState(o.manifest, o.mood, player), visible: true, fps: o.manifest.fps, drawn: 0, last: performance.now(), lipOn: false, lip: 0 };
+    const ranges = new Map(player.parameterRanges().map(r => [r.id, r]));
+    const e: Entry = { player, canvas: o.canvas, agentId: o.agentId, state: resolveState(o.manifest, o.mood, player), visible: true, fps: o.manifest.fps, drawn: 0, last: performance.now(), lipOn: false, lip: 0, act: null, ranges, wear: id => wear(id), endAct: () => endAct() };
     let clip: string | null = null;
+    // 目前套用的表情;一樣的不重設,免得又淡入一次
+    let worn: string | null = null;
+    const wear = (id: string | null) => { if (id !== worn) { worn = id; player.expression(id); } };
     let asleep = false;
     const apply = (s: ResolvedState, first = false) => {
       const prev = first ? [] : e.state.params;
       e.state = s;
-      for (const [k] of prev) if (!s.params.some(([n]) => n === k)) player.setParameter(k, defaults.get(k) ?? 0);
-      player.expression(s.expression);
+      for (const [k] of prev) if (!s.params.some(([n]) => n === k)) player.setParameter(k, ranges.get(k)?.default ?? 0);
+      // 反應播到一半時表情先不換,播完再套用
+      if (!e.act) wear(s.expression);
       if (s.clip !== clip) { player.play(s.clip); clip = s.clip; }
       // 休眠:關掉自動眨眼(只留呼吸與視線),醒來再打開;嘴型同步也先關掉
       const sleepNow = s.mood === 'asleep';
       if (sleepNow !== asleep || first) {
         asleep = sleepNow;
         if (asleep && e.lipOn) { player.lipSync(0); e.lipOn = false; e.lip = 0; }
-        player.behaviors(asleep ? BREATH | LOOK : ALL);
+        player.behaviors(flagsOf(e));
       }
     };
+    /** 結束反應:動過的參數、表情、動作片段與眨眼都回到目前狀態的樣子。 */
+    const endAct = () => {
+      const act = e.act;
+      if (!act) return;
+      e.act = null;
+      for (const [k] of act.g.tracks) player.setParameter(k, e.state.params.find(([n]) => n === k)?.[1] ?? ranges.get(k)?.default ?? 0);
+      wear(e.state.expression);
+      if (act.g.clip) player.play(clip);
+      player.behaviors(flagsOf(e));
+    };
+    const react = (kind: L2dReaction): L2dReaction | null => {
+      const g = resolveGesture(kind, o.manifest.reactions[kind], player, motionOff());
+      if (!g) return null;
+      endAct();
+      // 等你處理、出錯時的表情有意義,只做動作不換表情
+      if (e.state.mood === 'asking' || e.state.mood === 'troubled') g.expression = null;
+      e.act = { g, t: 0, expressed: false };
+      if (kind === 'online') wear(null);
+      if (g.clip) player.play(g.clip);
+      player.behaviors(flagsOf(e));
+      kick();
+      return kind;
+    };
+    const taps = new TapCounter();
     apply(e.state, true);
+    // 第一幀之前就擺好低頭閉眼的姿勢,才不會先看到睜眼的樣子
+    if (o.online && !motionOff() && react('online')) stepAct(e, e.act!, 0);
     const resize = new ResizeObserver(fit);
     resize.observe(o.canvas);
     // 元素不在畫面上(捲走、display:none、對話視窗收起)時不畫
@@ -220,9 +294,24 @@ export async function mountLive(o: { canvas: HTMLCanvasElement; character: strin
     player.draw();
     kick();
     return {
-      setMood: mood => { if (!disposed) apply(resolveState(o.manifest, mood, player)); },
+      setMood: mood => {
+        if (disposed || mood === e.state.mood) return;
+        const woke = e.state.mood === 'asleep' && mood !== 'asleep';
+        // 睡著、等你處理、出錯要馬上看得出來,不等反應播完
+        if (woke || mood === 'asleep' || mood === 'asking' || mood === 'troubled') endAct();
+        apply(resolveState(o.manifest, mood, player));
+        if (woke && mood !== 'asking' && mood !== 'troubled' && !motionOff()) react('online');
+      },
+      tap: (x, y) => {
+        // 上線動畫播完之前不打斷
+        if (disposed || e.act?.g.kind === 'online' || !onModel(player, x, y)) return null;
+        if (e.state.mood === 'asleep') return react('asleep');
+        if (taps.tap(performance.now())) return react('annoyed');
+        const head = isHead(player.toRig(x, y)[1], player.hitTest(x, y), focus, player.height, o.manifest.headBottom);
+        return react(head ? 'head' : 'body');
+      },
       dispose: () => dispose(false),
-      info: () => ({ expressions: [...player.expressions], clips: [...player.clips], state: e.state }),
+      info: () => ({ expressions: [...player.expressions], clips: [...player.clips], state: e.state, act: e.act?.g.kind ?? null }),
     };
   } catch (err) {
     if (cleanup) cleanup(); else release(player, false);

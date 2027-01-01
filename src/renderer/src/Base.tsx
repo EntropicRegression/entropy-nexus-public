@@ -51,7 +51,7 @@ export function Base({ agents, chiefId, links, meetings, boardPending, boardOpen
       <section className="hq-adj" aria-label="秘書官">
         <div className="hq-stage">
           <i className="hq-ring" aria-hidden />
-          {adj && !covered && mode !== 'off' && <div key={adj.id} className="hq-portrait"><Portrait backend={adj.backend} state={adj.state} character={adj.character} agentId={adj.id} /></div>}
+          {adj && !covered && mode !== 'off' && <div key={adj.id} className="hq-portrait"><Portrait backend={adj.backend} state={adj.state} character={adj.character} agentId={adj.id} greet /></div>}
         </div>
         <header className="hq-id">
           <small aria-hidden>ADJUTANT</small>

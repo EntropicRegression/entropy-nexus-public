@@ -19,6 +19,8 @@ export class P2LPlayer {
   setParameter(id: string, value: number): void;
   parameterRanges(): { id: string; min: number; max: number; default: number }[];
   behaviors(flags: number): void;
+  toRig(clientX: number, clientY: number): [number, number];
+  hitTest(clientX: number, clientY: number): string | null;
   start(): void;
   stop(): void;
   update(dt: number): void;
