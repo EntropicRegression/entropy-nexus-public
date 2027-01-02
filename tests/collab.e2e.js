@@ -14,6 +14,8 @@
   try {
     // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
+    // 視窗不到 1100 寬(CI 的螢幕)時詳情欄預設收起:先展開,連線清單才看得到
+    if (!document.querySelector('.map-brief')) { document.querySelector('.map-toggle').click(); await wait(400); }
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, backend) => window.nexus.createAgent({ name, character: '', model: '', backend, cwd, permissionMode: 'auto' });
