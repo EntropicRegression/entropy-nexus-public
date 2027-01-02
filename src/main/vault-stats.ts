@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Backend, DispatchEntry, MemoryEntry, TaskInfo } from '../shared/types';
-import { BACKEND_LABEL } from '../shared/types.ts';
+import { BACKEND_ID_RE, isBuiltinBackend, backendInfos, backendTable, type BackendInfo } from '../shared/backends.ts';
 import { computeNodeStats, isWorkTask } from '../shared/node-stats.ts';
 import { parseFrontMatter } from './memory-vault.ts';
 import type { CharacterImages } from './vault-images.ts';
@@ -60,10 +60,24 @@ export interface StatsInput {
   sessionFileExists?(backend: Backend, sessionId: string): boolean;
   /** 已終止節點的獨立工作區被刪掉、但能在原位置重建(接回時先問再重建);沒提供時不算。 */
   rebuildable?(nodeId: string): boolean;
+  /** 節點的經歷(新的在前,見 store.ts 的 node_sessions);沒提供時每個節點都是空清單。 */
+  segments?(nodeId: string): StatsSegment[];
+  /** 工作目錄所屬的專案ID;還算不出來是 null。 */
+  projectIdOf?(cwd: string): string | null;
+  /** 節點別名:舊 ID → 現在的 ID(2.0 白板 #243 之後才會有);沒提供是空的。 */
+  aliases?: Record<string, string>;
+  /** 後台表要列的後台(白板 #249);沒提供時用目前登記的全部後台。 */
+  backends?: BackendInfo[];
 }
 
+/** 經歷的一段(和 store.ts 的 NodeSegment 同形)。 */
+export interface StatsSegment { sessionId: string; backend: Backend; cwd: string; startedAt: number; endedAt: number | null; endReason: string | null; handoff: string | null }
+
+/** 統計檔格式版本(docs/統計檔v2格式.md)。只新增欄位、不改舊欄位,舊版的記憶庫管理 app 照樣讀得懂。 */
+export const STATS_FORMAT_VERSION = 2;
+
 /** 統計檔用的存點摘要(來自存點.json)。path 相對記憶庫根目錄。 */
-export interface SavepointSummary { path: string; time: string; backend: Backend; size: number; sessionId: string }
+export interface SavepointSummary { path: string; time: string; backend: Backend; size: number; sessionId: string; /** 已知損壞(白板 #244:主控台驗過 sha256 確定損壞才標;沒驗過或讀不到不算)。 */ damaged?: boolean }
 
 /** 專案ID 是不是主控台產生的路徑形式(正規化後:磁碟代號 c:/…、或 / 開頭,含 //server/share);名稱形式的不是。 */
 export const isProjectPath = (id: string | null | undefined): id is string => !!id && /^(?:[a-zA-Z]:\/|\/)/.test(id);
@@ -103,6 +117,12 @@ export function buildVaultStats(i: StatsInput) {
   const latest = new Map<string, ArchiveInfo>();
   for (const a of i.archives) { const o = latest.get(a.nodeId); if (!o || a.at >= o.at) latest.set(a.nodeId, a); }
 
+  // 別名:舊 ID → 現在的 ID。指向自己、或不是字串的不收;前身ID 是指向某個節點的所有舊 ID(排序固定)
+  const aliases: Record<string, string> = {};
+  for (const [from, to] of Object.entries(i.aliases ?? {})) if (typeof to === 'string' && from && to && from !== to) aliases[from] = to;
+  const predecessors = new Map<string, string[]>();
+  for (const [from, to] of Object.entries(aliases)) predecessors.set(to, [...(predecessors.get(to) ?? []), from].sort());
+
   const nodes: Record<string, unknown> = {};
   const add = (n: NodeLite, status: '線上' | '休眠' | '封存', onBoard: boolean, known: boolean) => {
     if (nodes[n.id]) return;
@@ -115,16 +135,22 @@ export function buildVaultStats(i: StatsInput) {
     const sessionId = n.sessionId || a?.sessionId || null;
     const backend = n.backend ?? a?.backend ?? null;
     const dirOk = !!n.cwd && i.dirExists(n.cwd);
-    const cli = !sessionId || !backend ? false : i.cliSessions ? i.cliSessions.has(`${backend}:${sessionId}`) : null;
+    // 自訂後台(白板 #249)查不到 CLI 的紀錄,當作不知道(null)
+    const cli = !sessionId || !backend ? false : !isBuiltinBackend(backend) ? null : i.cliSessions ? i.cliSessions.has(`${backend}:${sessionId}`) : null;
     // 存點:可還原 = 已終止(在資料庫的已終止清單、不在面板上)、工作目錄還在、存點是這個節點目前那段對話的
     const rebuild = !onBoard && known && (i.rebuildable?.(n.id) ?? false);
     const resumable = !onBoard && canResume({ sessionId: n.sessionId, cwd: n.cwd }, known, p => i.dirExists(p) || rebuild);
     // 原檔還在:只對節點目前那段對話的存點有意義(喚醒接回的一定是目前那段);舊 session 的存點是 null,只列出
     const fileOk = !i.sessionFileExists || !n.sessionId || !n.backend ? null : i.sessionFileExists(n.backend, n.sessionId);
     const sps = (i.savepoints?.(n.id) ?? []).map(sp => {
-      const current = !!n.sessionId && sp.sessionId === n.sessionId;
-      return { 路徑: sp.path, 時間: sp.time, 後台ID: sp.backend, 大小: sp.size, 原檔還在: current ? fileOk : null, 可還原: resumable && current };
+      const current = !!n.sessionId && sp.sessionId === n.sessionId && (!n.backend || sp.backend === n.backend);
+      const damaged = sp.damaged === true;
+      return { 路徑: sp.path, 時間: sp.time, 後台ID: sp.backend, 大小: sp.size, 原檔還在: current ? fileOk : null, 可還原: resumable && current && !damaged, sessionId: sp.sessionId, 損壞: damaged, 還原對象: false };
     });
+    // 還原對象:接回時實際會還原的那一份 = 原檔不在時，新到舊第一份可還原的(和主控台接回時的挑法相同);最多一份。
+    // 原檔還在(接回直接用原檔)或沒檢查原檔(fileOk 是 null)時沒有還原對象
+    const target = fileOk === false ? sps.find(sp => sp.可還原) : undefined;
+    if (target) target.還原對象 = true;
     // 可接回 = 點喚醒會有結果,和喚醒網址共用 canWake(還原支援之前只看原檔)
     const wakeable = !onBoard && canWake({ sessionId: n.sessionId, cwd: n.cwd }, known, i.dirExists, fileOk, sps.some(s => s.可還原), rebuild);
     nodes[n.id] = {
@@ -147,14 +173,31 @@ export function buildVaultStats(i: StatsInput) {
         // 點喚醒會有結果:主控台資料庫的已終止節點才算(只存在於封存檔的不算),而且原檔還在或有可還原的存點
         可接回: wakeable,
       },
-      // 對話存點(新的在前):原檔還在 → 可直接喚醒;原檔不在且可還原 → 可從存點還原(喚醒網址一律用最新一份可還原的)
+      // 對話存點(新的在前):原檔還在 → 可直接喚醒;原檔不在且可還原 → 可從存點還原(喚醒網址一律用最新一份可還原的,即 還原對象)
       存點: sps,
+      // 以下是格式版本 2(docs/統計檔v2格式.md)
+      經歷: (i.segments?.(n.id) ?? []).map(g => ({
+        sessionId: g.sessionId, 後台ID: g.backend,
+        開始: new Date(g.startedAt).toISOString(), 結束: g.endedAt === null ? null : new Date(g.endedAt).toISOString(),
+        專案ID: g.cwd ? i.projectIdOf?.(g.cwd) ?? null : null,
+        結束原因: g.endReason, 交接摘要: g.handoff,
+      })),
+      目前專案ID: n.cwd ? i.projectIdOf?.(n.cwd) ?? null : null,
+      前身ID: predecessors.get(n.id) ?? [],
     };
   };
   for (const n of i.live) add(n, n.state === 'sleeping' ? '休眠' : '線上', true, !!n.sessionId);
   for (const n of i.removed) add(n, '封存', false, true);
   for (const a of latest.values()) {
     add({ id: a.nodeId, name: a.name, character: a.character, backend: a.backend, sessionId: a.sessionId, cwd: a.cwd }, '封存', false, false);
+  }
+  // 合計(2.0 白板 #243):自己加上所有前身ID(節點別名指過來的舊 ID)的數字，由主控台算好;沒有前身時等於自己的數字。
+  // 舊 ID 那筆照樣保留自己的數字(刪掉別名就能還原),所以讀取端用 合計 就不必自己相加
+  const SUM_KEYS = ['任務數', '完成數', '驗收數', '退回數', '判例數'] as const;
+  for (const [id, node] of Object.entries(nodes) as Array<[string, Record<string, unknown>]>) {
+    const ids = [id, ...(predecessors.get(id) ?? [])];
+    const total = (k: string) => ids.reduce((s, x) => s + (Number((nodes[x] as Record<string, unknown> | undefined)?.[k]) || 0), 0);
+    node.合計 = Object.fromEntries(SUM_KEYS.map(k => [k, total(k)]));
   }
 
   const since = i.now - COLLAB_DAYS * DAY;
@@ -222,6 +265,7 @@ export function buildVaultStats(i: StatsInput) {
   for (const c of i.cases) if (c.kind === 'case' && c.scope === '專案' && isProjectPath(c.projectId)) addProject(c.projectId, c.projectId.split('/').pop() ?? c.projectId);
   for (const c of collabProject.values()) addProject(c.專案ID, c.專案);
   return {
+    格式版本: STATS_FORMAT_VERSION,
     更新時間: new Date(i.now).toISOString(),
     圖像目錄: i.portraitsDir,
     節點: nodes,
@@ -232,6 +276,9 @@ export function buildVaultStats(i: StatsInput) {
     協作專案不含總管: [...collabProject.values()].sort((a, b) => b.last - a.last).map(c => ({ 從: c.從, 到: c.到, 專案ID: c.專案ID, 專案: c.專案, 次數: c.次數, 最後: new Date(c.last).toISOString() })),
     專案表: table,
     總管任期: terms.map(t => ({ 節點: t.id, 名稱: t.name, 開始: new Date(t.from).toISOString(), 結束: t.to === null ? null : new Date(t.to).toISOString() })),
+    節點別名: aliases,
+    // 後台表(白板 #249,和寶庫對齊):每個後台的顯示名稱與外框顏色,寶庫用來畫沒有廠牌立繪的後台
+    後台表: backendTable(i.backends ?? backendInfos()),
   };
 }
 
@@ -249,7 +296,7 @@ const str = (v: unknown): string => (Array.isArray(v) ? v.join('、') : String(v
 /** 讀封存檔的屬性(只讀檔頭);圖像路徑解析成絕對路徑,檔案不在就是 null。 */
 export function readArchives(vaultDir: string, entries: MemoryEntry[]): ArchiveInfo[] {
   const out: ArchiveInfo[] = [];
-  const labelToId = new Map(Object.entries(BACKEND_LABEL).map(([id, label]) => [label, id as Backend]));
+  const labelToId = new Map(backendInfos().map(b => [b.label, b.id]));
   for (const e of entries) {
     if (e.kind !== 'node' || e.status !== '封存' || !e.nodeId || !ARCHIVE_RE.test(e.path)) continue;
     let meta;
@@ -262,7 +309,7 @@ export function readArchives(vaultDir: string, entries: MemoryEntry[]): ArchiveI
       return existsSync(p) ? p : null;
     };
     const idRaw = str(meta.get('後台ID'));
-    const backend = (idRaw in BACKEND_LABEL ? idRaw : labelToId.get(str(meta.get('後台')))) as Backend | undefined;
+    const backend: Backend | undefined = BACKEND_ID_RE.test(idRaw) ? idRaw : labelToId.get(str(meta.get('後台')));
     const rate = meta.get('完成率');
     const character = str(meta.get('角色'));
     out.push({

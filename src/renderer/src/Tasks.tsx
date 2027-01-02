@@ -3,7 +3,7 @@ import type { AgentInfo, TaskInfo, TaskStatus, TaskVerdict } from '../../shared/
 import { sourceLabel } from '../../shared/collab';
 import { suspectCumulative } from '../../shared/spend-suspect';
 import type { FlowRunView } from '../../shared/flow';
-import { BACKEND_COLOR, hex } from './theme';
+import { backendColorNum, hex } from './theme';
 import { FlowCards } from './Flow';
 
 const LABEL: Record<TaskStatus, string> = { running: '執行中', awaiting: '待授權', done: '完成', failed: '失敗', interrupted: '已中斷' };
@@ -124,7 +124,7 @@ export function TaskPanel({ tasks, chiefId, agents, selectedId, onSelect, onRevi
                 onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); void window.nexus.cancelQueued(a.id, q.id); } }}>取消</span>
             </span>
             <span className="task-title">{q.text}</span>
-            <span className="task-who"><i style={{ background: hex(BACKEND_COLOR[a.backend]) }} />{a.name}{a.model ? ` · ${a.model}` : ''}</span>
+            <span className="task-who"><i style={{ background: hex(backendColorNum(a.backend)) }} />{a.name}{a.model ? ` · ${a.model}` : ''}</span>
           </div>
         ))}
         {sorted.map(t => {
@@ -140,7 +140,7 @@ export function TaskPanel({ tasks, chiefId, agents, selectedId, onSelect, onRevi
               <span className="task-title">{t.title}</span>
               {sourceLabel(t, chiefId) && <span className="task-from" data-from={t.source}>{sourceLabel(t, chiefId)}</span>}
               <span className="task-who">
-                <i style={{ background: hex(BACKEND_COLOR[t.backend]) }} />
+                <i style={{ background: hex(backendColorNum(t.backend)) }} />
                 {t.agentName}{t.model ? ` · ${t.model}` : ''}{alive ? '' : '(已移除)'}
               </span>
               {t.endedAt === null && agents[t.agentId]?.detail && <span className="task-now">目前:{agents[t.agentId].detail}</span>}

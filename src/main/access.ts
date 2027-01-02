@@ -53,6 +53,7 @@ const ADMIN_QUIET: Rule = { level: 'admin', log: false };
 const RPC: Record<string, Rule> = {
   snapshot: read(),
   history: read('agent'),
+  report: read('agent'),
   worktreeStatus: read('agent'),
   taskChanges: read('task'),
   // 驗收:操作以上的角色、只限看得到的節點(依任務 id 找節點)
@@ -79,6 +80,9 @@ const RPC: Record<string, Rule> = {
   getAvatar: read(),
   // 只有完整角色能用,而且只是讀取或太頻繁,不寫紀錄
   remoteStatus: ADMIN_QUIET, remoteAudit: ADMIN_QUIET, observeStatus: ADMIN_QUIET, getPersona: ADMIN_QUIET, oldSessions: ADMIN_QUIET, getAgyAllow: ADMIN_QUIET,
+  findContinuable: ADMIN_QUIET,
+  aliasView: ADMIN_QUIET,
+  healthCheck: ADMIN_QUIET,
   findMemoryArchive: ADMIN_QUIET,
   // 主面板節點順序(白板 #180):只限完整權限;只是版面,不記進操作紀錄
   nodeOrder: ADMIN_QUIET,
@@ -91,6 +95,7 @@ const HTTP: Record<string, Rule> = {
   'GET /api/meta': read(),
   'GET /api/stream': read(),
   'GET /api/portrait': read(),
+  'GET /api/portrait-l2d': read(),
   'GET /api/history': read('agent'),
   'GET /api/file': read('agent'),
   'GET /api/worktree': read('agent'),
@@ -197,7 +202,8 @@ export function filterSnapshot<T extends Pick<Snapshot, 'agents' | 'tasks'> & Pa
  * 終端機輸出與外部觀察節點只給完整角色。
  */
 export function filterUpdate(u: Update, access: RemoteAccess, rootOf: (id: string) => string | null): Update | null {
-  if (access.role === 'full') return u;
+  // 桌面助手只在主控台那台電腦設定,不推給遠端
+  if (access.role === 'full') { if (u.companion === undefined) return u; const { companion: _c, ...rest } = u; return Object.keys(rest).length ? rest : null; }
   const see = (id: string) => visible(access, rootOf(id));
   const out: Update = {};
   if (u.agent && visible(access, u.agent.parentId ? rootOf(u.agent.id) : u.agent.id)) out.agent = u.agent;

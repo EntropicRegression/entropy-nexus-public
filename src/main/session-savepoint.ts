@@ -354,6 +354,33 @@ export function savepointSummaries(vaultDir: string, nodeId: string): Array<{ pa
   return out;
 }
 
+/**
+ * 檢查一份存點是不是完整(白板 #244):說明檔讀得到、每個檔案都在、大小與 sha256 都對得上。只讀,不寫任何東西。
+ * 還原前一定會檢查;接回時用它挑「最新一份沒損壞的」(最新的壞了就改用較舊的)。
+ */
+export async function verifySavepoint(vaultDir: string, dir: string): Promise<{ ok: true } | { ok: false; reason: string; damaged: boolean }> {
+  // 說明檔暫時被鎖住(同步、防毒)不算損壞;不存在或內容壞掉才算
+  try { readFileSync(join(vaultDir, ...dir.split('/'), SAVEPOINT_MANIFEST)); } catch (e) {
+    const c = errCode(e);
+    if (c !== 'ENOENT' && c !== 'ENOTDIR') return { ok: false, reason: `讀不到存點的說明檔(${c || 'error'})`, damaged: false };
+  }
+  const m = readSavepoint(vaultDir, dir);
+  if (!m || !Array.isArray(m.檔案)) return { ok: false, reason: '存點的說明檔讀不到或格式不對', damaged: true };
+  const base = join(vaultDir, ...dir.split('/'), 'files');
+  for (const f of m.檔案) {
+    if (typeof f?.位置 !== 'string' || typeof f?.根目錄 !== 'string') return { ok: false, reason: '存點的說明檔格式不對', damaged: true };
+    const src = join(base, f.根目錄, ...f.位置.split('/'));
+    if (!isPlainFile(src)) return { ok: false, reason: `存點缺少檔案:${f.位置}`, damaged: true };
+    try {
+      if (statSync(src).size !== f.大小 || (await sha256File(src)) !== f.sha256) return { ok: false, reason: `存點的檔案已損壞(檢查碼不符):${f.位置}`, damaged: true };
+    } catch (e) {
+      // 讀不到(被鎖住等)不算損壞,下次再檢查
+      return { ok: false, reason: `讀不到存點的檔案(${errCode(e) || 'error'}):${f.位置}`, damaged: false };
+    }
+  }
+  return { ok: true };
+}
+
 const ROOT_OF: Record<Backend, RootKey> = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
 /** Windows 不能用的檔名:保留名稱、特殊字元(含 ADS 的 :)、控制字元、結尾的 . 或空白。 */
 const WIN_RESERVED = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$/i;
@@ -416,11 +443,8 @@ export async function restoreSavepoint(vaultDir: string, dir: string, roots: Ses
   }
   const base = join(vaultDir, ...dir.split('/'), 'files');
   // 第一階段:只讀,確認存點完整
-  for (const f of m.檔案) {
-    const src = join(base, f.根目錄, ...f.位置.split('/'));
-    if (!isPlainFile(src)) return { ok: false, reason: `存點缺少檔案:${f.位置}` };
-    if (statSync(src).size !== f.大小 || (await sha256File(src)) !== f.sha256) return { ok: false, reason: `存點的檔案已損壞(檢查碼不符):${f.位置}` };
-  }
+  const check = await verifySavepoint(vaultDir, dir);
+  if (!check.ok) return check;
   // 第二階段:放回,不覆蓋;主檔最後
   const ordered = [...m.檔案.filter(f => !isMainFile(f.位置, m.sessionId)), ...m.檔案.filter(f => isMainFile(f.位置, m.sessionId))];
   let restored = 0, kept = 0;

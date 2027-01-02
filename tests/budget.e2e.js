@@ -33,7 +33,9 @@
 
     // 把額度上限設得比已用的低:同一家後台的節點應該被擋下
     const limit = Math.max(1, used - 5);
-    const field = [...document.querySelectorAll('.limit')].find(l => l.textContent.includes('額度上限')).querySelector('input');
+    // 額度上限的欄位在「⚙ 設定 → 執行與額度」
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="exec"]').click(); await wait(400); }
+    const field = [...document.querySelectorAll('.settings-drawer .limit')].find(l => l.textContent.includes('額度上限')).querySelector('input');
     await window.nexus.setQuotaStop(limit);
     await wait(400);
     log('頂部額度上限欄位', field.value);

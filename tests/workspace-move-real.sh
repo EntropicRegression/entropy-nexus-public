@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 工作區轉移的真實驗證(W4;真正的 CLI,會用到一點額度,會動真實的工具資料夾,但只動這次建立的測試節點自己的對話檔)。
 # 用法:先 npm run build,再在 app 資料夾執行  bash tests/workspace-move-real.sh <move|rebuild> <後台> [模型]
-#   move 只支援 claude、codex(Antigravity 換資料夾後 shell 仍綁舊資料夾,不支援);rebuild 三家都可以。
+#   move、rebuild 三家都可以;Antigravity 的 move 走實驗功能「改寫對話檔」(白板 #253),檢查 run_command 的預設目錄。
 #   主控台資料(資料庫、記憶庫、存點、獨立工作區)與測試資料夾、測試用 git 版本庫都放在暫存資料夾,結束時整個刪掉。
 set -u
 cd "$(dirname "$0")/.."
@@ -37,6 +37,8 @@ fi
 
 # 清理:先備份再刪測試節點的對話檔;Claude 在測試資料夾對應的 projects/ 資料夾只剩空資料夾時一併移除
 if [ -n "$SID" ]; then node --no-warnings tests/savepoint-real-files.mjs cleanup "$PROFILE_W" "$BACKEND" "$SID" "$(cygpath -w "$T/backup")" || stop "清理對話檔失敗"; fi
+# Antigravity 轉移時主控台另外備份的對話檔(只有這段測試對話的)
+if [ "$BACKEND" = antigravity ] && [[ "$SID" =~ ^[0-9a-f-]{36}$ ]]; then rm -rf "$HOME/.gemini/antigravity-cli/conversations-backup/$SID"-move-*; fi
 if [ "$BACKEND" = claude ]; then
   for d in "$HOME"/.claude/projects/*nexus-wm-real-$MODE-$BACKEND-$$-*; do
     [ -d "$d" ] || continue

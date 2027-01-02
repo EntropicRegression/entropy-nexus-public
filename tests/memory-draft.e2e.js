@@ -30,6 +30,8 @@
   const button = () => [...document.querySelectorAll('.dlg-draft button')].find(b => b.textContent === '儲存這段記憶');
 
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const a = await window.nexus.createAgent({ name: '甲號', character: '', model: '', backend: 'claude', cwd: window.__TEST_CWD__, permissionMode: 'auto' });
     await until('甲號待命', async () => (await snap()).agents.find(x => x.id === a.id)?.state === 'idle');
@@ -60,6 +62,8 @@
     await wait(900);
     const canvas = document.querySelector('.board canvas').getBoundingClientRect();
     const pos = window.__nexusBoard.positions().find(p => p.id === a.id);
+    // 第一下選取、第二下打開對話
+    await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await until('對話視窗開啟', () => document.querySelector('.dlg-id b')?.textContent === '甲號', 8000);
     ok(!button(), '儲存過之後累積不夠,對話視窗沒有按鈕');

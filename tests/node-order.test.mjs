@@ -1,7 +1,7 @@
-// 驗收:主面板節點的排列順序(白板 #180,純函式):依使用者順序、新節點接在後面、子代理跟著上層、拖動放開與移到最前面。
+// 驗收:主面板節點的排列順序(白板 #180,純函式):依使用者順序、新節點接在後面、子代理跟著上層、調換位置與移到最前面。
 // 用法:在 app 資料夾執行 node tests/node-order.test.mjs(Node 22.18 以上可直接載入 .ts)
 import assert from 'node:assert/strict';
-import { dropOrder, moveRelative, moveToFront, normalizeOrder, orderAgents, sameOrder, topOrder, NODE_ORDER_MAX } from '../src/shared/node-order.ts';
+import { moveRelative, moveToFront, normalizeOrder, orderAgents, sameOrder, topOrder, NODE_ORDER_MAX } from '../src/shared/node-order.ts';
 import { filterSnapshot, filterUpdate, rpcRule } from '../src/main/access.ts';
 
 let passed = 0;
@@ -48,28 +48,6 @@ test('moveRelative 與 moveToFront', () => {
   assert.deepEqual(moveRelative(['a', 'b'], 'a', 'a', 'before'), ['a', 'b']);
   assert.deepEqual(moveToFront(['a', 'b', 'c'], 'c'), ['c', 'a', 'b']);
   assert.deepEqual(moveToFront(['a', 'b'], 'x'), ['a', 'b']);
-});
-
-test('dropOrder:放到後面第一個最上層節點前面(跨過不在待命區的節點也正確)', () => {
-  // 全部順序 a b c d;待命區只有 a c d(b 在執行區)。把 d 拖到 a 和 c 之間
-  const all = ['a', 'b', 'c', 'd'];
-  assert.deepEqual(dropOrder(all, [A, D, C], 'd'), ['a', 'b', 'd', 'c']);
-  // 把 a 拖到最後:放到 d 後面
-  assert.deepEqual(dropOrder(all, [C, D, A], 'a'), ['b', 'c', 'd', 'a']);
-  // 把 c 拖到最前面
-  assert.deepEqual(dropOrder(all, [C, A, D], 'c'), ['c', 'a', 'b', 'd']);
-});
-
-test('dropOrder:跳過子代理找最上層節點;區塊裡只有自己時不變', () => {
-  const all = ['a', 'b', 'c'];
-  // 原本待命區是 A B b1 C。c 拖到 b 和它的子代理之間:後面沒有最上層節點,放到前面最後一個最上層節點(b)之後 → 不變
-  assert.deepEqual(dropOrder(all, [A, B, C, subB], 'c'), ['a', 'b', 'c']);
-  // c 拖到 a 和 b 之間:放到 b 前面
-  assert.deepEqual(dropOrder(all, [A, C, B, subB], 'c'), ['a', 'c', 'b']);
-  // a 拖到子代理後面(最後):放到 c 之後
-  assert.deepEqual(dropOrder(all, [B, subB, C, A], 'a'), ['b', 'c', 'a']);
-  assert.deepEqual(dropOrder(all, [A], 'a'), all);
-  assert.deepEqual(dropOrder(all, [A, B], 'x'), all);
 });
 
 test('sameOrder', () => {

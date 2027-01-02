@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { clipKindsFor, clipLangsFor, clipMime, listClips, pickClip, withClipsFallback } from '../src/main/speech-clips.ts';
+import { clipKindsFor, clipLangsFor, clipMime, listClips, pickClip, renderInOrder, withClipsFallback } from '../src/main/speech-clips.ts';
+import { register } from 'node:module';
+// types.ts 用不帶副檔名的 import,補一個解析掛鉤
+register('data:text/javascript,' + encodeURIComponent(String.raw`export async function resolve(s,c,n){if(/^\.\.?\//.test(s)&&!/\.\w+$/.test(s)){try{return await n(s+'.ts',c)}catch{}}return n(s,c)}`), import.meta.url);
+const { systemVoiceAllowed, usedSpeechEngines } = await import('../src/shared/types.ts');
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
@@ -101,6 +105,50 @@ test('白板 #32:引擎清單補上固定語音當備援,只做一次,加在最�
   assert.deepEqual(withClipsFallback([], false), ['clips']);
   const removed = ['local'];
   assert.equal(withClipsFallback(removed, true), removed, '補過之後使用者再拿掉就照使用者的');
+});
+
+// 白板 #266:來源順序(固定語音 / 本機合成 / 系統語音)可以自己排
+const calls = [];
+const fakeTry = have => async (id, ch) => { calls.push(`${ch}:${id}`); if (id === 'boom') throw new Error('壞了'); return have[`${ch}:${id}`] ?? null; };
+const atest = async (name, fn) => { calls.length = 0; await fn(); passed++; console.log('[ok]', name); };
+await atest('renderInOrder:照順序,第一個有聲音的就用它', async () => {
+  const r = await renderInOrder(['clips', 'local'], ['me'], fakeTry({ 'me:clips': 'C', 'me:local': 'L' }), false);
+  assert.deepEqual(r, { engine: 'clips', result: 'C' });
+  const r2 = await renderInOrder(['local', 'clips'], ['me'], fakeTry({ 'me:clips': 'C', 'me:local': 'L' }), false);
+  assert.deepEqual(r2, { engine: 'local', result: 'L' }, '順序反過來就先用本機合成');
+});
+await atest('renderInOrder:某個來源沒有聲音或失敗就往下一個;自己的角色都沒有再試總管的', async () => {
+  const r = await renderInOrder(['boom', 'local', 'clips'], ['me', 'chief'], fakeTry({ 'me:clips': 'C' }), false);
+  assert.deepEqual(r, { engine: 'clips', result: 'C' });
+  assert.deepEqual(calls, ['me:boom', 'me:local', 'me:clips']);
+  calls.length = 0;
+  const r2 = await renderInOrder(['local', 'clips'], ['me', 'chief'], fakeTry({ 'chief:local': 'L' }), false);
+  assert.deepEqual(r2, { engine: 'local', result: 'L' });
+  assert.deepEqual(calls, ['me:local', 'me:clips', 'chief:local']);
+});
+await atest('renderInOrder:系統語音排在中間,前面都沒有就用系統語音,後面的不試', async () => {
+  const r = await renderInOrder(['clips', 'system', 'local'], ['me', 'chief'], fakeTry({ 'me:local': 'L' }), false);
+  assert.equal(r, 'system');
+  assert.deepEqual(calls, ['me:clips', 'chief:clips'], '排在系統語音後面的本機合成不會試');
+  const first = await renderInOrder(['system', 'clips'], ['me'], fakeTry({ 'me:clips': 'C' }), false);
+  assert.equal(first, 'system', '系統語音排第一就直接用它');
+  const before = await renderInOrder(['clips', 'system'], ['me'], fakeTry({ 'me:clips': 'C' }), false);
+  assert.deepEqual(before, { engine: 'clips', result: 'C' });
+});
+await atest('renderInOrder:都沒有聲音時看「改用系統語音」;清單空的一律系統語音;沒有角色照後備', async () => {
+  assert.equal(await renderInOrder(['clips', 'local'], ['me'], fakeTry({}), false), 'skip');
+  assert.equal(await renderInOrder(['clips', 'local'], ['me'], fakeTry({}), true), 'system');
+  assert.equal(await renderInOrder([], ['me'], fakeTry({ 'me:clips': 'C' }), false), 'system');
+  assert.equal(await renderInOrder(['clips'], [], fakeTry({}), false), 'skip');
+  assert.equal(await renderInOrder(['clips', 'system'], [], fakeTry({}), false), 'system');
+});
+test('systemVoiceAllowed:勾了後備或排了系統語音才能改念系統語音', () => {
+  assert.equal(systemVoiceAllowed({ engines: ['clips', 'local'], systemFallback: false }), false);
+  assert.equal(systemVoiceAllowed({ engines: ['clips', 'local'], systemFallback: true }), true);
+  assert.equal(systemVoiceAllowed({ engines: ['clips', 'system'], systemFallback: false }), true);
+  assert.equal(systemVoiceAllowed({ engines: [], systemFallback: false }), true, '全部不勾就是只用系統語音');
+  assert.deepEqual(usedSpeechEngines(['clips', 'system', 'local']), ['clips']);
+  assert.deepEqual(usedSpeechEngines(['local', 'clips']), ['local', 'clips']);
 });
 
 console.log(`通過 ${passed} 項`);

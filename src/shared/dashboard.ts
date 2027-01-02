@@ -288,15 +288,15 @@ export function dashWarnings(input: WarningInput): DashWarning[] {
 
 export const percentText = (n: number): string => `${Number.isInteger(n) ? n : n.toFixed(1)}%`;
 
-/** 提醒的文字。labels 是後台的顯示名稱(BACKEND_LABEL)。 */
-export function warningText(w: DashWarning, labels: Record<Backend, string>): string {
+/** 提醒的文字。labels 是後台的顯示名稱(backendLabel)。 */
+export function warningText(w: DashWarning, labels: (backend: Backend) => string): string {
   switch (w.kind) {
     case 'budget':
       return w.level === 'over'
-        ? `${labels[w.backend]} 今天已用 ${percentText(w.used)},超過每日預算 ${percentText(w.budget)}`
-        : `${labels[w.backend]} 今天已用 ${percentText(w.used)},快到每日預算 ${percentText(w.budget)}`;
+        ? `${labels(w.backend)} 今天已用 ${percentText(w.used)},超過每日預算 ${percentText(w.budget)}`
+        : `${labels(w.backend)} 今天已用 ${percentText(w.used)},快到每日預算 ${percentText(w.budget)}`;
     case 'quota':
-      return `${labels[w.backend]} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度已用 ${w.used}%,快滿了`;
+      return `${labels(w.backend)} 的${w.group && !w.label.includes(w.group) ? `「${w.group}」` : ''}${w.label}額度已用 ${w.used}%,快滿了`;
     case 'fault':
       return `${w.agentName} ${w.state === 'lost' ? '失聯' : '出錯'}已經${w.minutes < 1 ? '一陣子' : ` ${w.minutes} 分鐘`}`;
   }

@@ -1,6 +1,6 @@
 {
   "name": "entropy-nexus",
-  "version": "1.9.4",
+  "version": "2.0.0-alpha.10",
   "private": true,
   "description": "多家 AI CLI 的科技風主控台",
   "main": "./out/main/index.js",
@@ -75,7 +75,23 @@
         "filter": [
           "*.py",
           "*.txt",
-          "*.md"
+          "*.md",
+          "*.json"
+        ]
+      },
+      {
+        "from": "docs",
+        "to": "docs",
+        "filter": [
+          "L2D立繪匯入與角色格式.md"
+        ]
+      },
+      {
+        "from": "src/renderer/src/vendor/p2l",
+        "to": "licenses/psd2live-player",
+        "filter": [
+          "LICENSE",
+          "THIRD_PARTY_NOTICES.txt"
         ]
       }
     ],

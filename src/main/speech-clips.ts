@@ -62,6 +62,31 @@ export function clipLangsFor(lang: 'zh' | 'en', voices: { zh: boolean; en: boole
 }
 
 /**
+ * 依來源順序產生聲音(白板 #266):角色依序(自己的、總管的)、每個角色依序試排在 system 前面的來源,第一個有聲音的就用它。
+ * 都沒有時:清單裡排了 system 就回傳 'system'(畫面念系統語音);沒排就看 fallback(true 也回傳 'system',否則 'skip')。
+ * 清單是空的(全部不勾)一律用系統語音。try 丟例外或回傳 null 都當作這個來源這次沒有聲音,換下一個。
+ */
+export async function renderInOrder<E extends string, R>(
+  engines: readonly E[],
+  characters: readonly string[],
+  tryEngine: (id: E, character: string) => Promise<R | null>,
+  fallback: boolean,
+): Promise<{ engine: E; result: R } | 'system' | 'skip'> {
+  if (!engines.length) return 'system';
+  const cut = engines.indexOf('system' as E);
+  const voiced = cut >= 0 ? engines.slice(0, cut) : engines;
+  for (const character of characters) {
+    for (const id of voiced) {
+      try {
+        const result = await tryEngine(id, character);
+        if (result !== null && result !== undefined) return { engine: id, result };
+      } catch { /* 這個來源失敗,試下一個 */ }
+    }
+  }
+  return cut >= 0 || fallback ? 'system' : 'skip';
+}
+
+/**
  * 引擎清單補上固定語音當備援(白板 #32):只做一次(migrated 為 true 時不動),加在最後面,
  * 本機語音合成還沒準備好時,有固定語音的角色仍然是自己的聲音;使用者之後拿掉就照使用者的。
  */

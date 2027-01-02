@@ -13,7 +13,7 @@ export function TerminalView({ agentId }: { agentId: string }) {
       fontFamily: '"Cascadia Mono", Consolas, "Microsoft JhengHei", monospace',
       fontSize: 13,
       cursorBlink: true,
-      theme: { background: '#05090f', foreground: '#d8f4f8', cursor: '#3fd8e6', selectionBackground: 'rgba(63, 216, 230, 0.3)' },
+      theme: { background: '#0e1012', foreground: '#f0f2f4', cursor: '#ffaa00', selectionBackground: 'rgba(255, 170, 0, 0.3)' },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);

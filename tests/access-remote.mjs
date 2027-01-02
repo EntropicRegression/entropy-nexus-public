@@ -58,6 +58,7 @@ try {
     check(`${who}:快照過濾`, snap.agents.every(a => a.id === A || a.parentId === A) && snap.events.every(e => e.agentId === A) && snap.observed.length === 0 && snap.portraitsDir === '', JSON.stringify({ agents: snap.agents.length, events: snap.events.length, dir: snap.portraitsDir }));
     check(`${who}:範圍內的對話`, (await get(t, `/api/history?id=${A}`)).status === 200 && (await rpc(t, 'history', A)).status === 200);
     check(`${who}:範圍外的對話`, (await get(t, `/api/history?id=${B}`)).status === 403 && (await rpc(t, 'history', B)).status === 403);
+    check(`${who}:最近一次回報只限範圍內`, (await rpc(t, 'report', A)).status === 200 && (await rpc(t, 'report', B)).status === 403);
     check(`${who}:範圍外的圖片`, (await get(t, `/api/file?id=${B}&path=x.png`)).status === 403);
     check(`${who}:不提供最近的資料夾`, (await get(t, '/api/meta')).body.dirs.length === 0);
   }

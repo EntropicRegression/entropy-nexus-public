@@ -32,16 +32,15 @@
 
     let st = await window.nexus.observeStatus();
     log('status-initial', st.listening, st.port, st.installed, JSON.stringify(st.error), st.settingsPath);
-    // 頂部「遠端」的面板有兩個分頁,外部觀察在第二個
-    [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '遠端').click();
-    await wait(300);
-    [...document.querySelectorAll('.hub-tabs button')].find(b => b.textContent === '外部觀察').click();
+    // 外部觀察在「⚙ 設定 → 遠端與觀察」分頁(手機遠端的下面)
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="remote"]').click(); await wait(400); }
+    document.querySelector('.settings-drawer .observe')?.scrollIntoView();
     await wait(600);
-    log('panel', !!document.querySelector('.remote.hub .observe'), document.querySelector('.remote.hub .observe .primary')?.textContent);
+    log('panel', !!document.querySelector('.settings-drawer .observe'), document.querySelector('.settings-drawer .observe .primary')?.textContent);
     await shot('1-panel-before');
 
     // 安裝兩次:第二次不應該重複新增(由 run.js 檢查檔案內容)
-    [...document.querySelectorAll('.remote.hub .observe button')].find(b => b.textContent === '安裝 hooks').click();
+    [...document.querySelectorAll('.settings-drawer .observe button')].find(b => b.textContent === '安裝 hooks').click();
     st = await until('安裝完成', async () => { const s = await window.nexus.observeStatus(); return s.installed === 'current' ? s : null; }, 10000);
     log('installed', st.installed);
     await wait(1500);
@@ -49,7 +48,7 @@
     log('installed2', st.installed);
     await wait(1500);
     await shot('2-panel-installed');
-    document.querySelector('.remote.hub .remote-head button').click();
+    document.querySelector('.settings-drawer .remote-head button').click();
 
     // 模擬的 hook 事件由 run.js 送進來;等外部節點進入待授權時截圖並確認提示音有響
     await until('ext-1 待授權', () => seen.get('ext-1')?.state === 'awaiting', 60000);

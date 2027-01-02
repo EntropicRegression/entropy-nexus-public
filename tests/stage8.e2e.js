@@ -15,7 +15,8 @@
     await wait(700);
     return lastReply(id);
   };
-  const btn = label => [...document.querySelectorAll('.dlg-id button')].find(b => b.textContent.trim() === label);
+  // 終端機收在對話框的「⋯ 更多」選單裡(α4 驗收後):先打開選單再找
+  const btn = label => { const find = () => [...document.querySelectorAll('.dlg-id button, .dlg-more-menu button')].find(b => b.textContent.trim() === label); if (!find()) document.querySelector('.dlg-more-btn')?.click(); return find(); };
 
   try {
     const cwd = window.__TEST_CWD__;

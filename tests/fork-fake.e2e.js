@@ -56,7 +56,9 @@
     // ---- 2. 從對話視窗按「分支對話」
     window.__nexusSelect('甲');
     await until('對話視窗', () => document.querySelector('.dlg-id'));
-    const forkBtn = await until('分支對話按鈕', () => [...document.querySelectorAll('.dlg-id button')].find(b => b.textContent === '分支對話'));
+    // 分支對話在標題列的「⋯ 更多」選單裡
+    const moreItem = label => { if (!document.querySelector('.dlg-more-menu')) document.querySelector('.dialog .dlg-more-btn')?.click(); return [...document.querySelectorAll('.dlg-more-menu button')].find(b => b.textContent === label); };
+    const forkBtn = await until('分支對話按鈕', () => moreItem('分支對話'));
     check('甲 的分支對話按鈕可用', !forkBtn.disabled);
     forkBtn.click();
     const panel = await until('分支面板', () => document.querySelector('.fork-panel'));
@@ -79,7 +81,7 @@
     const n1 = (await notes(b.id))[0] ?? '';
     check('有分支說明', n1.includes('從節點「甲」的對話分支') && n1.includes(srcSession), n1);
     check('分支說明在複製的紀錄之後', (await history(b.id)).at(-1)?.type === 'note');
-    check('還沒有 session 時分支按鈕停用', [...document.querySelectorAll('.dlg-id button')].find(x => x.textContent === '分支對話')?.disabled === true);
+    check('還沒有 session 時分支按鈕停用', (await until('分支對話按鈕', () => moreItem('分支對話'))).disabled === true);
     let err = '';
     try { await window.nexus.forkAgent({ source: { kind: 'agent', agentId: b.id }, name: 'x' }); } catch (e) { err = clean(e); }
     check('沒有 session 的節點不能當來源', err.includes('還沒有建立 session'), err);

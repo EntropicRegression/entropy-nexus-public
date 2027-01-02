@@ -102,6 +102,22 @@ export function flushHeat(vaultDir?: string): void {
   for (const [dir, s] of states) if (!vaultDir || dir === vaultDir) flushState(dir, s);
 }
 
+/**
+ * 檔案改名後把熱度搬到新路徑(舊版側寫遷移用，白板 #239):新路徑已有熱度就合併(次數相加、最後召回取較晚的)。立刻寫檔。
+ */
+export function renameHeatKeys(vaultDir: string, moves: Record<string, string>): void {
+  const s = stateOf(vaultDir);
+  for (const [from, to] of Object.entries(moves)) {
+    const a = s.data[from];
+    if (!a || from === to) continue;
+    const b = s.data[to];
+    s.data[to] = b ? { 召回次數: a.召回次數 + b.召回次數, 最後召回: a.最後召回 > b.最後召回 ? a.最後召回 : b.最後召回 } : a;
+    delete s.data[from];
+    s.dirty = true;
+  }
+  flushState(vaultDir, s);
+}
+
 /** 目前記憶體裡的熱度(測試與除錯用)。 */
 export function heatOf(vaultDir: string): Record<string, HeatEntry> { return { ...stateOf(vaultDir).data }; }
 
@@ -111,4 +127,21 @@ export function resetHeat(vaultDir: string, io?: SidecarIo): void {
   if (s?.timer) clearTimeout(s.timer);
   states.delete(vaultDir);
   if (io) stateOf(vaultDir).io = io;
+}
+
+/**
+ * 把 renameHeatKeys 合進 to 的熱度拆回 from(撤銷側寫合併時用):from 放回當時移過去的那一筆,
+ * to 扣掉同樣的召回次數(最少 0;最後召回維持 to 現在的值)。
+ */
+export function splitHeatKey(vaultDir: string, from: string, to: string, moved: HeatEntry): void {
+  if (from === to) return;
+  const s = stateOf(vaultDir);
+  s.data[from] = { ...moved };
+  const b = s.data[to];
+  if (b) {
+    const left = Math.max(0, b.召回次數 - moved.召回次數);
+    if (left > 0) s.data[to] = { ...b, 召回次數: left }; else delete s.data[to];
+  }
+  s.dirty = true;
+  flushState(vaultDir, s);
 }

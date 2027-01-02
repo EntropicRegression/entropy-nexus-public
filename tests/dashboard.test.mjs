@@ -15,7 +15,8 @@ import { Store } from '../src/main/store.ts';
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
 const win = (label, used, extra = {}) => ({ label, used, resetsAt: null, ...extra });
-const LABELS = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const LABEL_MAP = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const LABELS = b => LABEL_MAP[b] ?? b;
 
 // ---------- 日期
 test('本機日期、移動日期、週一起算的本週', () => {

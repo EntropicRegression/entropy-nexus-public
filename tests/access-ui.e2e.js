@@ -10,7 +10,8 @@
     await window.nexus.remoteSet({ enabled: true });
     const snap = await window.nexus.getSnapshot();
     const a = snap.agents.find(x => !x.parentId);
-    [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '遠端').click();
+    // 配對與權限在「⚙ 設定 → 遠端與觀察」
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="remote"]').click(); await wait(400); }
     await wait(1500);
     // 經畫面操作:選「唯讀」→「只有指定的節點」→ 勾第一個節點
     const click = async el => { el.click(); await wait(3600); };
@@ -29,7 +30,7 @@
     let logBtn = null;
     for (let i = 0; i < 50 && !logBtn; i++) { logBtn = document.querySelector('.remote-log-head button'); if (!logBtn) await wait(200); }
     if (!logBtn) {
-      log('不符', '遠端面板的操作紀錄按鈕不見了', JSON.stringify({ hub: !!document.querySelector('.remote.hub'), tab: document.querySelector('.hub-tabs .on')?.textContent, remoteBtnOn: [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '遠端')?.className, body: document.body.innerText.slice(0, 300) }));
+      log('不符', '遠端面板的操作紀錄按鈕不見了', JSON.stringify({ drawer: !!document.querySelector('.settings-drawer'), tab: document.querySelector('.drawer-tabs .on')?.textContent, settingsBtn: document.querySelector('.topbar .settings-btn')?.className, body: document.body.innerText.slice(0, 300) }));
       await shot('panel-missing');
       throw new Error('找不到操作紀錄按鈕');
     }

@@ -1,11 +1,13 @@
 // 頭像在休眠節點上的顯示(重現「頭像偶爾畫壞」的回報)。假資料模式,由 tests/avatar.sh 以第三個參數 sleep 啟動。
-// 建立四個節點(三個有頭像),讓其中幾個休眠、喚醒、再休眠,並開關對話視窗(面板會改變大小),每一步截圖。
+// 建立四個節點(三個有頭像),讓其中幾個休眠(從地圖休眠)、喚醒、再休眠,並開關對話視窗(面板會改變大小),每一步截圖。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async name => { document.title = `SHOT:${name}`; await wait(900); document.title = `SHOT:${name}-b`; await wait(900); };
   const until = async (what, fn, timeout = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(200); } throw new Error(`等不到:${what}`); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, character, backend) => window.nexus.createAgent({ name, character, model: '', backend, cwd, permissionMode: 'auto' });
@@ -27,9 +29,9 @@
     await window.nexus.sleep(b.id); await wait(2500);
     await shot('sleep-4-swapped');
     // 關掉再打開頭像
-    // 頭像開關在頂部「顯示」的小面板裡
-    [...document.querySelectorAll('.topbar button')].find(b => b.textContent === '顯示').click(); await wait(300);
-    const btn = () => [...document.querySelectorAll('.view-pop button')].find(x => x.textContent.startsWith('頭像'));
+    // 頭像開關在「⚙ 設定 → 顯示與提示」
+    { if (!document.querySelector('.settings-drawer')) document.querySelector('.topbar .settings-btn').click(); await wait(300); document.querySelector('.settings-drawer [data-tab="display"]').click(); await wait(400); }
+    const btn = () => [...document.querySelectorAll('.settings-drawer button')].find(x => x.textContent.startsWith('頭像'));
     btn().click(); await wait(1000); btn().click(); await wait(1500);
     await shot('sleep-5-toggled');
     // 節點被移除(子代理結束、終止節點)之後,其他節點的頭像不能壞掉

@@ -1,5 +1,5 @@
 // 總管節點(主控語音模式)的驗收,在主控台畫面裡執行(假資料模式,NEXUS_FAKE_ECHO=1 讓節點回吐收到的身分設定與指令)。
-// 檢查:總管區塊與「+」六角形、點「+」開啟指定總管面板、指定現有節點、總管固定放在總管區塊、
+// 檢查:地圖最上方的「+」、點「+」開啟指定總管面板、指定現有節點、總管排在地圖最上方、
 // 總管收到總管守則(下一則指令前的主控台通知)、解除總管、新增時直接指定、刪除總管節點後回到沒有總管。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
@@ -9,6 +9,8 @@
   const shot = async name => { document.title = `SHOT:${name}`; await wait(600); };
   const click = async (x, y) => { document.title = `INPUT:${Date.now()}|${JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) })}`; await wait(400); };
   try {
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     // 假資料節點偶爾會要求授權(每次詢問模式):測試期間一律允許,回合才不會卡住
     const approver = setInterval(async () => { for (const x of (await window.nexus.getSnapshot()).agents) if (x.pendingApproval) void window.nexus.respondApproval(x.id, x.pendingApproval.requestId, 'allow'); }, 300);
@@ -21,9 +23,9 @@
     const canvas = document.querySelector('.board canvas').getBoundingClientRect();
     ok((await window.nexus.getSnapshot()).chiefId === null, '一開始沒有總管');
     const plus = board.chiefPlus();
-    const chiefRect = board.rect('chief'), activeRect = board.rect('active');
-    ok(plus.visible, '總管區塊顯示「+」六角形', JSON.stringify(plus));
-    ok(chiefRect && activeRect && chiefRect.x > activeRect.x + activeRect.w && Math.abs(chiefRect.y - activeRect.y) < 1, '總管區塊在執行區塊的右側、同一列', JSON.stringify({ chiefRect, activeRect }));
+    const above = (y, id) => board.positions().every(p => p.id === id || p.y > y + 60);
+    ok(plus.visible, '沒有總管時地圖上顯示「+」', JSON.stringify(plus));
+    ok(above(plus.y), '「+」在所有節點的上方', JSON.stringify({ plus, pos: board.positions() }));
     await shot('1-board');
 
     // 點「+」:開啟指定總管面板
@@ -39,9 +41,9 @@
     const chief1 = await until(async () => (await window.nexus.getSnapshot()).chiefId);
     ok(chief1 === b.id, '指定現有節點為總管', chief1);
     // 節點會以動畫移過去
-    const r = board.rect('chief');
-    const inside = () => { const p = board.positions().find(x => x.id === b.id); return p && p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h ? p : null; };
-    ok(await until(inside, 6000), '總管節點放在總管區塊裡', JSON.stringify({ pos: board.positions().find(x => x.id === b.id), r }));
+    // 新增面板收起後面板變寬,位置會跟著變,所以每次都重新讀
+    const inside = () => { const p = board.positions().find(x => x.id === b.id); return board.settled() && p && above(p.y, b.id) ? p : null; };
+    ok(await until(inside, 6000), '總管節點排在地圖最上方', JSON.stringify(board.positions()));
     ok(!board.chiefPlus().visible, '有總管時不顯示「+」');
     await shot('3-chief');
 

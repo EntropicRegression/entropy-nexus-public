@@ -67,7 +67,8 @@
     // ---- 刪除節點:選好總結方式後,再問一次要不要寫回憶錄
     const v = await create('織女');
     await open('織女');
-    await click(document.querySelector('.dialog button.danger'));
+    // 終止在標題列的「⋯ 更多」選單最下面
+    await click(document.querySelector('.dialog .dlg-more-btn')); await click(document.querySelector('.dlg-more-menu .dlg-terminate'));
     await click(btn('.dlg-remove', '直接刪除(只存統計)'));
     ok(btn('.dlg-remove', '寫回憶錄再刪除') && btn('.dlg-remove', '不用寫回憶錄') && /回憶錄/.test(document.querySelector('.dlg-remove')?.textContent ?? ''), '選好總結方式後,再問一次要不要寫回憶錄', document.querySelector('.dlg-remove')?.textContent);
     ok(!(await gone(v.id)), '還沒回答前節點還在');
@@ -88,7 +89,8 @@
     ok((await snap()).agents.find(x => x.id === h.id)?.queued.some(q => q.text.startsWith('(主控台:回憶錄請求。')), '回憶錄提示在佇列裡');
     try { await window.nexus.requestMemoir(h.id); ok(false, '請求還在進行時不能重複請求'); } catch (e) { ok(/已經請這個節點寫回憶錄/.test(errText(e)), '請求還在進行時不能重複請求', errText(e)); }
     await open('北河');
-    await click(document.querySelector('.dialog button.danger'));
+    // 終止在標題列的「⋯ 更多」選單最下面
+    await click(document.querySelector('.dialog .dlg-more-btn')); await click(document.querySelector('.dlg-more-menu .dlg-terminate'));
     await click(btn('.dlg-remove', '先請它寫工作總結再刪除'));
     await click(btn('.dlg-remove', '寫回憶錄再刪除'));
     ok(btn('.dlg-draft', '寫回憶錄')?.disabled === true, '刪除等待期間「寫回憶錄」停用');
@@ -103,7 +105,8 @@
 
     const l = await create('天琴');
     await open('天琴');
-    await click(document.querySelector('.dialog button.danger'));
+    // 終止在標題列的「⋯ 更多」選單最下面
+    await click(document.querySelector('.dialog .dlg-more-btn')); await click(document.querySelector('.dlg-more-menu .dlg-terminate'));
     await click(btn('.dlg-remove', '直接刪除(只存統計)'));
     await click(btn('.dlg-remove', '不用寫回憶錄'));
     await until('天琴已刪除', () => gone(l.id), 30000);

@@ -8,6 +8,10 @@
   // 截圖前等面板上的節點與會議室滑到定位
   const shot = async name => { const t0 = Date.now(); while (!window.__nexusBoard.settled() && Date.now() - t0 < 3000) await wait(100); document.title = `SHOT:${name}`; await wait(600); document.title = 'Entropy Nexus'; };
   try {
+    // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
+    localStorage.setItem('nexus.dlgHalf', '1');
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
+    window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
     const mk = (name, backend, character = '') => window.nexus.createAgent({ name, character, model: '', backend, cwd, permissionMode: 'auto' });
@@ -42,8 +46,8 @@
     ok(snap.agents.length === 6 && B().total() === 6, '會議室不是節點(agents 與面板的節點數不變)', `agents=${snap.agents.length} total=${B().total()}`);
     await until(() => B().settled(), 5000);
     const roomA = () => B().rooms().find(r => r.id === mA.id), roomB = () => B().rooms().find(r => r.id === mB.id);
-    const active = B().rect('active');
-    ok(B().rooms().every(r => r.visible && inside(active, r)), '會議室都在執行區裡', JSON.stringify({ active, rooms: B().rooms().map(r => ({ x: r.x, y: r.y })) }));
+    const area = { x: 0, y: 0, ...B().size() };
+    ok(B().rooms().every(r => r.visible && inside(area, r)), '會議室都在地圖上', JSON.stringify({ area, rooms: B().rooms().map(r => ({ x: r.x, y: r.y })) }));
     ok(!B().positions().some(p => p.id === mA.id || p.id === mB.id), '會議室不在節點清單裡');
     await until(() => roomA().avatarOf === 'RoomHost', 5000);
     ok(roomA().avatarOf === 'RoomHost', '第一間會議室的頭像是主持人 Host 的頭像', roomA().avatarOf);

@@ -1,11 +1,15 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, session, shell } from 'electron';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BACKEND_LABEL, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CreateAgentInput, type ForkAgentInput, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
+import { backendLabel, needsRelocateOf, needsRestoreOf, type ApprovalDecision, type Backend, type CliSetupView, type CreateAgentInput, type ForkAgentInput, type HealthFix, type MoveTarget, type OpenOldSessionInput, type PermissionMode, type RemoteAccess, type ReviewComment, type SpeechSource, type TaskVerdict, type Update } from '../shared/types';
 import { allowAttachments, attachmentPreview, initAttachments, savePastedImage } from './attachments';
 import { Core } from './core';
+import { CLI_BACKENDS, CLI_SPECS, installedPath, openLoginWindow, refreshPath, runInstall } from './cli-install';
+import { backendsDir, BACKEND_FILE_MAX, descriptorOf, loadCustomBackends, parseDescriptor, removeCustomBackend, saveCustomBackend } from './backend-plugins';
+import { AcpAdapter } from './adapters/acp';
+import { BACKEND_PALETTE, isBuiltinBackend, parseCustomBackend, type CustomBackend } from '../shared/backends';
 import { CallVoice, fakeWav } from './call-voice';
-import { avatarDataUrl, handlePortraitRequests, initPortraits, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
+import { avatarDataUrl, handlePortraitRequests, initPortraits, L2D_GUIDE_FILE, portraitsDir, registerPortraitScheme, saveVoice, voiceProfile, voiceWav } from './portraits';
 import { FILE_SCHEME, handleFileRequests, initMedia } from './media';
 import { Interop } from './interop';
 import { initProcs, reapStale } from './procs';
@@ -16,14 +20,18 @@ import { initObserver, observedList, observeInstall, observeNewToken, observerSa
 import { initWorktrees, inspectDir } from './worktree';
 import { Store } from './store';
 import { MemoryVault } from './memory-vault';
+import { migrateLegacyProfiles, MIGRATE_BACKUP_DIR } from './profile-migrate';
 import { safeName, writeMemory } from './memory-write';
 import { CaseService } from './cases';
 import { DraftService } from './memory-draft';
 import { CASE_DAILY_CAP, detectCandidate, suggestedReasons } from '../shared/case-candidates';
 import { attachArchive, findArchive } from './memory-archive';
 import { flushHeat } from './vault-sidecar';
-import { VOICE_HANDSHAKE_FILE } from './voice-handshake';
-import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
+import { removeSecureJson, VOICE_HANDSHAKE_FILE, writeSecureJson } from './voice-handshake';
+import { COMPANION_EVENTS_FILE, COMPANION_FILE, CompanionService, PRESENCE_FILE, processAlive, processInfo, readPresenceFile, watchPresence } from './companion';
+import { QUOTA_PAUSE_PREFIX } from './quota-resume';
+import { agentVoiceBlocker, initVoice, stopVoice, voiceCharacters, voiceFields, voiceServerFile, voiceSet, voiceStatus, voiceTranscribe, voiceTts, voiceTtsPower } from './voice';
+import { initVoicePack, voicePackApply, voicePackCancel, voicePackInstall, voicePackUninstall, voicePackView } from './voice-pack';
 import { atomicWriteJson, buildVaultStats, StatsWriter, STATS_FILE } from './vault-stats';
 import { findWakeUrl, parseWakeUrl, WAKE_PROTOCOL } from './wake';
 import { initSpeechEngines, prepareNotice, speechClip, speechRender, speechSet, speechSettings } from './speech';
@@ -38,7 +46,7 @@ import { boardTool } from './board-tools';
 import { ScheduleService } from './schedule';
 import { scheduleTool } from './schedule-tools';
 import { needsUser, BOARD_STATUS_LABEL, type BoardProjectSettings, type BoardStatus } from '../shared/board';
-import { CallRing, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
+import { CallRing, inDnd, normalizeRingSettings, patchRingSettings, type RingReason } from './call-ring';
 import type { DecisionChoice, FlowStartInput, ProjectFlowConfig } from '../shared/flow';
 
 // 資料固定放在 %APPDATA%\entropy-nexus,開發模式與安裝版共用同一份;測試時可用 NEXUS_DATA_DIR 指到別處
@@ -78,6 +86,8 @@ const boardOptions = () => ({ chiefPower: store?.getSetting('board:chiefPower') 
 let flows: FlowService | null = null;
 let quitting = false;
 let interopRef: Interop | null = null;
+let companionStop: (() => void) | null = null;
+let companionSvc: CompanionService | null = null;
 let statsWriter: StatsWriter | null = null;
 /** 桌面狀態檔(白板 #77):給本機桌面小工具讀的計數與狀態,見 desktop-status.ts。 */
 let desktopStatusWriter: DesktopStatusWriter | null = null;
@@ -120,14 +130,14 @@ async function handleWake(raw: string): Promise<void> {
         input.rebuildWorktree = true;
         continue;
       }
-      if (need && !input.restoreFromSavepoint) {
+      if (need && input.restoreFromSavepoint !== (need.存點 ?? true)) {
         const ask = await dialog.showMessageBox(win, {
           type: 'question', title: '喚醒節點', message: `「${target.name}」的對話已經被 ${need.後台} 清除了。要從存點還原嗎?`,
-          detail: `存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)},大小 ${(need.大小 / 1024 / 1024).toFixed(1)} MB。會把對話檔放回 ${need.後台} 原本的位置(不覆蓋任何現有檔案),再接回這個節點。`,
+          detail: `存點建立於 ${need.時間.replace('T', ' ').slice(0, 16)},大小 ${(need.大小 / 1024 / 1024).toFixed(1)} MB${need.跳過損壞 ? `(較新的 ${need.跳過損壞} 份存點已損壞,改用這份較舊的)` : ''}。會把對話檔放回 ${need.後台} 原本的位置(不覆蓋任何現有檔案),再接回這個節點。`,
           buttons: ['還原並接回', '取消'], defaultId: 1, cancelId: 1, noLink: true,
         });
         if (ask.response !== 0) return;
-        input.restoreFromSavepoint = true;
+        input.restoreFromSavepoint = need.存點 ?? true;
         continue;
       }
       // 換到別的資料夾要在「開啟舊 session」裡選資料夾,喚醒網址不提供
@@ -148,7 +158,7 @@ function registerProtocol(): void {
 }
 
 /** Windows 視窗按鈕的覆蓋區:和頂部列(styles.css 的 .topbar,44px 含 1px 底線)同色同高。 */
-const TITLEBAR_OVERLAY = { color: '#060a12', symbolColor: '#d8f4f8', height: 43 };
+const TITLEBAR_OVERLAY = { color: '#0e1012', symbolColor: '#f0f2f4', height: 43 };
 
 function createWindow(): void {
   // 初始大小與最小尺寸不超過螢幕的可用範圍(1366×768 開 125% 縮放時只有約 1093×580),視窗才不會比螢幕大。
@@ -156,7 +166,7 @@ function createWindow(): void {
   const size = windowSizes(testMode ? null : screen.getPrimaryDisplay().workAreaSize);
   win = new BrowserWindow({
     ...size,
-    backgroundColor: '#060a12',
+    backgroundColor: '#16191c',
     autoHideMenuBar: true,
     title: 'Entropy Nexus',
     // Windows:隱藏原生標題列,圖示、名稱放進畫面的頂部列(可拖曳),視窗按鈕用系統的覆蓋按鈕(Window Controls Overlay),
@@ -189,6 +199,94 @@ function createWindow(): void {
  */
 type Methods = Record<string, (...args: any[]) => unknown>;
 
+// ---- CLI 安裝精靈(白板 #245):只給主控台那台電腦的桌面畫面 ----
+let cliInstalling: Backend | null = null;
+function cliView(c: Core): CliSetupView {
+  return {
+    // 全新安裝才自動跳出:沒看過精靈、面板上還沒有任何節點;假資料模式(測試)不跳
+    firstRun: store?.getSetting('cliSetup:done') !== '1' && c.agentList().length === 0 && process.env.NEXUS_FAKE !== '1',
+    installing: cliInstalling,
+    items: CLI_BACKENDS.map(b => {
+      const cap = c.capabilityOf(b);
+      const spec = CLI_SPECS[b];
+      return { backend: b, label: spec.label, available: !!cap?.available && !cap.simulated, version: cap?.version ?? null, note: cap?.note ?? '', command: spec.command, script: spec.script, docs: spec.docs, loginCommand: spec.login, installNote: spec.note, installedPath: installedPath(b) };
+    }),
+  };
+}
+async function cliInstall(c: Core, backend: unknown): Promise<{ ok: boolean; log: string; view: CliSetupView }> {
+  if (process.platform !== 'win32') throw new Error('目前只支援 Windows。');
+  const b = String(backend ?? '') as Backend;
+  if (!CLI_BACKENDS.includes(b)) throw new Error('不支援的後台。');
+  if (process.env.NEXUS_FAKE === '1') throw new Error('假資料模式不安裝 CLI。');
+  if (cliInstalling) throw new Error('正在安裝另一個 CLI,請等它完成。');
+  cliInstalling = b;
+  try {
+    const r = await runInstall(b);
+    await refreshPath();
+    await c.reprobe([b]);
+    const ok = r.ok && !!c.capabilityOf(b)?.available;
+    const tail = r.log.trim().split(/\r?\n/).slice(-30).join('\n');
+    console.log(`安裝 ${b}:結束碼 ${r.code},${ok ? '成功' : '失敗'}`);
+    const why = `(結束碼 ${r.code ?? '無'}${r.ok && !ok ? ';安裝腳本回報成功,但主控台還找不到這個 CLI。可以重新開啟主控台再檢查一次' : ''})`;
+    return { ok, log: ok ? tail : `${tail}\n\n${why}`.trim(), view: cliView(c) };
+  } finally {
+    cliInstalling = null;
+  }
+}
+
+// ---- 後台插件(白板 #249):使用者新增的 ACP 後台,只給主控台那台電腦的桌面畫面 ----
+let customBackends: CustomBackend[] = [];
+const pluginDir = () => backendsDir(app.getPath('userData'));
+function backendView(): { items: CustomBackend[]; palette: string[] } {
+  return { items: customBackends, palette: BACKEND_PALETTE };
+}
+/** 新增或修改一個後台。ID 建立後不能改;修改時 original 是原本的 ID。 */
+async function backendSave(c: Core, raw: unknown, original: unknown): Promise<{ items: CustomBackend[]; palette: string[] }> {
+  const orig = typeof original === 'string' && original ? original : null;
+  if (orig && !customBackends.some(b => b.id === orig)) throw new Error('找不到要修改的後台。');
+  const b = parseCustomBackend(raw, customBackends.map(x => x.id).filter(id => id !== orig));
+  if (orig && b.id !== orig) throw new Error('後台ID 建立後不能改。');
+  saveCustomBackend(pluginDir(), b);
+  customBackends = orig ? customBackends.map(x => (x.id === orig ? b : x)) : [...customBackends, b];
+  await c.setCustomBackends(customBackends);
+  return backendView();
+}
+async function backendRemove(c: Core, id: unknown): Promise<{ items: CustomBackend[]; palette: string[] }> {
+  const key = String(id ?? '');
+  if (isBuiltinBackend(key)) throw new Error('內建的後台不能移除。');
+  const users = c.agentList().filter(a => a.backend === key);
+  if (users.length) throw new Error(`還有節點在用這個後台(${users.slice(0, 5).map(a => a.name).join('、')}${users.length > 5 ? ' 等' : ''}),請先終止這些節點。`);
+  removeCustomBackend(pluginDir(), key);
+  customBackends = customBackends.filter(b => b.id !== key);
+  await c.setCustomBackends(customBackends);
+  return backendView();
+}
+/** 不存檔,只用 ACP initialize 握手試一次(不建立對話、不花額度)。 */
+async function backendTest(raw: unknown): Promise<{ available: boolean; version: string | null; note: string }> {
+  const b = parseCustomBackend(raw);
+  if (process.env.NEXUS_FAKE === '1') return { available: true, version: null, note: '假資料模式不實際啟動。' };
+  const cap = await new AcpAdapter({ backend: b.id, label: b.label, bin: b.bin, args: b.args, env: b.env, procKind: 'acp', modes: b.modes }).probe();
+  return { available: cap.available, version: cap.version, note: cap.note };
+}
+/** 匯入描述檔:只讀出來交給畫面填進表單,使用者看過執行檔與參數、按儲存才算數。 */
+async function backendImport(): Promise<CustomBackend | null> {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, { title: '匯入後台描述檔', properties: ['openFile'], filters: [{ name: '後台描述檔', extensions: ['json'] }] });
+  const file = r.canceled ? null : r.filePaths[0];
+  if (!file) return null;
+  if (statSync(file).size > BACKEND_FILE_MAX) throw new Error('描述檔太大。');
+  return parseDescriptor(readFileSync(file, 'utf8'), customBackends.map(b => b.id));
+}
+async function backendExport(id: unknown): Promise<boolean> {
+  const b = customBackends.find(x => x.id === String(id ?? ''));
+  if (!b || !win) return false;
+  const r = await dialog.showSaveDialog(win, { title: '匯出後台描述檔', defaultPath: `${b.id}.json`, filters: [{ name: '後台描述檔', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  writeFileSync(r.filePath, `${JSON.stringify(descriptorOf(b, { envValues: false }), null, 2)}
+`, 'utf8');
+  return true;
+}
+
 /** source:這份方法表給誰用(桌面畫面或遠端),送出的指令記下來源,語音播報只念桌面發起的回合。 */
 function apiMethods(c: Core, source: SpeechSource): Methods {
   const flow = () => { if (!flows) throw new Error('協作流程功能沒有啟用'); return flows; };
@@ -198,25 +296,52 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
   return {
     // 排程喚醒(白板 #179):只給主控台那台電腦的桌面畫面(遠端的方法表不給)
     ...(source === 'desktop' ? {
+      // 測試模式預設不自動喚醒(多數驗收重開後要從休眠開始),由 NEXUS_TEST_STARTUP=1 打開
+      startupWake: (id: unknown) => (testMode && process.env.NEXUS_TEST_STARTUP !== '1' ? undefined : c.startupWake(typeof id === 'string' && id ? id : null)),
     scheduleState: () => ({ schedules: sched().list(), nodesAllowed: store?.getSetting('schedule:nodes') !== '0' }),
     scheduleCreate: (input: { agentId?: unknown; at?: unknown; prompt?: unknown; itemId?: unknown }) => sched().create({ agentId: String(input?.agentId ?? ''), at: Number(input?.at), prompt: String(input?.prompt ?? ''), ...(typeof input?.itemId === 'string' && input.itemId ? { itemId: input.itemId } : {}), by: userActor }),
     scheduleUpdate: (id: string, patch: { at?: unknown; prompt?: unknown }) => sched().update(String(id ?? ''), { ...(patch?.at !== undefined ? { at: Number(patch.at) } : {}), ...(typeof patch?.prompt === 'string' ? { prompt: patch.prompt } : {}) }, userActor),
     scheduleCancel: (id: string) => sched().cancel(String(id ?? ''), userActor),
     scheduleFire: (id: string) => sched().fireNow(String(id ?? '')),
     scheduleNodes: (on: boolean) => { store?.setSetting('schedule:nodes', on === false ? '0' : '1'); win?.webContents.send('nexus:update', { scheduleNodes: on !== false }); },
+    // 桌面助手(docs/桌面助手規格.md):只有主控台那台電腦的桌面畫面能設定
+    desktopAssistant: (id: string | null) => c.setDesktopAssistant(typeof id === 'string' && id ? id : null),
+    cliSetup: () => cliView(c),
+    cliInstall: (backend: unknown) => cliInstall(c, backend),
+    cliLogin: (backend: unknown) => { const b = String(backend ?? '') as Backend; if (!CLI_BACKENDS.includes(b)) throw new Error('不支援的後台。'); openLoginWindow(b); },
+    cliRecheck: async () => { await refreshPath(); await c.reprobe(); return cliView(c); },
+    gitHistory: (agentId: string, opts?: { ref?: unknown; skip?: unknown }) => c.gitHistory(String(agentId ?? ''), { ...(typeof opts?.ref === 'string' ? { ref: opts.ref } : {}), ...(Number.isFinite(Number(opts?.skip)) ? { skip: Math.max(0, Number(opts?.skip)) } : {}) }),
+    gitCommit: (agentId: string, hash: string) => c.gitCommit(String(agentId ?? ''), String(hash ?? '')),
+    cliSetupDone: () => { store?.setSetting('cliSetup:done', '1'); },
+    backendList: () => backendView(),
+    backendSave: (raw: unknown, original: unknown) => backendSave(c, raw, original),
+    backendRemove: (id: unknown) => backendRemove(c, id),
+    backendTest: (raw: unknown) => backendTest(raw),
+    backendImport: () => backendImport(),
+    backendExport: (id: unknown) => backendExport(id),
+    companionAllowed: (on: boolean) => c.setCompanionAllowed(on === true),
     } : {}),
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
-    snapshot: () => ({ ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }),
+    snapshot: () => { const s = { ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }; if (source !== 'desktop') delete s.companion; return s; },
     history: (id: string) => c.history(id),
+    report: (id: string) => c.report(id),
     create: (input: CreateAgentInput) => c.createAgent(input),
     remove: (id: string) => c.removeAgent(id),
     // 長期記憶階段 4:刪除節點時歸檔、新增節點時接回封存;沒有列在 access.ts 的方法表,所以只有完整角色呼叫得到
     removeArchived: (id: string, mode: string, memoir?: boolean) => c.removeWithArchive(String(id), mode === 'stats' ? 'stats' : 'summary', memoir === true),
+    findContinuable: (name: string) => c.continuableByName(String(name ?? '')),
+    // 節點別名(2.0 白板 #243):沒有列在 access.ts 的方法表，只有完整權限呼叫得到，並記進操作紀錄
+    aliasView: () => c.aliasView(),
+    healthCheck: (id: string) => c.healthCheck(String(id ?? '')),
+    healthFix: (id: string, fix: string) => c.healthFix(String(id ?? ''), String(fix ?? '') as HealthFix),
+    addAlias: (oldId: string, newId: string) => c.addAlias(String(oldId ?? ''), String(newId ?? '')),
+    mergeAliasProfiles: (oldId: string) => c.mergeAliasProfiles(String(oldId ?? '')),
+    removeAlias: (oldId: string, opts?: { keepProfiles?: unknown }) => c.removeAlias(String(oldId ?? ''), { keepProfiles: opts?.keepProfiles === true }),
     findMemoryArchive: (names: string[]) => (Array.isArray(names) ? findArchive(vault?.list() ?? [], names.map(String)) : null),
     attachMemoryArchive: (agentId: string, archivePath: string) => {
       const a = c.snapshot().agents.find(x => x.id === agentId);
       if (!a || !vault) throw new Error('找不到這個節點');
-      const r = attachArchive(vault.dir, String(archivePath), { id: a.id, name: a.name, backendLabel: BACKEND_LABEL[a.backend], model: a.model });
+      const r = attachArchive(vault.dir, String(archivePath), { id: a.id, name: a.name, backendLabel: backendLabel(a.backend), model: a.model });
       vault.rescan();
       return r ? r.path : null;
     },
@@ -262,6 +387,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     openPr: (id: string) => c.openPullRequest(id),
     quotaStop: (n: number) => c.setQuotaStop(n),
     quotaResume: (on: boolean) => c.setQuotaResume(on === true),
+    startup: (patch: { team?: boolean; adjutant?: boolean }) => c.setStartup(patch ?? {}),
     nodeOrder: (ids: unknown) => c.setNodeOrder(ids),
     setDailyBudget: (backend: Backend, percent: number | null) => c.setDailyBudget(backend, percent),
     remoteStatus: () => remoteStatus(),
@@ -279,6 +405,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     openOldSession: (input: OpenOldSessionInput) => c.openOldSession(input),
     forkAgent: (input: ForkAgentInput) => c.forkAgent(input),
     moveWorkspace: (id: string, target: MoveTarget) => c.moveWorkspace(String(id ?? ''), target),
+    renewSession: (id: string, opts?: { handoff?: boolean }) => c.renewSession(String(id ?? ''), { handoff: opts?.handoff !== false }),
     getAvatar: (character: string) => avatarDataUrl(String(character ?? '')),
     getPersona: (character: string) => c.getPersona(String(character ?? '')),
     getAgyAllow: () => c.getAgyAllow(),
@@ -371,6 +498,15 @@ function registerIpc(methods: Methods): void {
   ipcMain.handle('nexus:voiceTts', (_e, target: string | { character: string }, text: string, lang?: string) => voiceTts(target, String(text ?? ''), lang === 'en' ? 'en' : 'zh'));
   ipcMain.handle('nexus:voiceCharacters', () => voiceCharacters());
   ipcMain.handle('nexus:voiceTtsPower', (_e, load: boolean) => voiceTtsPower(load === true));
+  // 語音套件一鍵下載(#246):只註冊給桌面畫面;安裝一定要帶 confirmed: true(使用者在畫面上按了確認)
+  ipcMain.handle('nexus:voicePack', () => voicePackView());
+  ipcMain.handle('nexus:voicePackInstall', (_e, id: string, opts: { confirmed?: boolean }) => {
+    if (id !== 'asr' && id !== 'tts') throw new Error('沒有這個元件');
+    return voicePackInstall(id, { confirmed: opts?.confirmed === true });
+  });
+  ipcMain.handle('nexus:voicePackCancel', () => voicePackCancel());
+  ipcMain.handle('nexus:voicePackApply', () => voicePackApply());
+  ipcMain.handle('nexus:voicePackUninstall', (_e, what: string) => voicePackUninstall(what === 'all' ? 'all' : 'tts'));
   ipcMain.handle('nexus:speechRender', (_e, notice, text: string) => speechRender(notice, String(text ?? '')));
   ipcMain.handle('nexus:speechSettings', () => speechSettings());
   ipcMain.handle('nexus:speechSet', (_e, patch) => speechSet(patch && typeof patch === 'object' ? patch : {}));
@@ -526,7 +662,9 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     initProcs(dir);
     const reaped = await reapStale();
     if (reaped) console.log(`已清除上次留下的 ${reaped} 個 CLI 子行程`);
-    initPortraits(dir);
+    // L2D 立繪的使用說明(白板 #252):開發模式在專案的 docs/,打包版由 extraResources 放在 resources/docs/;啟動時複製進立繪資料夾
+    const guide = [join(app.getAppPath(), 'docs', L2D_GUIDE_FILE), join(process.resourcesPath ?? '', 'docs', L2D_GUIDE_FILE)].find(p => existsSync(p)) ?? '';
+    initPortraits(dir, guide);
     initWorktrees(dir);
     initAttachments(dir);
     handlePortraitRequests();
@@ -534,16 +672,24 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     store = new Store(join(dir, 'nexus.db'));
     // 記憶庫:啟動時完整掃描一次建立索引,之後監看資料夾,外部修改會自動重新讀取
     vault = new MemoryVault(join(dir, 'memory-vault'), store);
+    // 舊版側寫遷移(2.0 白板 #239):建索引之前把 nodes/<名稱>.md 改名成帶 ID 的檔名;已遷移的不會再動
+    try {
+      const known = [...store.loadAgents(), ...store.loadRemovedAgents().map(r => r.agent)].map(a => ({ id: a.id, name: a.name }));
+      const mig = migrateLegacyProfiles(join(dir, 'memory-vault'), known);
+      if (mig.moved.length) console.log(`舊版側寫遷移:改名 ${mig.moved.length} 份(備份在 ${MIGRATE_BACKUP_DIR})`);
+      for (const k of mig.skipped) console.log(`舊版側寫遷移：略過 ${k.path}(${k.reason})`);
+    } catch (e) { console.error('舊版側寫遷移失敗', e); }
     vault.init();
     vault.watch(() => statsWriter?.request());
     // 節點互相呼叫:主控台提供給各家 CLI 的工具服務;要在節點的 session 啟動之前設定好
     const interop = new Interop(dir);
     interopRef = interop;
-    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); desktopStatusWriter?.request(); } });
+    core = new Core(store, (u: Update) => { if (u.agent) observerSawAgent(u.agent); win?.webContents.send('nexus:update', u); notify(u); remotePush(u); interop.onUpdate(u); flows?.onUpdate(u); if (u.agent || u.removedId || u.task || u.tasks || u.dispatches) statsWriter?.request(); if ((u.agent && !u.agent.parentId) || u.removedId) { boardSvc?.agentsChanged(); chiefNotifier?.tick(); desktopStatusWriter?.request(); } else if (u.companion || u.task?.from?.companion) desktopStatusWriter?.request(); });
     core.setMemoryVault(vault);
     core.callDeviceName = id => remoteDeviceName(id);
     // 通話掛斷後:通話期間累積的白板通知合併補送
     core.onCallReleased = () => chiefNotifier?.tick();
+    core.onStartupRelease = () => chiefNotifier?.tick();
     // 通話回覆的角色語音:用主控台的本機語音合成與總管角色的參考錄音;不能用時手機改用系統語音
     // 測試用:NEXUS_FAKE_TTS=1(只在測試模式)時角色語音回傳一小段合成的 WAV,App 端驗收才走得到「總管的聲音」那條路;
     // NEXUS_FAKE_TTS_MS 是每個字元的合成耗時(毫秒),模擬本機合成的速度(實測英文約每字 0.3 秒 ≈ 每字元 50 毫秒)
@@ -556,6 +702,46 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     core.setInterop(id => interop.optionsFor(id));
     interop.attach(core);
     if (interop.error) console.error(interop.error);
+    // 桌面助手(docs/桌面助手規格.md):偵測 Hoshimi 桌面,啟用時寫出只給目前使用者讀寫的 companion.json
+    {
+      const c = core;
+      const localDir = process.env.NEXUS_DATA_DIR || !process.env.LOCALAPPDATA ? app.getPath('userData') : join(process.env.LOCALAPPDATA, 'entropy-nexus');
+      const companionFile = join(localDir, COMPANION_FILE);
+      const presenceFile = process.env.NEXUS_HOSHIMI_PRESENCE || join(process.env.LOCALAPPDATA || app.getPath('userData'), 'hoshimi', PRESENCE_FILE);
+      // 上次沒正常結束留下的檔案:權杖已經失效
+      const eventsFile = join(localDir, COMPANION_EVENTS_FILE);
+      const cleared = Promise.all([removeSecureJson(companionFile), removeSecureJson(eventsFile)]);
+      const svc = new CompanionService({
+        readPresence: () => readPresenceFile(presenceFile),
+        processAlive,
+        processInfo,
+        writeHandshake: async d => { await cleared; return writeSecureJson(companionFile, d); },
+        removeHandshake: () => removeSecureJson(companionFile),
+        port: () => interop.listeningPort(),
+        consolePid: process.pid,
+        node: id => c.agentById(id),
+        enqueue: (id, text, from) => c.enqueue(id, text, [], 'companion', from),
+        cancelQueued: (id, q) => c.cancelQueued(id, q),
+        interrupt: id => c.interruptForCompanion(id),
+        currentTask: id => c.currentTaskId(id) ?? null,
+        sending: id => c.isSending(id),
+        task: id => c.taskById(id),
+        replyOf: (id, taskId) => c.companionReply(id, taskId),
+        wake: id => c.wakeForCompanion(id),
+        isQuotaPause: r => r.startsWith(QUOTA_PAUSE_PREFIX),
+        onChange: (view, active) => c.companionChanged(view, active),
+        writeEvents: async d => { await cleared; return writeSecureJson(eventsFile, d); },
+        removeEvents: () => removeSecureJson(eventsFile),
+        inDnd: () => inDnd(ringSettings().dnd, new Date()),
+        statusChanged: () => desktopStatusWriter?.request(),
+      });
+      companionSvc = svc;
+      interop.companion = svc;
+      interop.desktopSay = (callerId, args) => svc.desktopSay(callerId, args);
+      c.setCompanion(svc);
+      const unwatch = watchPresence(presenceFile, svc);
+      companionStop = () => { unwatch(); svc.stop(); };
+    }
     // 判例庫:困難任務完成時請承辦節點寫判例(客觀欄位由主控台填),節點用 case_submit 提交
     const c = core, v = vault, s = store;
     cases = new CaseService({
@@ -576,7 +762,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       legacyTriggers: () => s.getSetting('case:legacyTriggers') === '1',
       write: writeMemory,
       safeName,
-      backendLabel: b => BACKEND_LABEL[b],
+      backendLabel: b => backendLabel(b),
       // 測試用:NEXUS_CASE_MIN_MINUTES 可把「耗時超過幾分鐘」縮短(可以是小數)
       ...(Number(process.env.NEXUS_CASE_MIN_MINUTES) > 0 ? { minMinutes: Number(process.env.NEXUS_CASE_MIN_MINUTES) } : {}),
       participants: t => c.caseParticipants(t),
@@ -598,7 +784,12 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       task: id => c.taskById(id),
       queuedIds: agentId => c.agentById(agentId)?.queued.map(q => q.id) ?? [],
       broadcast: u => { win?.webContents.send('nexus:update', u); },
-      changed: (prev, next) => { chiefNotifier?.onChange(prev, next); desktopStatusWriter?.request(); },
+      changed: (prev, next) => {
+        chiefNotifier?.onChange(prev, next);
+        desktopStatusWriter?.request();
+        // 使用者動了白板就算開始工作(啟動時的核對在自動喚醒之前,逾時檢查不是使用者,都不算)
+        if (next.log[next.log.length - 1]?.actor.kind === 'user') c.noteUserWork();
+      },
       // 派給休眠節點時自動喚醒(白板 #128):使用者派的一律喚醒;總管(或節點)派的才看「總管可以喚醒/休眠節點」這個設定
       autoWake: (agentId, actor) => c.autoWakeForBoard(agentId, { byChief: actor.kind !== 'user', chiefPower: s.getSetting('board:chiefPower') !== '0' }),
       // 回合結束後太久沒回報(白板 #178):使用者管理的專案發系統通知(boardNotify 在下面定義,呼叫時已經有了)
@@ -632,7 +823,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     {
       const bs = boardSvc;
       // 第一次寫在 core.init() 之後(節點載入時不廣播,這裡先寫會是 0 個節點)
-      desktopStatusWriter = new DesktopStatusWriter(join(app.getPath('userData'), DESKTOP_STATUS_FILE), { agents: () => c.agentList(), items: () => bs.list() });
+      desktopStatusWriter = new DesktopStatusWriter(join(app.getPath('userData'), DESKTOP_STATUS_FILE), { agents: () => c.agentList(), items: () => bs.list(), companion: () => companionSvc?.status() ?? null });
     }
     // 白板的系統通知(總管回報使用者、通知暫停):白板一律不念,只用系統通知
     const boardNotify = (title: string, body: string) => {
@@ -646,7 +837,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       settingsOf: id => bsvc.settingsOf(id),
       // 總管在通話中:白板通知送進這通電話(總管接著處理、回覆念給手機),不等掛斷(白板 #96)
       enqueue: (agentId, text) => (c.calls.followUp(agentId, text) ? 'call' : c.enqueue(agentId, text, [], 'board', { id: 'board', name: '白板' })),
-      held: agentId => !!c.calls.heldBy(agentId) && !c.calls.followUpOpen(agentId),
+      held: agentId => c.heldAfterStartup(agentId) || (!!c.calls.heldBy(agentId) && !c.calls.followUpOpen(agentId)),
       notifyUser: boardNotify,
       // 白板 #42:精簡通知(純進度不叫醒總管、重複不列、待驗收/卡住快路徑),預設開
       quiet: () => s.getSetting('board:notifyQuiet') !== '0',
@@ -770,7 +961,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
       rescan: () => { v.rescan(); },
       write: writeMemory,
       safeName,
-      backendLabel: b => BACKEND_LABEL[b],
+      backendLabel: b => backendLabel(b),
       // 回憶錄請求是否還在進行:提示還在佇列,或節點正在跑回憶錄的回合
       memoirActive: id => c.memoirQueuedId(id) !== null || c.memoirRunning(id),
       // 記憶草稿請求是否還在進行:草稿提示還在佇列,或節點正在跑草稿的回合
@@ -821,6 +1012,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     const flowSvc = flows;
     interop.stepReport = (callerId, args) => flowSvc.submitReport(callerId, args);
     handleFileRequests(id => core?.agentCwd(id) ?? null);
+    // 使用者新增的後台(白板 #249):在 init 之前登記,節點載入時才找得到轉接器
+    const plugins = loadCustomBackends(pluginDir());
+    for (const e of plugins.errors) console.error('[後台插件] 略過', e);
+    customBackends = plugins.list;
+    await core.setCustomBackends(customBackends, false);
     await core.init();
     // 白板:上次關閉時還在進行或排隊的項目,依任務與佇列的實際狀態核對一次
     boardSvc?.reconcile();
@@ -861,6 +1057,11 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     // 交握檔:同一台電腦的其他程式(project hoshimi)共用語音服務;放在本機(不漫遊)的資料夾,獨立資料夾模式放在資料夾裡
     process.env.NEXUS_DATA_DIR ? join(app.getPath('userData'), VOICE_HANDSHAKE_FILE)
       : join(process.env.LOCALAPPDATA || app.getPath('userData'), ...(process.env.LOCALAPPDATA ? ['entropy-nexus'] : []), VOICE_HANDSHAKE_FILE));
+    initVoicePack(() => voiceServerFile('voice-pack.lock.json'), {
+      settings: voiceFields,
+      set: patch => voiceSet(patch),
+      stop: () => stopVoice(),
+    });
     // 播報用哪個角色的聲音:節點自己的角色;沒有角色的節點(以及不屬於節點的通知,例如每日預算)改用總管的角色
     // 英文播報時兩個都會試(節點的英文聲音 → 總管的英文聲音),見 speech.ts 的 speechCharacters
     initSpeechEngines(store, id => {
@@ -890,6 +1091,7 @@ if (!app.requestSingleInstanceLock() && !process.env.NEXUS_DATA_DIR) {
     desktopStatusWriter?.close();
     stopObserver();
     interopRef?.stop();
+    companionStop?.();
     // 協作流程先關(之後節點停下來的事件不再推進流程):中止核實並等子程序結束(最多 10 秒)再寫回狀態、清掉核實的臨時資料夾
     const flowsDone = flows?.shutdown();
     flushHeat();

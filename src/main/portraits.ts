@@ -1,7 +1,8 @@
-import { nativeImage, net, protocol } from 'electron';
+import { app, nativeImage, net, protocol } from 'electron';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { L2D_LIMITS, parseL2dManifest, staticFallback, type L2dManifest, type L2dMood } from '../shared/l2d';
 
 /**
  * 可替換的立繪資料夾。
@@ -13,6 +14,10 @@ const EXTS = ['png', 'webp', 'jpg', 'jpeg'];
 export const PORTRAIT_SCHEME = 'nexus-portrait';
 
 let root = '';
+/** 放進立繪資料夾的 L2D 說明檔名(主控台啟動時從安裝資料夾複製過來,內容有更新就覆蓋)。 */
+export const L2D_GUIDE_NAME = 'L2D立繪匯入說明.md';
+/** 安裝資料夾(打包版 resources/docs/、開發模式 docs/)裡的 L2D 使用說明檔名。 */
+export const L2D_GUIDE_FILE = 'L2D立繪匯入與角色格式.md';
 
 const README = `立繪資料夾
 
@@ -28,27 +33,57 @@ const README = `立繪資料夾
 支援 png、webp、jpg。缺少的表情會改用 neutral。建議直式、去背、高度 600 像素以上。
 
 Q 版頭像(選用):在角色資料夾裡放 avatar.png(也接受 chibi_avatar.png,以及 webp、jpg),
-主面板上使用這個角色的節點會在六角形裡顯示這張頭像。建議正方形、臉在中間偏上;頂部的「頭像」可以開關。
+主面板上使用這個角色的節點會在卡片上顯示這張頭像。建議正方形、臉在中間偏上;「設定」的「顯示與提示」可以開關。
 放好之後重新開啟新增節點面板,就能在「角色」欄位選到。
 
 角色卡:在角色資料夾裡放 persona.md(或 persona.txt,兩者都有時以 .md 為準),
 寫下這個角色的身分、說話風格與職責,選用這個角色的節點會帶著這份設定工作。
 也可以在新增節點面板或對話視窗的「設定」裡直接編輯。只有角色卡、沒有圖檔的資料夾也能選,畫面會用預設圖。
+
+動態立繪(L2D,選用):在角色資料夾裡建立 l2d 子資料夾,放 psd2live 輸出的模型(.p2lrt)、
+manifest.json(狀態對應表)與 poster.png。顯示設定的「立繪」選「動態(自動)」時,
+目前選取的對話視窗與會議室的發言者會播放動畫;其他情況、或載入失敗時顯示靜態圖
+(該表情的圖 → neutral → l2d 的 poster)。完整的做法與 manifest.json 的寫法
+見這個資料夾裡的「L2D立繪匯入說明.md」。
 `;
 
+/** 角色的資料夾(立繪資料夾底下一層);不存在時是空陣列。 */
+function dirsOf(character: string): string[] {
+  const mine = join(root, character);
+  return existsSync(mine) ? [mine] : [];
+}
+
 function find(character: string, mood: string): string | null {
-  for (const ext of EXTS) {
-    const p = join(root, character, `${mood}.${ext}`);
-    if (existsSync(p)) return p;
+  for (const dir of dirsOf(character)) {
+    for (const ext of EXTS) {
+      const p = join(dir, `${mood}.${ext}`);
+      if (existsSync(p)) return p;
+    }
   }
   return null;
 }
 
-export function initPortraits(dir: string): void {
+/** 靜態立繪的退回順序:這個表情 → neutral → l2d 的 poster。 */
+function staticFile(character: string, mood: string): string | null {
+  return staticFallback(mood as L2dMood, m => find(character, m), () => l2dPath(character, 'poster'));
+}
+
+/**
+ * guide:安裝資料夾裡的 L2D 使用說明(docs/L2D立繪匯入與角色格式.md)。有的話複製進立繪資料夾(L2D_GUIDE_NAME),
+ * 使用者按「資料夾」打開立繪資料夾就看得到;內容和現有的不同才覆蓋。
+ */
+export function initPortraits(dir: string, guide = ''): void {
   root = join(dir, 'portraits');
   mkdirSync(root, { recursive: true });
   const readme = join(root, '說明.txt');
   if (!existsSync(readme)) writeFileSync(readme, README);
+  if (guide && existsSync(guide)) {
+    try {
+      const body = readFileSync(guide);
+      const target = join(root, L2D_GUIDE_NAME);
+      if (!existsSync(target) || !readFileSync(target).equals(body)) writeFileSync(target, body);
+    } catch { /* 複製不了就算了,說明.txt 仍然在 */ }
+  }
 }
 
 export function portraitsDir(): string {
@@ -59,12 +94,79 @@ export function portraitsDir(): string {
 export function listCharacters(): string[] {
   try {
     return readdirSync(root, { withFileTypes: true })
-      .filter(d => d.isDirectory() && (find(d.name, 'neutral') || personaFile(d.name) || existsSync(join(root, d.name, 'voice.wav')) || existsSync(join(root, d.name, 'voice.en.wav')) || existsSync(join(root, d.name, 'clips'))))
+      .filter(d => d.isDirectory() && (find(d.name, 'neutral') || personaFile(d.name) || existsSync(join(root, d.name, 'voice.wav')) || existsSync(join(root, d.name, 'voice.en.wav')) || existsSync(join(root, d.name, 'clips')) || existsSync(join(root, d.name, 'l2d', 'manifest.json'))))
       .map(d => d.name)
       .sort((a, b) => a.localeCompare(b));
   } catch {
     return [];
   }
+}
+
+// ---------- L2D(白板 #252):角色資料夾的 l2d/ 子資料夾
+
+export type L2dKind = 'manifest' | 'model' | 'poster';
+
+/** 讀角色的 l2d/manifest.json 並檢查。格式不對、太大、讀不到都回傳 null。 */
+function l2dManifest(character: string): { dir: string; manifest: L2dManifest } | null {
+  for (const d of dirsOf(character)) {
+    const dir = join(d, 'l2d');
+    const file = join(dir, 'manifest.json');
+    try {
+      if (!existsSync(file) || statSync(file).size > L2D_LIMITS.manifest) continue;
+      const r = parseL2dManifest(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')));
+      if (r.ok) return { dir, manifest: r.manifest };
+    } catch { /* 格式不對:這個資料夾不算 */ }
+  }
+  return null;
+}
+
+/** 檔案在 dir 裡面(不能用 .. 或絕對路徑跳出去),而且不超過大小上限。 */
+function inside(dir: string, name: string, max: number): string | null {
+  const p = join(dir, name);
+  const rel = relative(dir, p);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+  try { const st = statSync(p); return st.isFile() && st.size <= max ? p : null; } catch { return null; }
+}
+
+function l2dPath(character: string, kind: L2dKind): string | null {
+  const hit = l2dManifest(character);
+  if (!hit) return null;
+  if (kind === 'manifest') return inside(hit.dir, 'manifest.json', L2D_LIMITS.manifest);
+  if (kind === 'model') return inside(hit.dir, hit.manifest.model, L2D_LIMITS.model);
+  return hit.manifest.poster ? inside(hit.dir, hit.manifest.poster, L2D_LIMITS.poster) : null;
+}
+
+/** 角色的 L2D 檔案路徑(manifest、模型、poster);角色必須在清單裡,檔名只用 manifest 裡檢查過的名稱。瀏覽器版經 /api/portrait-l2d 讀取。 */
+export function l2dFile(character: string, kind: string): string | null {
+  if (!character || !['manifest', 'model', 'poster'].includes(kind) || !listCharacters().includes(character)) return null;
+  return l2dPath(character, kind as L2dKind);
+}
+
+/**
+ * 交給畫面的 manifest:原本的內容加上 __modelVersion(模型檔的大小與修改時間)。
+ * 畫面用它當模型快取的鍵,換了模型檔就重新讀取。讀不到或格式不對回傳 null。
+ */
+export function l2dManifestBody(character: string): string | null {
+  const file = l2dFile(character, 'manifest');
+  const model = file ? l2dPath(character, 'model') : null;
+  if (!file) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''));
+    const st = model ? statSync(model) : null;
+    return JSON.stringify({ ...raw, __modelVersion: st ? `${st.size}-${Math.round(st.mtimeMs)}` : '' });
+  } catch { return null; }
+}
+
+/**
+ * L2D 檔案的跨來源允許:只給桌面畫面。實測 file:// 載入的畫面 fetch 這個協定時不帶 Origin(不需要允許標頭);
+ * 帶了 Origin 時只接受 null、file:// 與開發模式的本機開發伺服器。
+ * 其他來源不加允許標頭,瀏覽器就讀不到內容。
+ */
+function corsFor(request: Request): Record<string, string> {
+  const origin = request.headers.get('origin');
+  if (origin === null) return {};
+  const ok = origin === 'null' || origin === 'file://' || (!app.isPackaged && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+  return ok ? { 'Access-Control-Allow-Origin': origin } : {};
 }
 
 /** 角色卡的長度上限(字元)。太長會佔掉 agent 的記憶空間,也可能超過命令列參數的長度限制。 */
@@ -114,7 +216,7 @@ export function writePersona(character: string, text: string): void {
 /** 角色某個表情的圖檔路徑(缺少時改用 neutral);角色必須在清單裡,表情必須是已知的名稱。瀏覽器版經 /api/portrait 讀取。 */
 export function portraitFile(character: string, mood: string): string | null {
   if (!character || !listCharacters().includes(character) || !(MOODS as readonly string[]).includes(mood)) return null;
-  return find(character, mood) ?? find(character, 'neutral');
+  return staticFile(character, mood);
 }
 
 const AVATAR_NAMES = ['avatar', 'chibi_avatar'];
@@ -124,7 +226,7 @@ const AVATAR_SIZE = 192;
 const AVATAR_RAW_MAX = 4 * 1024 * 1024;
 
 /**
- * 角色的 Q 版頭像(data URL),畫在主面板節點的六角形裡。檔名是 avatar 或 chibi_avatar;沒有就回傳 null。
+ * 角色的 Q 版頭像(data URL),畫在主面板節點的卡片上。檔名是 avatar 或 chibi_avatar;沒有就回傳 null。
  * 角色必須在清單裡,不接受任意路徑。
  */
 export function avatarDataUrl(character: string): string | null {
@@ -151,20 +253,38 @@ export function avatarDataUrl(character: string): string | null {
 /** 必須在 app ready 之前呼叫。這個 API 只能呼叫一次,其他自訂協定(例如對話圖片)也從 extra 一起註冊。 */
 export function registerPortraitScheme(extra: string[] = []): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: PORTRAIT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    // corsEnabled:L2D 的模型與 manifest 由畫面用 fetch 讀取(畫面來源是 file://)
+    { scheme: PORTRAIT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     ...extra.map(scheme => ({ scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } })),
   ]);
 }
 
-/** nexus-portrait://c/<角色>/<表情> → 對應的圖檔。角色必須是資料夾清單裡的名稱,不接受任意路徑。 */
+/**
+ * nexus-portrait://c/<角色>/<表情> → 對應的圖檔(缺少時依序退回 neutral、l2d 的 poster)。
+ * nexus-portrait://l2d/<角色>/<manifest|model|poster> → L2D 的檔案(畫面用 fetch 讀成位元組,所以允許跨來源)。
+ * 角色必須是資料夾清單裡的名稱,不接受任意路徑。
+ */
 export function handlePortraitRequests(): void {
-  protocol.handle(PORTRAIT_SCHEME, request => {
-    const parts = new URL(request.url).pathname.split('/').filter(Boolean).map(decodeURIComponent);
-    const [character, mood] = parts;
-    if (!character || !listCharacters().includes(character) || !(MOODS as readonly string[]).includes(mood)) {
+  protocol.handle(PORTRAIT_SCHEME, async request => {
+    const url = new URL(request.url);
+    const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    const [character, what] = parts;
+    if (url.hostname === 'l2d') {
+      const cors = corsFor(request);
+      if (what === 'manifest') {
+        const body = l2dManifestBody(character);
+        return body ? new Response(body, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' } }) : new Response('not found', { status: 404, headers: cors });
+      }
+      const file = l2dFile(character, what);
+      if (!file) return new Response('not found', { status: 404, headers: cors });
+      const r = await net.fetch(pathToFileURL(file).toString());
+      const type = what === 'manifest' ? 'application/json' : what === 'model' ? 'application/octet-stream' : (r.headers.get('content-type') ?? 'image/png');
+      return new Response(r.body, { status: r.status, headers: { ...cors, 'Content-Type': type, 'Cache-Control': 'no-cache' } });
+    }
+    if (!character || !listCharacters().includes(character) || !(MOODS as readonly string[]).includes(what)) {
       return new Response('not found', { status: 404 });
     }
-    const file = find(character, mood) ?? find(character, 'neutral');
+    const file = staticFile(character, what);
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 });
   });
 }

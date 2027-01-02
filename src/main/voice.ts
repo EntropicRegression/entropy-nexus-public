@@ -8,6 +8,7 @@ import type { VoiceStatus, VoiceTranscript } from '../shared/types';
 import type { Store } from './store';
 import { listCharacters, voiceOf } from './portraits';
 import { removeVoiceHandshake, voiceHandshake, writeVoiceHandshake } from './voice-handshake';
+import { loadLock, packPythonIfReady } from './voice-pack';
 
 /**
  * 語音模式(實驗性,Phase 1):主控台啟動並看管本機的語音服務(tools/voice-server/server.py),
@@ -79,11 +80,22 @@ function unpublish(): void {
   if (handshakeFile) removeVoiceHandshake(handshakeFile);
 }
 
-/** 開發模式在專案的 tools/voice-server;打包版由 electron-builder 的 extraResources 放在 resources/voice-server。 */
+/** 語音服務資料夾裡的檔案:開發模式在專案的 tools/voice-server;打包版由 electron-builder 的 extraResources 放在 resources/voice-server。找不到回傳空字串。 */
+export function voiceServerFile(name: string): string {
+  const candidates = [join(app.getAppPath(), 'tools', 'voice-server', name), join(process.resourcesPath ?? '', 'voice-server', name)];
+  return candidates.find(p => existsSync(p)) ?? '';
+}
+
+/** 裝了語音套件(#246)就用它的 Python,否則用 PATH 上的 python。 */
 function defaultCommand(): string {
-  const candidates = [join(app.getAppPath(), 'tools', 'voice-server', 'server.py'), join(process.resourcesPath ?? '', 'voice-server', 'server.py')];
-  const script = candidates.find(p => existsSync(p));
-  return script ? `python "${script}"` : '';
+  const script = voiceServerFile('server.py');
+  const py = packPythonIfReady(loadLock());
+  return script ? `${py ? `"${py}"` : 'python'} "${script}"` : '';
+}
+
+/** 語音設定裡和語音套件有關的欄位(給 voice-pack.ts 判斷要不要自動填入)。 */
+export function voiceFields(): { command: string; model: string; ttsDir: string; ttsModel: string; enabled: boolean } {
+  return { command: settings.command, model: settings.model, ttsDir: settings.ttsDir, ttsModel: settings.ttsModel, enabled: settings.enabled };
 }
 
 export function voiceStatus(): VoiceStatus {

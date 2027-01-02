@@ -6,6 +6,7 @@ import { listCodexSessions } from '../sessions';
 import { imageFromFile, saveImage } from '../media';
 import { track, untrack } from '../procs';
 import { pathOnlyNote, withPaths, type Adapter, type AdapterSession, type Emit, type StartOptions } from './adapter';
+import { installedPath } from '../cli-install';
 
 type Json = Record<string, any>;
 
@@ -22,6 +23,9 @@ async function findCodex(): Promise<{ bin: string; source: string } | null> {
   const override = process.env.NEXUS_CODEX_BIN;
   if (override && existsSync(override)) return { bin: override, source: '手動指定' };
   if (await run('codex', ['--version'])) return { bin: 'codex', source: 'PATH' };
+  // 官方安裝腳本的預設位置(白板 #245):剛裝好、PATH 還沒更新時也找得到
+  const installed = installedPath('codex');
+  if (installed) return { bin: installed, source: '官方安裝位置' };
   if (process.platform === 'win32') {
     const loc = await run('powershell.exe', ['-NoProfile', '-Command', '(Get-AppxPackage -Name OpenAI.Codex).InstallLocation']);
     const bin = loc ? join(loc, 'app', 'resources', 'codex.exe') : '';

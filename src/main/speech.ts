@@ -4,7 +4,7 @@ import { SPEECH_CLIP_KINDS, SPEECH_ENGINES, type SpeechClipKind, type SpeechClip
 import { applyPronounce, englishSummary, normalizePronounce, normalizeSpeechLang, speechCharacters } from '../shared/speech-phrases';
 import type { Store } from './store';
 import { listCharacters, portraitsDir } from './portraits';
-import { clipLangsFor, clipMime, listClips, pickClip, withClipsFallback } from './speech-clips';
+import { clipLangsFor, clipMime, listClips, pickClip, renderInOrder, withClipsFallback } from './speech-clips';
 import { localTranslate, localTts, localTtsState } from './voice';
 
 /**
@@ -71,6 +71,11 @@ const ENGINES: Record<SpeechEngineId, Engine> = {
       const audio = await localTts(character, text, lang);
       return audio ? { audio, mime: 'audio/wav' } : null;
     },
+  },
+  // 系統語音由畫面播放(speechRender 排到它就回傳 null),這裡不產生聲音
+  system: {
+    state: () => ({ ready: true, detail: '作業系統內建的語音,一定念得出來;排在它後面的來源不會用到' }),
+    render: async () => null,
   },
 };
 
@@ -144,19 +149,17 @@ function withDeadline<T>(p: Promise<T>, ms: number): Promise<T | null> {
  */
 export async function speechRender(notice: SpeechNotice, text: string): Promise<(Rendered & { engine: SpeechEngineId }) | { skip: true } | null> {
   if (!notice || typeof notice.agentId !== 'string') return null;
-  if (!settings.engines.length) return null;
   const lang = normalizeSpeechLang(notice.lang);
-  for (const character of speechCharacters(rolesOf(notice.agentId), lang)) {
-    const req: SpeechRequest = { character, notice, text: String(text ?? '').slice(0, 500), lang };
-    for (const id of settings.engines) {
-      try {
-        const job = ENGINES[id].render(req);
-        const r = id === 'local' ? await withDeadline(job, localRenderMs) : await job;
-        if (r && r.audio.byteLength > 44) return { ...r, engine: id };
-      } catch { /* 這個引擎失敗,試下一個 */ }
-    }
-  }
-  return settings.systemFallback ? null : { skip: true };
+  const body = String(text ?? '').slice(0, 500);
+  // 依使用者排的順序試(白板 #266:系統語音也能排進順序,排到它就交給畫面念)
+  const out = await renderInOrder(settings.engines, speechCharacters(rolesOf(notice.agentId), lang), async (id, character) => {
+    const job = ENGINES[id].render({ character, notice, text: body, lang });
+    const r = id === 'local' ? await withDeadline(job, localRenderMs) : await job;
+    return r && r.audio.byteLength > 44 ? r : null;
+  }, settings.systemFallback);
+  if (out === 'system') return null;
+  if (out === 'skip') return { skip: true };
+  return { ...out.result, engine: out.engine as Exclude<SpeechEngineId, 'system'> };
 }
 
 /** 測試用。 */

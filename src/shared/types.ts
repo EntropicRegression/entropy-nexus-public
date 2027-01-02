@@ -4,24 +4,16 @@ import type { DashboardData } from './dashboard';
 import type { DecisionChoice, FlowRunView, FlowStartInput, FlowTemplateInfo, ProjectFlowConfig } from './flow';
 import type { BoardItem, BoardProject, BoardProjectSettings, BoardState, BoardStatus } from './board';
 import type { ScheduleItem } from './schedule';
+import type { NodeReport } from './report-line';
 
-export type Backend = 'claude' | 'codex' | 'antigravity';
+/** 後台ID(白板 #249:內建三家之外,使用者可以新增 ACP 後台;規則見 shared/backends.ts)。 */
+export type Backend = string;
+export { backendLabel, type BuiltinBackend, type CustomBackend } from './backends';
+import type { CustomBackend } from './backends';
+export interface CustomBackendView { items: CustomBackend[]; palette: string[] }
 
 /** 統一的七種狀態;三家 CLI 的事件都由轉接器翻譯成這一組。 */
 export type AgentState = 'idle' | 'planning' | 'working' | 'awaiting' | 'error' | 'lost' | 'sleeping';
-
-/** 主面板的區塊。chief(總管)不對應任何狀態:被指定為總管的節點固定放在這裡。 */
-export type Zone = 'standby' | 'planning' | 'active' | 'auth' | 'fault' | 'chief';
-
-export const STATE_ZONE: Record<AgentState, Exclude<Zone, 'chief'>> = {
-  idle: 'standby',
-  sleeping: 'standby',
-  planning: 'planning',
-  working: 'active',
-  awaiting: 'auth',
-  error: 'fault',
-  lost: 'fault',
-};
 
 export const STATE_LABEL: Record<AgentState, string> = {
   idle: '待命',
@@ -33,11 +25,6 @@ export const STATE_LABEL: Record<AgentState, string> = {
   sleeping: '休眠',
 };
 
-export const BACKEND_LABEL: Record<Backend, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
 
 export type PermissionMode = 'ask' | 'auto';
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
@@ -111,7 +98,7 @@ export interface AgentInfo {
  * 指令是從哪裡送出的(語音播報用):desktop 是桌面畫面、remote 是手機或瀏覽器版、interop 是節點互相呼叫或會議、
  * autopilot 是假資料的自動運作。只有 desktop 發起的回合完成時會念出摘要。
  */
-export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call' | 'schedule';
+export type SpeechSource = 'desktop' | 'remote' | 'interop' | 'autopilot' | 'archive' | 'case' | 'draft' | 'flow' | 'board' | 'call' | 'schedule' | 'companion';
 
 /** Nexus 通話的階段:waking 喚醒總管中、ready 可以說話(或已回覆)、talking 總管回覆中、ending 掛斷中(等回合停下)。 */
 export type CallPhase = 'waking' | 'ready' | 'talking' | 'ending' | 'ended';
@@ -136,7 +123,14 @@ export interface TaskFrom {
   resume?: boolean;
   /** 排程喚醒觸發的回合(白板 #179,id 是 schedule):不帶 board,不會改動白板項目的狀態。 */
   schedule?: { id: string };
+  /** 桌面助手(Hoshimi 桌面角色)送來的一句話(id 是 companion;docs/桌面助手規格.md)。 */
+  companion?: { turnId: string };
 }
+
+/** 桌面助手職位的狀態:off 沒有允許連線、unassigned 沒有指定節點、absent 偵測不到 Hoshimi 桌面、companion_off/actor_off Hoshimi 關了 AI 對話或桌面角色、connected 已連線。 */
+export type CompanionState = 'off' | 'unassigned' | 'absent' | 'companion_off' | 'actor_off' | 'connected';
+/** 桌面助手的設定與狀態(給畫面顯示)。active 是通道已啟用(companion.json 已寫出);serviceReady 是節點互相呼叫服務有在聆聽。 */
+export interface CompanionView { allowed: boolean; nodeId: string | null; state: CompanionState; active: boolean; actorName: string; serviceReady: boolean }
 
 /** 一個額度視窗(例如 5 小時、每週)。used 是 0 到 1 的已用比例。 */
 export interface UsageWindow {
@@ -176,6 +170,44 @@ export interface TaskSub { id: string; name: string; status: 'running' | 'done' 
 
 /** 變更檢視裡的一個檔案。 */
 export interface ChangedFile { path: string; status: 'A' | 'M' | 'D'; added: number; removed: number; binary: boolean; patch: string }
+
+/** git 歷史視窗(#247)的一個提交。by 是判斷出來的節點:commit 由變更檢視提交、branch 在節點獨立工作區的分支上(確定),time 只是提交時間落在節點改檔案的任務期間(可能)。 */
+export interface GitCommitInfo {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  /** 提交時間(毫秒)。 */
+  time: number;
+  subject: string;
+  /** 指向這個提交的分支與標籤(標籤是「tag: 名稱」)。 */
+  refs: string[];
+  /** HEAD 指向這個提交。 */
+  head: boolean;
+  by: Array<{ name: string; how: 'commit' | 'branch' | 'time' }>;
+}
+export interface GitHistoryView {
+  /** 版本庫頂層;不是版本庫時是空字串,note 說明。 */
+  repo: string;
+  /** 目前簽出的分支(分離 HEAD 時是空字串)。 */
+  branch: string;
+  /** 這一頁是哪個分支的歷史(HEAD 或分支名稱;空字串是全部本機分支)。 */
+  ref: string;
+  branches: Array<{ name: string; current: boolean; nodes: string[] }>;
+  commits: GitCommitInfo[];
+  more: boolean;
+  note: string;
+}
+export interface GitCommitDetail {
+  hash: string;
+  parents: string[];
+  author: string;
+  time: number;
+  subject: string;
+  body: string;
+  changes: ChangeSet;
+  by: GitCommitInfo['by'];
+}
 
 /** 一個任務期間的檔案變更。source 是 git 表示由前後快照相減得到;tools 表示只能列出編輯工具回報的修改。 */
 export interface ChangeSet { source: 'git' | 'tools'; note: string; files: ChangedFile[]; truncated: boolean }
@@ -300,6 +332,11 @@ export interface Capability {
    * 2026-11-27 實測(tests/interject-real.sh):Claude Code、Codex 可以;Antigravity 有時忽略、有時等回合結束才處理,不開放。
    */
   interject: boolean;
+  /** 顯示名稱與外框顏色(#rrggbb),由主行程依後台登記表附上(白板 #249);畫面用來登記自訂後台。 */
+  label?: string;
+  color?: string;
+  /** 使用者新增的後台(設定型插件)。 */
+  custom?: boolean;
 }
 
 export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'video' | 'text' | 'other';
@@ -334,6 +371,8 @@ export interface Snapshot {
   maxActive: number;
   /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
   idleSleep: { on: boolean; minutes: number };
+  /** 打開主控台時自動喚醒:team 是上次關閉時還開著的節點,adjutant 是首頁秘書(預設都開)。 */
+  startup: { team: boolean; adjutant: boolean };
   /** 某後台的額度用到這個百分比就不再送出新指令;0 表示不限制。 */
   quotaStop: number;
   /** 額度恢復後自動繼續(白板 #218,預設關閉)。 */
@@ -349,6 +388,8 @@ export interface Snapshot {
   access?: RemoteAccess;
   /** 總管節點(主控語音模式):使用者對它說的話由它分派給其他節點;null 表示沒有指定。 */
   chiefId: string | null;
+  /** 桌面助手(只有桌面畫面的快照才附上)。 */
+  companion?: CompanionView;
   /** 主面板節點的排列順序(最上層節點的 id;白板 #180,src/shared/node-order.ts)。沒列到的依建立時間接在後面。 */
   nodeOrder?: string[];
   /** 目前的通話(Nexus 通話);沒有就是 null。 */
@@ -461,11 +502,14 @@ export interface ObserveStatus {
 /** 核心服務推送給畫面的增量更新。 */
 export interface Update {
   agent?: AgentInfo;
+  /** 後台重新探測過(例如剛安裝好 CLI,白板 #245)。 */
+  capabilities?: Capability[];
   event?: NexusEvent;
   removedId?: string;
   autopilot?: boolean;
   maxActive?: number;
   idleSleep?: { on: boolean; minutes: number };
+  startup?: { team: boolean; adjutant: boolean };
   quotaStop?: number;
   quotaResume?: boolean;
   /** 排程喚醒的清單或設定改了(白板 #179;只推給桌面畫面)。 */
@@ -487,6 +531,8 @@ export interface Update {
   observedRemovedId?: string;
   /** 總管節點換了(null 表示解除)。 */
   chiefId?: string | null;
+  /** 桌面助手的設定或狀態有變。 */
+  companion?: CompanionView;
   /** 通話開始、階段改變或掛斷(null)。 */
   call?: CallView | null;
   /** 總覽儀表的資料有變(花費、預算用量、任務統計、換日)。 */
@@ -516,7 +562,35 @@ export interface CreateAgentInput {
   backend: Backend;
   cwd: string;
   permissionMode: PermissionMode;
+  /**
+   * 延續這個角色(2.0 白板 #240):已終止節點的 ID。沿用它的節點 ID(統計、側寫、經歷都接著累計),開一段新的對話;
+   * 不填就是開新角色(新 ID)。
+   */
+  continueFrom?: string;
 }
+
+/** 節點別名面板(2.0 白板 #243):現有的別名(舊 ID → 新 ID)與主控台知道的節點。 */
+/** CLI 安裝精靈的畫面資料(白板 #245)。 */
+export interface CliSetupView {
+  /** 第一次開啟、還沒看過精靈。 */
+  firstRun: boolean;
+  /** 正在安裝的後台。 */
+  installing: Backend | null;
+  items: Array<{ backend: Backend; label: string; available: boolean; version: string | null; note: string; command: string; script: string; docs: string; loginCommand: string; installNote: string; installedPath: string | null }>;
+}
+
+/** 健康檢查的一鍵修復(白板 #244)。 */
+export type HealthFix = 'rebuild-worktree' | 'restore-savepoint' | 'renew' | 'strip-media' | 'restart';
+/** 健康檢查找到的一個問題;fix 是 null 表示要使用者自己處理(detail 說明怎麼做)。 */
+export interface HealthIssue { kind: 'cwd-missing' | 'session-missing' | 'media' | 'context' | 'repeat'; title: string; detail: string; fix: HealthFix | null }
+
+export interface AliasView {
+  aliases: Array<{ oldId: string; oldName: string; newId: string; newName: string; createdAt: number; merged: boolean; /** 還沒合併、兩份現役側寫都在(可以合併)。 */ mergeable: boolean }>;
+  nodes: Array<{ id: string; name: string; status: '線上' | '休眠' | '封存' }>;
+}
+
+/** 新增同名節點時可以延續的已終止節點(2.0 白板 #240)。 */
+export interface ContinuableNode { id: string; name: string; backend: Backend; removedAt: number }
 
 /** 轉接器從 CLI 自己的紀錄列出的舊 session。 */
 export interface ExternalSession { sessionId: string; title: string; cwd: string; updatedAt: number; suggestedName: string }
@@ -550,8 +624,11 @@ export interface OpenOldSessionInput {
   name: string;
   character: string;
   model: string;
-  /** 原本的對話檔已被工具清掉時,使用者同意從存點還原(先問再還原:第一次不帶,收到 NEEDS_RESTORE 的錯誤再帶 true 重試)。 */
-  restoreFromSavepoint?: boolean;
+  /**
+   * 原本的對話檔已被工具清掉時,使用者同意從存點還原(先問再還原:第一次不帶,收到 NEEDS_RESTORE 的錯誤再重試)。
+   * 帶 NEEDS_RESTORE 裡的「存點」路徑:主控台確認要還原的還是使用者同意的那一份,不是就再問一次(白板 #244);只帶 true 時用當下挑到的那份。
+   */
+  restoreFromSavepoint?: boolean | string;
   /** 原本的獨立工作區已被刪掉時,使用者同意在原位置重建(先問再做:收到 NEEDS_RELOCATE 再帶 true 重試)。 */
   rebuildWorktree?: boolean;
   /** 原本的工作目錄已不在(不是獨立工作區)時,使用者選的新資料夾(絕對路徑)。 */
@@ -568,10 +645,13 @@ export function needsRelocateOf(message: string): RelocateNeed | null {
   try { return JSON.parse(message.slice(i + NEEDS_RELOCATE.length)); } catch { return null; }
 }
 
+/** 撤銷別名時合併過的側寫還原不了:錯誤訊息的開頭,後面接原因;使用者確認後帶 keepProfiles 只撤銷別名。 */
+export const NEEDS_KEEP_PROFILES = 'NEXUS_NEEDS_KEEP_PROFILES:';
+
 /** openOldSession 需要使用者同意從存點還原時,錯誤訊息的開頭;後面接 JSON {時間, 大小, 後台}。 */
 export const NEEDS_RESTORE = 'NEXUS_NEEDS_RESTORE:';
 /** 從錯誤訊息取出「需要從存點還原」的資料;不是這種錯誤時是 null。 */
-export function needsRestoreOf(message: string): { 時間: string; 大小: number; 後台: string } | null {
+export function needsRestoreOf(message: string): { 時間: string; 大小: number; 後台: string; 存點?: string; 跳過損壞?: number } | null {
   const i = message.indexOf(NEEDS_RESTORE);
   if (i < 0) return null;
   try { return JSON.parse(message.slice(i + NEEDS_RESTORE.length)); } catch { return null; }
@@ -585,7 +665,10 @@ export function needsRestoreOf(message: string): { 時間: string; 大小: numbe
  * 轉移工作區的目的地(docs/工作區轉移規劃.md):既有的資料夾,或在某個 git 版本庫開一個新的獨立工作區。
  * 節點用同一個 session 在新資料夾續接,對話內容保留。
  */
-export type MoveTarget = { kind: 'folder'; path: string } | { kind: 'worktree'; repo: string };
+export type MoveTarget = ({ kind: 'folder'; path: string } | { kind: 'worktree'; repo: string }) & {
+  /** 實驗功能(白板 #253):Antigravity 節點改寫對話檔記住的工作區再續接(先備份),shell 才會在新資料夾執行。 */
+  agyRewrite?: boolean;
+};
 /** 轉移工作區的結果:節點,以及寫進對話的說明。 */
 export interface MoveResult { agent: AgentInfo; note: string }
 
@@ -647,6 +730,36 @@ export interface RemoteStatus {
  */
 export type VoiceState = 'off' | 'starting' | 'warming' | 'ready' | 'error' | 'unsupported';
 
+/** 語音套件(#246)的元件:asr 語音辨識(必要),tts 語音合成(選用,需要 NVIDIA 顯示卡)。 */
+export type VoicePackComponentId = 'asr' | 'tts';
+export interface VoicePackView {
+  /** 這台電腦能不能用語音套件;不能時 reason 說明原因。 */
+  supported: boolean;
+  reason: string;
+  /** 語音套件的資料夾。 */
+  root: string;
+  /** 會安裝的 Python 版本。 */
+  python: string;
+  components: Array<{
+    id: VoicePackComponentId;
+    /** yes 已安裝;outdated 裝的是舊的鎖定版本(主控台更新後),可以再裝一次更新;no 還沒裝。 */
+    state: 'no' | 'yes' | 'outdated';
+    requires: VoicePackComponentId[];
+    /** 還要下載的位元組(含還沒裝的前置元件與 Python;下載到一半的不重算)。 */
+    downloadBytes: number;
+    /** 裝好後大約佔用的空間。 */
+    diskBytes: number;
+    packages: number;
+    files: number;
+  }>;
+  /** 安裝磁碟剩餘空間;查不到是 null。 */
+  freeBytes: number | null;
+  /** 語音設定是不是已經指到語音套件。 */
+  applied: { asr: boolean; tts: boolean };
+  /** 進行中或最近一次的安裝。 */
+  job: { ids: VoicePackComponentId[]; phase: string; done: number; total: number; log: string[]; running: boolean; error: string; notes: string[] } | null;
+}
+
 export interface VoiceStatus {
   enabled: boolean;
   /** 使用者填的啟動指令;空字串表示用 defaultCommand。 */
@@ -696,9 +809,10 @@ export type SpeechLang = 'zh' | 'en';
  * 語音播報的引擎(聲音來源)。播報時依使用者排的順序逐一嘗試,第一個產生出聲音的就用它;全部都沒有聲音時改用系統語音。
  * - clips:角色資料夾 clips/ 裡預先錄好的固定語音(依事件挑一條),不需要語音服務,沒有延遲;念不出完成摘要。
  * - local:本機語音服務的語音合成(目前是 CosyVoice 2),用角色的參考錄音念出整句。
+ * - system:作業系統內建的語音(畫面播放,一定念得出來)。排到它就用它,排在它後面的來源不會用到(白板 #266)。
  */
-export type SpeechEngineId = 'clips' | 'local';
-export const SPEECH_ENGINES: readonly SpeechEngineId[] = ['clips', 'local'];
+export type SpeechEngineId = 'clips' | 'local' | 'system';
+export const SPEECH_ENGINES: readonly SpeechEngineId[] = ['clips', 'local', 'system'];
 /** 固定語音的事件;檔名是 <事件>.wav 或 <事件>-<任意>.wav(也接受 .mp3;同一事件有多條時隨機挑)。lost、quota 沒有時改用 failed。 */
 export type SpeechClipKind = 'done' | 'approval' | 'question' | 'failed' | 'lost' | 'quota';
 export const SPEECH_CLIP_KINDS: readonly SpeechClipKind[] = ['done', 'approval', 'question', 'failed', 'lost', 'quota'];
@@ -717,12 +831,16 @@ export interface SpeechSettings {
   pronounce: SpeechPronounce[];
   /**
    * 角色的聲音(固定語音、本機語音合成)都產生不出來時,要不要改用系統語音。預設關:那一則不念(畫面上的通知照常)。
-   * engines 是空陣列(只用系統語音)時不看這個設定。
+   * engines 是空陣列(只用系統語音)或已經排了 system 時不看這個設定。
    */
   systemFallback: boolean;
 }
 export interface SpeechPronounce { name: string; zh: string; en: string }
-export interface SpeechRendered { audio: ArrayBuffer; mime: string; engine: SpeechEngineId }
+export interface SpeechRendered { audio: ArrayBuffer; mime: string; engine: Exclude<SpeechEngineId, 'system'> }
+/** 角色聲音產生不出來或播放失敗時,畫面能不能改念系統語音:打開了「改用系統語音」、來源清單排了系統語音,或全部不勾(只用系統語音)。 */
+export const systemVoiceAllowed = (s: Pick<SpeechSettings, 'engines' | 'systemFallback'>): boolean => s.systemFallback === true || !s.engines.length || s.engines.includes('system');
+/** 實際會試到的來源:排在系統語音前面的(系統語音本身之後的來源不會用到)。 */
+export const usedSpeechEngines = (engines: readonly SpeechEngineId[]): SpeechEngineId[] => { const i = engines.indexOf('system'); return i >= 0 ? engines.slice(0, i) : [...engines]; };
 export interface SpeechEngineState {
   id: SpeechEngineId;
   /** 目前能不能用:clips 看有沒有角色錄了固定語音,local 看語音合成的狀態。 */
@@ -755,6 +873,26 @@ export interface NexusApi {
   /** 語音模式:只有桌面畫面能用;瀏覽器版的遠端介面回傳 state 為 unsupported。 */
   voiceStatus(): Promise<VoiceStatus>;
   voiceSet(patch: { enabled?: boolean; command?: string; model?: string; ttsDir?: string; ttsModel?: string; restart?: boolean }): Promise<VoiceStatus>;
+  /** 語音套件一鍵下載(#246,只有桌面畫面能用)。不會自動下載:voicePackInstall 必須帶 { confirmed: true },由使用者在畫面上確認後才呼叫。 */
+  voicePack(): Promise<VoicePackView>;
+  /** git 歷史視窗(#247,只讀,只有桌面畫面能用):節點工作目錄所在版本庫的分支與提交;skip 用來載入下一頁;ref 沒給時是全部本機分支,HEAD 或分支名稱只看那一條。 */
+  gitHistory(agentId: string, opts?: { ref?: string; skip?: number }): Promise<GitHistoryView>;
+  gitCommit(agentId: string, hash: string): Promise<GitCommitDetail>;
+  /** 後台插件(#249,只有桌面畫面能用):使用者新增的 ACP 後台。original 是修改時原本的 ID(新增時不給);ID 建立後不能改。 */
+  backendList(): Promise<CustomBackendView>;
+  backendSave(raw: CustomBackend, original?: string): Promise<CustomBackendView>;
+  backendRemove(id: string): Promise<CustomBackendView>;
+  /** 只做 ACP 握手試啟動,不存檔、不建立對話。 */
+  backendTest(raw: CustomBackend): Promise<{ available: boolean; version: string | null; note: string }>;
+  /** 讀描述檔交給表單(不存檔);取消回傳 null。 */
+  backendImport(): Promise<CustomBackend | null>;
+  backendExport(id: string): Promise<boolean>;
+  voicePackInstall(id: VoicePackComponentId, opts: { confirmed: true }): Promise<VoicePackView>;
+  voicePackCancel(): Promise<VoicePackView>;
+  /** 把語音設定全部改成語音套件的路徑(覆蓋自訂的設定)。 */
+  voicePackApply(): Promise<VoicePackView>;
+  /** tts:移除語音合成;all:刪掉整個語音套件。指到被刪資料夾的語音設定會一起清掉。 */
+  voicePackUninstall(what: 'tts' | 'all'): Promise<VoicePackView>;
   /**
    * 用節點(或角色)的聲音合成一段話,回傳 WAV;語音合成沒有啟用、或這個角色沒有參考錄音(角色資料夾的 voice.wav)時回傳 null,
    * 呼叫端改用系統語音。target 是節點 id,或 { character } 用來試聽。
@@ -781,6 +919,8 @@ export interface NexusApi {
   getSnapshot(): Promise<Snapshot>;
   /** 一個節點的完整事件紀錄,用來重建對話。 */
   getHistory(id: string): Promise<NexusEvent[]>;
+  /** 一個節點最近一次的回覆(地圖上快速看回報);還沒回覆過是 null。 */
+  getReport(id: string): Promise<NodeReport | null>;
   createAgent(input: CreateAgentInput): Promise<AgentInfo>;
   removeAgent(id: string): Promise<void>;
   /**
@@ -826,8 +966,15 @@ export interface NexusApi {
   setMaxActive(n: number): Promise<void>;
   /** 閒置自動休眠的開關與門檻(分鐘,至少 60,會被夾進範圍)。 */
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
+  /** 打開主控台時自動喚醒的開關;只傳其中一項時另一項不變。 */
+  setStartup(patch: { team?: boolean; adjutant?: boolean }): Promise<void>;
+  /** 桌面畫面載入後呼叫:喚醒首頁秘書與上次還開著的節點(每次啟動只做一次;瀏覽器版沒有)。 */
+  startupWake?(adjutantId: string | null): Promise<void>;
   /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
   setQuotaResume(on: boolean): Promise<void>;
+  /** 桌面助手(只有桌面畫面能用):指定節點(null 表示解除;不能是總管)、允許桌面角色連線。 */
+  setDesktopAssistant?(id: string | null): Promise<void>;
+  setCompanionAllowed?(on: boolean): Promise<void>;
   /** 排程喚醒(白板 #179,只在主控台那台電腦的桌面畫面提供):nodesAllowed 是「允許節點自行設定排程喚醒」。 */
   scheduleState?(): Promise<{ schedules: ScheduleItem[]; nodesAllowed: boolean }>;
   /** at 是毫秒。 */
@@ -865,6 +1012,27 @@ export interface NexusApi {
   /** 刪除節點並先歸檔進記憶庫:summary 先請節點(不行就請總管)寫工作總結,stats 只存統計;memoir 為 true 時先請節點寫一章回憶錄。歸檔失敗不擋刪除,note 說明結果。 */
   removeAgentArchived(id: string, mode: 'summary' | 'stats', memoir?: boolean): Promise<{ archive: string | null; note: string }>;
   /** 找這些名稱(依序:節點名稱、角色)的最新封存;沒有就是 null。 */
+  /** 新增同名節點時可以延續的已終止節點(2.0 白板 #240),最近終止的在前。 */
+  findContinuable(name: string): Promise<ContinuableNode[]>;
+  /** 節點別名(2.0 白板 #243)。 */
+  aliasView(): Promise<AliasView>;
+  /** CLI 安裝精靈(白板 #245):各家的狀態、官方安裝指令與來源。 */
+  cliSetup(): Promise<CliSetupView>;
+  /** 執行某一家的官方安裝腳本(使用者按下才做),裝完重新探測。 */
+  cliInstall(backend: Backend): Promise<{ ok: boolean; log: string; view: CliSetupView }>;
+  /** 開新視窗讓使用者自己登入。 */
+  cliLogin(backend: Backend): Promise<void>;
+  /** 重新探測三家(登入完按「重新檢查」)。 */
+  cliRecheck(): Promise<CliSetupView>;
+  /** 精靈看過了(之後不自動跳出)。 */
+  cliSetupDone(): Promise<void>;
+  /** 節點健康檢查(白板 #244):目前的問題與可用的一鍵修復。 */
+  healthCheck(id: string): Promise<{ issues: HealthIssue[]; checkedAt: number }>;
+  /** 執行一鍵修復(只接受健康檢查目前列出的那一種)。 */
+  healthFix(id: string, fix: HealthFix): Promise<{ note: string }>;
+  addAlias(oldId: string, newId: string): Promise<{ note: string; mergeable: { oldRel: string; newRel: string } | null }>;
+  mergeAliasProfiles(oldId: string): Promise<{ note: string }>;
+  removeAlias(oldId: string, opts?: { keepProfiles?: boolean }): Promise<{ note: string }>;
   findMemoryArchive(names: string[]): Promise<{ path: string; date: string; name: string } | null>;
   /** 把封存的特長與解決問題的流程接回這個節點的側寫;封存裡沒有這兩段時回傳 null。 */
   attachMemoryArchive(agentId: string, archivePath: string): Promise<string | null>;
@@ -913,6 +1081,8 @@ export interface NexusApi {
   forkAgent(input: ForkAgentInput): Promise<AgentInfo>;
   /** 轉移節點的工作區:停下 session、換工作目錄、用同一個 session 在新資料夾續接(Antigravity 暫不支援)。 */
   moveWorkspace(id: string, target: MoveTarget): Promise<MoveResult>;
+  /** 原地換新對話、保留節點 ID(2.0 白板 #241);handoff 預設 true:先寫交接摘要。 */
+  renewSession(id: string, opts?: { handoff?: boolean }): Promise<{ agent: AgentInfo; note: string; handoff: string | null }>;
   pickDirectory(): Promise<string | null>;
   // ---- 協作流程(只有完整權限;畫面在 M4) ----
   flowTemplates(): Promise<FlowTemplateInfo[]>;
