@@ -1,7 +1,7 @@
 // git 歷史視窗(2.0 白板 #247):只讀地列出分支與提交、提交的差異、判斷提交是哪個節點做的
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,8 @@ const gh = await import('../src/main/git-history.ts');
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log('[ok]', name); };
-const dir = mkdtempSync(join(tmpdir(), 'nexus-gh-'));
+// CI 的暫存路徑是 8.3 短檔名,git 回傳的是完整路徑:先換成完整路徑再比
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'nexus-gh-')));
 const g = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=測試者', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' }).trim();
 let t = 1_700_000_000;
 const commit = (msg, file, text) => {
