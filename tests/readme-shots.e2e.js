@@ -1,6 +1,6 @@
 // README 截圖(假資料模式,由 tests/readme-shots.sh 啟動):排出一個有代表性的畫面再截圖。
 //   board:兩個節點執行中、一個等你回答、一則排隊中的指令、幾個完成的任務;儀表有額度與花費
-//   base:同一個時刻的基地首頁
+//   base:同一個時刻的首頁
 //   dialog:打開一個節點的對話視窗,顯示有排版的回覆與程式碼區塊
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
@@ -15,7 +15,7 @@
   const settled = () => until(() => window.__nexusBoard?.settled?.(), 8000);
   const now = Math.round(Date.now() / 1000);
   try {
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;

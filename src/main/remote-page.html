@@ -427,7 +427,7 @@ button.mic { width:100%; min-height:56px; font-size:16px; touch-action:none; use
     }
     // 排隊中的指令:暫停時顯示原因與繼續按鈕
     if (!a.parentId && !a.terminal && (a.queued || []).length) h += `<div class="queue">${a.queuePaused ? `<div class="qp">佇列已暫停:${esc(a.queuePaused)} <button class="sm warn" id="qresume">繼續</button></div>` : ''}${a.queued.map((x, i) => `<div class="qi"><span class="ti">${i + 1}. ${esc(x.text)}</span><button class="sm" data-qedit="${x.id}">編輯</button><button class="sm bad" data-qcancel="${x.id}">取消</button></div>`).join('')}</div>`;
-    if (a.parentId) h += '<div class="empty">子代理由上層節點指揮,這裡只能觀看。</div>';
+    if (a.parentId) h += '<div class="empty">子代理由上層節點管理,這裡只能觀看。</div>';
     else if (a.terminal) h += '<div class="empty">這個節點在電腦上的終端機模式,手機無法操作。</div>';
     else if (a.state === 'sleeping' || a.state === 'lost') h += `<button class="pri" id="wake">${a.state === 'lost' ? '重新連線' : '喚醒'}</button>`;
     else {

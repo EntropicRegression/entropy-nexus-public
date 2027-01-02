@@ -3,11 +3,11 @@ import { motionFull } from './motion-mode';
 import type { Page } from './pages';
 import { uiSound } from './sound';
 
-const CODE: Record<Page, string> = { base: 'HQ // COMMAND', echelon: 'ECHELON // ROSTER', map: 'SECTOR // MAP', board: 'OPS // BOARD' };
+const CODE: Record<Page, string> = { base: 'HOME', echelon: 'NODES', map: 'MAP', board: 'BOARD' };
 
 /**
  * 切換頁面與離開對話的轉場:畫在頁面上層的遮片,不擋點擊,新頁面在底下已經可以操作。
- * 各頁方向不同(樣式在 motion.css):基地上下開闔、編隊由左往右掃、地圖準星由中央撐開、白板由上往下刮過。
+ * 各頁方向不同(樣式在 motion.css):首頁上下開闔、節點由左往右掃、地圖準星由中央撐開、白板由上往下刮過。
  * 用計時器移除,不靠 animationend:視窗在背景時動畫可能不會跑完。
  */
 export function Wipe({ page, covered }: { page: Page; covered: boolean }) {
@@ -41,5 +41,5 @@ export function Boot() {
     window.addEventListener('keydown', off, true);
     return () => { clearTimeout(t); window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', off, true); };
   }, [on]);
-  return on ? <div className="boot" aria-hidden><i /><b>ENTROPY NEXUS</b><em>COMMAND LINK // ONLINE</em></div> : null;
+  return on ? <div className="boot" aria-hidden><i /><b>ENTROPY NEXUS</b><em>READY</em></div> : null;
 }

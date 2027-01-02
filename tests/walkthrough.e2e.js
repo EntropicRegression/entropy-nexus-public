@@ -17,7 +17,7 @@
   const check = (name, ok, extra = '') => { results.push([name, ok]); log(ok ? '通過' : '失敗', name, extra); };
 
   try {
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     await until('假資料節點待命', async () => { const s = await snap(); return s.agents.length >= 6 && s.agents.every(a => a.state === 'idle'); });
@@ -46,7 +46,7 @@
     const pos = window.__nexusBoard.positions().find(p => p.id === mine.id);
     await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await wait(500);
-    check('點一下地圖上的節點:顯示簡報,不開對話', $('.mp-card b')?.textContent === '走查一號' && !$('.dialog'));
+    check('點一下地圖上的節點:顯示詳情,不開對話', $('.mp-card b')?.textContent === '走查一號' && !$('.dialog'));
     await input({ type: 'click', x: Math.round(canvas.left + pos.x), y: Math.round(canvas.top + pos.y) });
     await wait(500);
     check('再點一下開啟對話視窗', $('.dlg-id b')?.textContent === '走查一號', $('.dlg-id b')?.textContent);

@@ -1,8 +1,9 @@
-import { motionOff } from './motion-mode';
+import { motionFull, motionOff } from './motion-mode';
 import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Matrix, Rectangle, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, type AgentInfo, type AgentState, type LinkInfo, type MeetingView } from '../../shared/types';
-import { backendColorNum, COLOR, MEETING_COLOR, STATE_CODE, STATE_COLOR } from './theme';
+import { backendColorNum, COLOR, MEETING_COLOR, STATE_COLOR } from './theme';
+import { actOf, CHEER_MS, poseOf, type Act, type Pose } from './board-pose';
 import { MIN_ZOOM, planMap, type MapItem, type MapPlan, type Point, type Rect } from './board-layout';
 import { moveToFront, orderAgents, sameOrder, topOrder } from '../../shared/node-order';
 
@@ -32,7 +33,7 @@ const PIC: Rect = { x: -69, y: -26, w: 50, h: 50 };
 const COL_X = -11;
 /** 名稱與讀數可以用的寬度。 */
 const TEXT_W = 138;
-/** 名稱放不下時先縮到這個字級,還是放不下才截斷(完整名稱在簡報卡與資訊卡)。 */
+/** 名稱放不下時先縮到這個字級,還是放不下才截斷(完整名稱在詳情欄與資訊卡)。 */
 const NAME_MIN = 11;
 
 const rectPoints = (r: Rect, grow = 0): number[] => [r.x - grow, r.y - grow, r.x + r.w + grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow, r.x - grow, r.y + r.h + grow];
@@ -102,14 +103,33 @@ const usable = (tex: Texture | null) => (tex && tex.width > 1 && tex.height > 1 
 
 /**
  * 一個節點的圖形:硬邊的方形卡片。左緣色條是後台的顏色;左上是 Q 版頭像(沒有時寫名稱的第一個字);
- * 右上是狀態燈、狀態代號與 AUTO;下方是名稱與一行狀態讀數;最下緣是狀態條(執行中有掃描光帶、待授權是警示條紋)。
+ * 右上是狀態燈、狀態名稱與 AUTO;下方是名稱與一行狀態讀數(待命時是最近一次回報的重點);最下緣是狀態條(執行中有掃描光帶、待授權是警示條紋)。
  */
 /** 一次性動態的長度(毫秒):節點出現、狀態改變、選取、連線長出來。 */
 const ENTER_MS = 240, FLASH_MS = 520, PICK_MS = 180, LINK_MS = 320;
 
+/** 頭像右上角的小標誌(角色正在做什麼):方框的範圍。 */
+const EMOTE: Rect = { x: -30, y: -29, w: 16, h: 13 };
+/** 卡片右上角的「有新回報」標誌。 */
+const NOTE: Rect = { x: 50, y: -26, w: 18, h: 13 };
+/** 節點的回報:line 是一行重點,fresh 是還沒看過。 */
+export interface BoardReport { line: string; fresh: boolean }
+
 class NodeView {
   readonly root = new Container();
   private body = new Graphics();
+  /** 頭像格(底、圖、字、外框):整格一起做動作(board-pose.ts),以下緣中央為支點。 */
+  private pic = new Container();
+  private picBack = new Graphics();
+  private picFrame = new Graphics();
+  private emote = new Graphics();
+  private emoteKey = '';
+  private note = new Graphics();
+  private act: Act = 'idle';
+  private pose: Pose = poseOf('idle', 0, 'off');
+  private cheerLeft = 0;
+  /** 動作的起點錯開,才不會整排節點同步。 */
+  private phase = 0;
   /**
    * Q 版頭像:直接把圖片當成方格的填色來畫(Graphics 的貼圖填色),外框畫在它上面。
    * 不用 Sprite 加遮罩:遮罩要靠模板緩衝區,節點增減、透明度變化時曾經出現整塊白色多邊形的破圖。
@@ -133,7 +153,7 @@ class NodeView {
   private seen = false;
   private tex: Texture | null = null;
   private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 24, fontWeight: '700', fill: COLOR.head } });
-  private code = new Text({ text: '', style: { fontFamily: MONO, fontSize: 12, fontWeight: '700', fill: COLOR.dim } });
+  private code = new Text({ text: '', style: { fontFamily: FONT, fontSize: 12, fontWeight: '700', fill: COLOR.dim } });
   private name = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: COLOR.text } });
   private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 12, fill: COLOR.dim } });
   private auto = new Text({ text: 'AUTO', style: { fontFamily: MONO, fontSize: 12, fontWeight: '600', fill: MEETING_COLOR.gold } });
@@ -159,12 +179,16 @@ class NodeView {
   constructor(readonly id: string, onTap: (id: string) => void, onHover: (id: string | null) => void, onDown?: (id: string, e: FederatedPointerEvent) => void) {
     this.initial.anchor.set(0.5, 0.5);
     this.initial.position.set(PIC.x + PIC.w / 2, PIC.y + PIC.h / 2);
+    for (const c of id) this.phase = (this.phase * 31 + c.charCodeAt(0)) % 9973;
+    this.pic.pivot.set(PIC.x + PIC.w / 2, PIC.y + PIC.h);
+    this.pic.position.copyFrom(this.pic.pivot);
+    this.pic.addChild(this.picBack, this.avatar, this.initial, this.picFrame);
     this.code.position.set(COL_X + 11, -28);
     this.auto.position.set(COL_X, -11);
     this.chief.position.set(COL_X, 6);
     this.name.position.set(PIC.x, 25);
     this.readout.position.set(PIC.x, 39);
-    this.root.addChild(this.body, this.avatar, this.initial, this.frame, this.pulse, this.scan, this.code, this.auto, this.chief, this.name, this.readout, this.veil, this.fx);
+    this.root.addChild(this.body, this.pic, this.emote, this.frame, this.pulse, this.scan, this.code, this.auto, this.chief, this.name, this.readout, this.note, this.veil, this.fx);
     this.root.eventMode = 'static';
     this.root.cursor = 'pointer';
     this.root.hitArea = new Rectangle(CARD.x, CARD.y, CARD.w, CARD.h);
@@ -194,12 +218,20 @@ class NodeView {
   /** 畫面上的名稱(檢查有沒有被截斷用)。 */
   get shownName(): string { return this.name.text; }
 
-  apply(a: AgentInfo, selected: boolean, chief: boolean): void {
-    const key = `${chief}|${a.terminal}|${a.name}|${a.backend}|${backendColorNum(a.backend)}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}`;
+  /** 目前的動作與姿勢(檢查用)。 */
+  get motion(): { act: Act; pose: Pose; fresh: boolean } { return { act: this.act, pose: this.pose, fresh: this.note.visible }; }
+
+  apply(a: AgentInfo, selected: boolean, chief: boolean, report: BoardReport | null): void {
+    const key = `${chief}|${a.terminal}|${a.name}|${a.backend}|${backendColorNum(a.backend)}|${a.state}|${a.detail}|${selected}|${a.permissionMode}|${a.parentId}|${this.inMeeting}|${report?.fresh}|${report?.line}`;
     if (key === this.key) return;
     // 第一次畫的節點只淡入,不閃框
     if (this.seen && a.state !== this.state) this.flashLeft = FLASH_MS * (a.state === 'awaiting' ? 2 : 1);
     if (this.seen && selected && !this.selected) this.pickLeft = PICK_MS;
+    const act = actOf({ state: a.state, terminal: a.terminal, meeting: this.inMeeting, report: !!report?.fresh });
+    // 剛做完而且有新回報:跳兩下。打開地圖時本來就有的回報不跳
+    if (this.seen && act === 'report' && (this.state === 'working' || this.state === 'planning' || this.state === 'awaiting')) this.cheerLeft = CHEER_MS;
+    else if (act !== 'report') this.cheerLeft = 0;
+    this.act = act;
     this.seen = true;
     this.selected = selected;
     this.fxColor = a.terminal ? COLOR.run : STATE_COLOR[a.state];
@@ -217,7 +249,7 @@ class NodeView {
       .rect(CARD.x, CARD.y, 3, CARD.h).fill({ color: owner });
     // 頭像格。圖片尺寸不正常(還沒載入完、已被釋放)就當成沒有頭像
     const tex = usable(this.tex);
-    this.body.rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ color: COLOR.sink });
+    this.picBack.clear().rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ color: COLOR.sink });
     this.avatar.clear();
     if (tex) this.avatar.rect(PIC.x, PIC.y, PIC.w, PIC.h).fill({ texture: tex, textureSpace: 'global', matrix: avatarMatrix(tex, PIC) });
     this.initial.visible = !tex;
@@ -225,8 +257,8 @@ class NodeView {
     this.initial.style.fill = owner;
 
     // 外框:平常是一條細線;待授權與異常換成狀態色;選取中加琥珀角標
-    this.frame.clear().rect(PIC.x + 0.5, PIC.y + 0.5, PIC.w - 1, PIC.h - 1).stroke({ width: 1, color: owner, alpha: 0.55 })
-      .rect(CARD.x + 0.5, CARD.y + 0.5, CARD.w - 1, CARD.h - 1).stroke({ width: 1, color: waiting || fault ? core : COLOR.line, alpha: waiting || fault ? 0.9 : 0.2 });
+    this.picFrame.clear().rect(PIC.x + 0.5, PIC.y + 0.5, PIC.w - 1, PIC.h - 1).stroke({ width: 1, color: fault ? core : owner, alpha: fault ? 0.9 : 0.55 });
+    this.frame.clear().rect(CARD.x + 0.5, CARD.y + 0.5, CARD.w - 1, CARD.h - 1).stroke({ width: 1, color: waiting || fault ? core : COLOR.line, alpha: waiting || fault ? 0.9 : 0.2 });
     if (selected) {
       this.frame.rect(CARD.x + 0.5, CARD.y + 0.5, CARD.w - 1, CARD.h - 1).stroke({ width: 1, color: COLOR.accent, alpha: 0.9 });
       brackets(this.frame, CARD, 12, 1).stroke({ width: 2.5, color: COLOR.accent });
@@ -237,13 +269,13 @@ class NodeView {
     else if (fault) this.frame.rect(strip.x, strip.y, strip.w, strip.h).fill({ color: core });
     else if (a.state === 'working' || a.state === 'planning') this.frame.rect(strip.x, strip.y, strip.w, strip.h).fill({ color: core, alpha: 0.22 });
 
-    // 狀態燈與代號;規劃中是空心方塊、休眠是一條橫線,不只靠顏色分辨
+    // 狀態燈與狀態名稱;規劃中是空心方塊、休眠是一條橫線,不只靠顏色分辨
     this.pulse.clear();
     if (a.state === 'planning') this.pulse.rect(COL_X + 0.75, -24.25, 6.5, 6.5).stroke({ width: 1.5, color: core });
     else if (a.state === 'sleeping' && !a.terminal) this.pulse.rect(COL_X, -22, 8, 2).fill({ color: core });
     else this.pulse.rect(COL_X, -25, 8, 8).fill({ color: core });
     if (waiting) this.pulse.rect(CARD.x + 1, CARD.y + 1, CARD.w - 2, CARD.h - 2).stroke({ width: 2, color: core, alpha: 0.9 });
-    this.code.text = a.terminal ? 'TERM' : STATE_CODE[a.state];
+    this.code.text = a.terminal ? '終端機' : STATE_LABEL[a.state];
     this.code.style.fill = core;
     this.scan.clear();
     if (a.state === 'working') this.scan.rect(0, strip.y, 26, 3).fill({ color: core });
@@ -253,8 +285,17 @@ class NodeView {
     // 子代理節點畫得比較小,名稱前加上箭頭
     this.subScale = a.parentId ? 0.78 : 1;
     fitName(this.name, a.parentId ? `↳ ${a.name}` : a.name);
-    this.full = a.terminal ? '終端機模式' : a.detail || STATE_LABEL[a.state];
-    this.readout.style.fill = waiting ? COLOR.warnText : fault ? COLOR.bad : COLOR.dim;
+    // 沒在做事時,這一行就是最近一次回報的重點;還沒看過的用亮色並加上標誌
+    const told = a.state === 'idle' && !a.detail ? report : null;
+    this.full = a.terminal ? '終端機模式' : a.detail || told?.line || STATE_LABEL[a.state];
+    this.readout.style.fill = waiting ? COLOR.warnText : fault ? COLOR.bad : told?.fresh ? COLOR.text : COLOR.dim;
+    this.note.visible = !!report?.fresh;
+    this.note.clear();
+    if (report?.fresh) {
+      const { x, y, w, h } = NOTE;
+      this.note.poly([x, y, x + w, y, x + w, y + h, x + 8, y + h, x + 4, y + h + 4, x + 4, y + h, x, y + h]).fill({ color: MEETING_COLOR.live })
+        .rect(x + 4, y + 4, w - 8, 1.5).rect(x + 4, y + 7.5, w - 11, 1.5).fill({ color: COLOR.void });
+    }
     // 開會中:虛線外框;平常再加灰紗降低彩度、狀態文字改成「開會中」。待授權與異常照常顯示(那些需要你處理)
     this.veil.clear();
     if (this.inMeeting) {
@@ -286,6 +327,35 @@ class NodeView {
     }
   }
 
+  /** 頭像右上角的標誌:規劃中是三個點依序亮起,等你處理是驚嘆號,異常是叉。沒有變化時不重畫。 */
+  private drawEmote(t: number, still: boolean): void {
+    const act = this.act;
+    const dots = act === 'planning' ? (still ? 3 : Math.floor(t / 420) % 4) : 0;
+    const key = `${act}|${dots}`;
+    if (key === this.emoteKey) return;
+    this.emoteKey = key;
+    const g = this.emote.clear(), { x, y, w, h } = EMOTE, cx = x + w / 2;
+    if (act === 'planning') {
+      g.rect(x, y, w, h).fill({ color: COLOR.void }).stroke({ width: 1, color: COLOR.run, alpha: 0.8 });
+      for (let i = 0; i < 3; i++) g.rect(x + 3 + i * 4, y + 5.5, 2, 2).fill({ color: COLOR.run, alpha: i < dots ? 1 : 0.3 });
+    } else if (act === 'awaiting') {
+      g.rect(x + 2, y, w - 4, h).fill({ color: COLOR.warn }).rect(cx - 1, y + 2.5, 2, 5).rect(cx - 1, y + 9, 2, 2).fill({ color: COLOR.void });
+    } else if (act === 'error' || act === 'lost') {
+      g.rect(x + 2, y, w - 4, h).fill({ color: COLOR.bad });
+      g.moveTo(cx - 3, y + 3.5).lineTo(cx + 3, y + 9.5).moveTo(cx + 3, y + 3.5).lineTo(cx - 3, y + 9.5).stroke({ width: 2, color: COLOR.void });
+    }
+  }
+
+  /** 角色的動作。 */
+  private drawPose(dt: number, t: number, still: boolean): void {
+    this.cheerLeft = still ? 0 : Math.max(0, this.cheerLeft - dt);
+    const p = this.pose = poseOf(this.act, t + this.phase, still ? 'off' : motionFull() ? 'full' : 'lite', this.cheerLeft);
+    this.pic.position.set(this.pic.pivot.x + p.x, this.pic.pivot.y + p.y);
+    this.pic.rotation = p.rot;
+    this.pic.scale.set(p.sx, p.sy);
+    this.pic.alpha = p.alpha;
+  }
+
   /** 畫面上的縮放:子代理節點小一號,但不會比最小縮放還小(字會讀不出來)。 */
   get scale(): number {
     return Math.max(this.zoom * this.subScale, Math.min(this.zoom, MIN_ZOOM));
@@ -313,6 +383,8 @@ class NodeView {
     this.enterLeft = still ? 0 : Math.max(0, this.enterLeft - dt);
     this.root.alpha = alpha * (1 - 0.65 * (this.enterLeft / ENTER_MS) ** 2);
     this.drawFx(dt, still);
+    this.drawPose(dt, t, still);
+    this.drawEmote(t + this.phase, still);
     this.pulse.alpha = still ? 1 : this.state === 'planning' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t / 420)) : this.state === 'awaiting' ? 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t / 220)) : 1;
     // 執行中:光帶在下緣來回掃描;減少動態時停在左端
     if (this.state === 'working') this.scan.x = CARD.x + 3 + (still ? 0 : (0.5 - 0.5 * Math.cos(t / 520)) * (CARD.w - 3 - 26));
@@ -492,7 +564,7 @@ const ADD_CHIEF = '+chief';
 /** 排不下時先留誰:選取中 → 總管 → 會議室 → 等你處理 → 進行中 → 其他 → 子代理。 */
 const rankOf = (a: AgentInfo): number => (a.state === 'awaiting' || a.state === 'error' || a.state === 'lost' ? 3 : a.parentId ? 6 : a.state === 'planning' || a.state === 'working' ? 4 : 5);
 
-/** 作戰地圖:節點自由分布、可以拖到任何位置,以連線表示進行中的派工與會議(版面計算見 board-layout.ts)。 */
+/** 地圖:節點自由分布、可以拖到任何位置,以連線表示進行中的派工與會議(版面計算見 board-layout.ts)。 */
 export class BoardScene {
   private app = new Application();
   private nodeLayer = new Container();
@@ -522,6 +594,7 @@ export class BoardScene {
   private moreOpen = false;
   private moreKey = '';
   private agents: AgentInfo[] = [];
+  private reports: Record<string, BoardReport> = {};
   private selectedId: string | null = null;
   private time = 0;
   private ready = false;
@@ -608,6 +681,8 @@ export class BoardScene {
     // 自我檢查用:回報各節點在畫面上的位置(被收進「另外 N 個」的節點不在 positions 裡,列在 hidden)與「另外 N 個」標記的位置
     (window as unknown as Record<string, unknown>).__nexusBoard = {
       positions: () => [...this.nodes.values()].filter(n => !n.hidden).map(n => ({ id: n.id, x: n.root.x, y: n.root.y, scale: n.root.scale.x, name: n.shownName })),
+      // 各節點的角色正在做的動作、姿勢、狀態列文字與有沒有新回報的標誌
+      motion: () => [...this.nodes.values()].filter(n => !n.hidden).map(n => ({ id: n.id, label: n.label, ...n.motion })),
       avatars: () => [...this.avatars].map(([c, t]) => [c, t !== null]),
       chiefPlus: () => ({ x: this.addChief.x, y: this.addChief.y, visible: this.addChief.visible, scale: this.addChiefZoom }),
       size: () => ({ w: this.app.screen.width, h: this.app.screen.height }),
@@ -814,8 +889,14 @@ export class BoardScene {
       view.setAvatar(this.avatarOf(a.character));
     }
     this.syncRooms();
-    for (const a of agents) this.nodes.get(a.id)!.apply(a, a.id === selectedId, a.id === chiefId);
+    for (const a of agents) this.nodes.get(a.id)!.apply(a, a.id === selectedId, a.id === chiefId, this.reports[a.id] ?? null);
     this.place();
+  }
+
+  /** 各節點的回報(一行重點與看過了沒有)。 */
+  setReports(reports: Record<string, BoardReport>): void {
+    this.reports = reports;
+    if (this.ready) for (const a of this.agents) this.nodes.get(a.id)?.apply(a, a.id === this.selectedId, a.id === this.chiefId, reports[a.id] ?? null);
   }
 
   /**

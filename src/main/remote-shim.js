@@ -150,7 +150,7 @@
 
   // 與 preload/index.ts 相同的函式,右邊是主行程的方法名稱
   const METHODS = {
-    getSnapshot: 'snapshot', getHistory: 'history', createAgent: 'create', removeAgent: 'remove', send: 'send', updateAgent: 'updateAgent',
+    getSnapshot: 'snapshot', getHistory: 'history', getReport: 'report', createAgent: 'create', removeAgent: 'remove', send: 'send', updateAgent: 'updateAgent',
     attachmentPreview: 'attachmentPreview', openTerminal: 'openTerminal', closeTerminal: 'closeTerminal', termAttach: 'termAttach', termWrite: 'termWrite', termResize: 'termResize',
     respondApproval: 'approval', interrupt: 'interrupt', enqueue: 'enqueue', cancelQueued: 'cancelQueued', editQueued: 'editQueued', resumeQueue: 'resumeQueue', callHangup: 'callHangup',
     answerQuestion: 'answer', sleep: 'sleep', wake: 'wake', setAutopilot: 'autopilot', setMaxActive: 'maxActive', setIdleSleep: 'idleSleep', setStartup: 'startup', getAvatar: 'getAvatar', getPersona: 'getPersona', setPersona: 'setPersona', getAgyAllow: 'getAgyAllow', setAgyAllow: 'setAgyAllow',

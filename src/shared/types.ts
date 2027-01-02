@@ -4,6 +4,7 @@ import type { DashboardData } from './dashboard';
 import type { DecisionChoice, FlowRunView, FlowStartInput, FlowTemplateInfo, ProjectFlowConfig } from './flow';
 import type { BoardItem, BoardProject, BoardProjectSettings, BoardState, BoardStatus } from './board';
 import type { ScheduleItem } from './schedule';
+import type { NodeReport } from './report-line';
 
 /** 後台ID(白板 #249:內建三家之外,使用者可以新增 ACP 後台;規則見 shared/backends.ts)。 */
 export type Backend = string;
@@ -370,7 +371,7 @@ export interface Snapshot {
   maxActive: number;
   /** 閒置自動休眠(預設關閉);minutes 至少 60。 */
   idleSleep: { on: boolean; minutes: number };
-  /** 打開主控台時自動喚醒:team 是上次關閉時還開著的節點,adjutant 是秘書官(預設都開)。 */
+  /** 打開主控台時自動喚醒:team 是上次關閉時還開著的節點,adjutant 是首頁秘書(預設都開)。 */
   startup: { team: boolean; adjutant: boolean };
   /** 某後台的額度用到這個百分比就不再送出新指令;0 表示不限制。 */
   quotaStop: number;
@@ -918,6 +919,8 @@ export interface NexusApi {
   getSnapshot(): Promise<Snapshot>;
   /** 一個節點的完整事件紀錄,用來重建對話。 */
   getHistory(id: string): Promise<NexusEvent[]>;
+  /** 一個節點最近一次的回覆(地圖上快速看回報);還沒回覆過是 null。 */
+  getReport(id: string): Promise<NodeReport | null>;
   createAgent(input: CreateAgentInput): Promise<AgentInfo>;
   removeAgent(id: string): Promise<void>;
   /**
@@ -965,7 +968,7 @@ export interface NexusApi {
   setIdleSleep(patch: { on?: boolean; minutes?: number }): Promise<void>;
   /** 打開主控台時自動喚醒的開關;只傳其中一項時另一項不變。 */
   setStartup(patch: { team?: boolean; adjutant?: boolean }): Promise<void>;
-  /** 桌面畫面載入後呼叫:喚醒秘書官與上次還開著的節點(每次啟動只做一次;瀏覽器版沒有)。 */
+  /** 桌面畫面載入後呼叫:喚醒首頁秘書與上次還開著的節點(每次啟動只做一次;瀏覽器版沒有)。 */
   startupWake?(adjutantId: string | null): Promise<void>;
   /** 額度恢復後自動繼續的開關(白板 #218);關掉時取消所有等待中的節點。 */
   setQuotaResume(on: boolean): Promise<void>;

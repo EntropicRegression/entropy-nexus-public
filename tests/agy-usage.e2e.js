@@ -16,7 +16,7 @@
   };
   const leaveNode = () => document.querySelector('.board canvas')?.dispatchEvent(new PointerEvent('pointermove', { clientX: 4, clientY: 60, bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true }));
   try {
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await wait(3000);
     const cwd = window.__TEST_CWD__;

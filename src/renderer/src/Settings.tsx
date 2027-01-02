@@ -71,7 +71,7 @@ export function SettingsDrawer(p: SettingsProps) {
     <div className="topbar-pop settings-drawer" role="dialog" aria-label="設定"
       // 打過字的抽屜標起來:切換頁面時不關,免得還沒存的內容不見(關掉抽屜就重新算)
       onInput={e => { if (e.target instanceof Element && e.target.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])')) e.currentTarget.dataset.touched = '1'; }}>
-      <PanelHead code="SYSTEM" title="設定" onClose={p.onClose} />
+      <PanelHead code="SETTINGS" title="設定" onClose={p.onClose} />
       <div className="drawer-tabs" role="tablist">
         {TABS.map(t => (
           <button key={t.id} role="tab" data-tab={t.id} aria-selected={p.tab === t.id} className={`ghost d-tab ${t.full ? 'need-full' : ''} ${p.tab === t.id ? 'on' : ''}`} onClick={() => p.onTab(t.id)}>{t.label}</button>
@@ -107,7 +107,7 @@ export function SettingsDrawer(p: SettingsProps) {
           <div className="pop-row">
             <button className={`ghost mute ui-sound ${uiSoundOn ? 'on' : ''}`} onClick={() => setUiSoundOn(!uiSoundOn)} title="切換頁面、進出對話、送出指令等操作的短促音效">{uiSoundOn ? '介面音效 開' : '介面音效 關'}</button>
             <span className="set-label">操作時的介面音效</span>
-            <Help title="介面音效">你自己操作時的短促回饋:切換頁面、進出對話、送出指令、回覆授權、編入節點、白板驗收通過。預設關閉,和待授權的提示音分開;節點之間的派工不出聲。</Help>
+            <Help title="介面音效">你自己操作時的短促回饋:切換頁面、進出對話、送出指令、回覆授權、喚醒節點、白板驗收通過。預設關閉,和待授權的提示音分開;節點之間的派工不出聲。</Help>
           </div>
           <div className="pop-row">
             <button className="ghost mute keys-open" onClick={p.onKeys} title="顯示快捷鍵(F1)">快捷鍵</button>
@@ -149,16 +149,16 @@ export function SettingsDrawer(p: SettingsProps) {
           <div className="set-row">
             <label className="limit startup-team" title="打開主控台時,自動喚醒上次關閉時還開著的節點。預設開啟。">
               <input type="checkbox" className="startup-team-on" checked={p.startup.team} onChange={e => void window.nexus.setStartup({ team: e.target.checked })} />
-              <span>啟動時接回編隊</span>
+              <span>啟動時接回節點</span>
             </label>
-            <Help title="啟動時接回編隊">打開主控台時,上次關閉時還在編隊裡的節點自動喚醒並接回原本的對話。只喚醒,不送出指令;佇列裡還有指令的節點會先暫停佇列,按「繼續」才送出。預設開啟。</Help>
+            <Help title="啟動時接回節點">打開主控台時,上次關閉時還醒著的節點自動喚醒並接回原本的對話。只喚醒,不送出指令;佇列裡還有指令的節點會先暫停佇列,按「繼續」才送出。預設開啟。</Help>
           </div>
           <div className="set-row">
-            <label className="limit startup-adjutant" title="打開主控台時,直接喚醒基地的秘書官。預設開啟。">
+            <label className="limit startup-adjutant" title="打開主控台時,直接喚醒首頁的秘書。預設開啟。">
               <input type="checkbox" className="startup-adjutant-on" checked={p.startup.adjutant} onChange={e => void window.nexus.setStartup({ adjutant: e.target.checked })} />
-              <span>啟動時喚醒秘書官</span>
+              <span>啟動時喚醒秘書</span>
             </label>
-            <Help title="啟動時喚醒秘書官">打開主控台時直接喚醒基地首頁的秘書官,上次關閉時在休眠也一樣;鎖定休眠的節點不會。預設開啟。</Help>
+            <Help title="啟動時喚醒秘書">打開主控台時直接喚醒首頁的秘書,上次關閉時在休眠也一樣;鎖定休眠的節點不會。預設開啟。</Help>
           </div>
           {p.sched && (
             <div className="set-row">
@@ -225,8 +225,8 @@ export function SettingsDrawer(p: SettingsProps) {
 export function TopbarHelp({ onClose, schedule, companion, maxActive, quotaStop, quotaResume, idleSleep }: { onClose: () => void; schedule: boolean; companion: boolean; maxActive: number; quotaStop: number; quotaResume: boolean; idleSleep: { on: boolean; minutes: number } }) {
   return (
     <div className="topbar-pop limit-pop topbar-help" role="dialog" aria-label="說明">
-      <PanelHead code="GUIDE" title="說明" onClose={onClose} />
-      <p className="remote-note">頂部列放各後台的額度、待處理警示(按一下跳到下一個)、上限與額度,以及「總覽」「任務」兩個抽屜;左側是主要入口:基地(首頁)、編隊(所有節點與休眠中的編組庫)、地圖(派工連線與會議)、白板、排程,以及「語音」「遠端」的常用開關。底部是最新一筆紀錄,點開看全部。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
+      <PanelHead code="HELP" title="說明" onClose={onClose} />
+      <p className="remote-note">頂部列放各後台的額度、待處理警示(按一下跳到下一個)、上限與額度,以及「總覽」「任務」兩個抽屜;左側是主要入口:首頁、節點(所有節點,包括休眠中的)、地圖(最近的回報、派工連線與會議)、白板、排程,以及「語音」「遠端」的常用開關。底部是最新一筆紀錄,點開看全部。完整的設定(顯示與提示、執行與額度、語音服務、遠端配對與外部觀察、桌面助手與後台)都在「設定」。按 F1 開關快捷鍵表;各設定旁的「?」有簡短說明。</p>
       <div className="remote-sub">同時上限(目前 {maxActive})</div>
       <p className="remote-note">同時「執行中」的節點最多幾個(1 到 32,預設 4),用來避免一次開太多節點把訂閱額度用完。</p>
       <ul className="help-list">

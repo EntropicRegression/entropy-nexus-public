@@ -3,7 +3,7 @@
 export interface StartupSettings {
   /** 接回上次關閉時還開著的節點。 */
   team: boolean;
-  /** 直接喚醒基地的秘書官。 */
+  /** 直接喚醒首頁的秘書。 */
   adjutant: boolean;
 }
 
@@ -15,7 +15,7 @@ export interface StartupAgent {
   sleepLock?: boolean;
 }
 
-/** 在編隊裡(還開著):醒著的,以及終端機模式的(主行程把它記成休眠,但其實正在使用)。子代理不算。 */
+/** 還開著:醒著的,以及終端機模式的(主行程把它記成休眠,但其實正在使用)。子代理不算。 */
 export const isOpen = (a: StartupAgent): boolean => !a.parentId && (a.state !== 'sleeping' || a.terminal === true);
 
 /**
@@ -32,8 +32,8 @@ export function lastOpen(saved: string | null, agents: readonly StartupAgent[]):
 }
 
 /**
- * 這次要喚醒的節點,秘書官排第一個,其餘照面板順序;已經開著的不列。
- * 「鎖定休眠」只擋秘書官:上次還開著的節點是使用者自己打開的,接回時恢復原狀。
+ * 這次要喚醒的節點,首頁秘書排第一個,其餘照面板順序;已經開著的不列。
+ * 「鎖定休眠」只擋首頁秘書:上次還開著的節點是使用者自己打開的,接回時恢復原狀。
  */
 export function startupPlan(agents: readonly StartupAgent[], open: ReadonlySet<string>, adjutantId: string | null, on: StartupSettings): string[] {
   const team = agents.filter(a => on.team && open.has(a.id) && !a.parentId && !isOpen(a));

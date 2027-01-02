@@ -29,6 +29,7 @@ const SUITES = [
   { name: 'markdown', group: 'unit', min: 0.1, ...node('tests/markdown.test.mjs') },
   { name: 'project-choice', group: 'unit', min: 0.1, ...node('tests/project-choice.test.mjs') },
   { name: 'board-layout', group: 'unit', min: 0.1, ...node('tests/board-layout.test.mjs') },
+  { name: 'board-pose', group: 'unit', min: 0.1, ...node('tests/board-pose.test.mjs') },
   { name: 'l2d', group: 'unit', min: 0.1, ...node('tests/l2d.test.mjs') },
   { name: 'node-order', group: 'unit', min: 0.1, ...node('tests/node-order.test.mjs') },
   { name: 'quota-resume', group: 'unit', min: 0.1, ...node('tests/quota-resume.test.mjs') },

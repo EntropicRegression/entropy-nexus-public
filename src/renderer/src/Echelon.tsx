@@ -44,7 +44,7 @@ function Reserve({ a, avatarsOn, chief, onDeploy, onOpen, onDrag }: { a: AgentIn
   return (
     <div className="rs-card" data-node={a.id} draggable={canOperate}
       onDragStart={e => { e.dataTransfer.setData(MIME, a.id); e.dataTransfer.effectAllowed = 'move'; onDrag(a.id); }} onDragEnd={() => onDrag(null)}>
-      <button className="rs-main" onClick={canOperate ? onDeploy : onOpen} title={canOperate ? `把「${a.name}」編入編隊(喚醒節點,接回原本的對話;不會送出指令)` : `打開「${a.name}」的對話`}>
+      <button className="rs-main" onClick={canOperate ? onDeploy : onOpen} title={canOperate ? `喚醒「${a.name}」(接回原本的對話,不會送出指令)` : `打開「${a.name}」的對話`}>
         <span className="rs-pic" style={{ borderColor: hex(backendColorNum(a.backend)) }}>{url ? <img src={url} alt="" draggable={false} /> : a.name.slice(0, 1)}</span>
         <span className="rs-text"><b>{a.name}</b><small>{chief ? '總管 · ' : ''}{backendLabel(a.backend)}{a.sleepLock ? ' · 鎖定休眠' : ''}</small></span>
       </button>
@@ -54,8 +54,8 @@ function Reserve({ a, avatarsOn, chief, onDeploy, onOpen, onDrag }: { a: AgentIn
 }
 
 /**
- * 節點編隊:醒著的節點排成直式卡片,休眠的放在下方的編組庫。
- * 編入編隊就是既有的「喚醒」,收進編組庫就是既有的「休眠」,沒有另外一份編組名單;
+ * 節點一覽:醒著的節點排成直式卡片,休眠的放在下方的「休眠中」。
+ * 拖上來就是「喚醒」,拖下去就是「休眠」,沒有另外一份名單;
  * 排列順序用既有的節點順序(nodeOrder),總管固定排第一。
  */
 export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect, onRoom, onAdd, onOld }: { agents: AgentInfo[]; chiefId: string | null; order: string[]; meetings: MeetingView[]; avatarsOn: boolean; onSelect: (id: string) => void; onRoom: (id: string) => void; onAdd: () => void; onOld: () => void }) {
@@ -101,8 +101,8 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
   const startDrag = (id: string | null) => { dragState.current = agents.find(a => a.id === id)?.state ?? ''; setDragId(id); };
   // 只有「全部」時能調整順序:篩選後看不到其他卡片,放下的位置會和看到的不同
   const canSort = fullAccess && filter === 'all';
-  const wake = (id: string) => void window.nexus.wake(id).then(() => uiSound('deploy')).catch(fail('編入編隊失敗'));
-  const rest = (id: string) => void window.nexus.sleep(id).catch(fail('收進編組庫失敗'));
+  const wake = (id: string) => void window.nexus.wake(id).then(() => uiSound('deploy')).catch(fail('喚醒失敗'));
+  const rest = (id: string) => void window.nexus.sleep(id).catch(fail('休眠失敗'));
   const place = (id: string, ref: string, side: 'before' | 'after') => {
     if (!canSort || id === chiefId || ref === id) return;
     // 總管只是畫面上固定排第一,實際順序可能在後面:放到它後面就是排到其他節點的最前面
@@ -163,7 +163,7 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
               <div className="op-foot need-op">
                 {a.queued.length > 0 && <span>排隊 {a.queued.length}</span>}
                 {a.permissionMode === 'auto' && <span>自動執行</span>}
-                <button className="ghost" disabled={!canReserve(a)} onClick={() => rest(a.id)} title={canReserve(a) ? '收進編組庫:讓節點休眠,對話會保留' : '執行中、等你處理或終端機模式時不能收進編組庫'}>收進編組庫</button>
+                <button className="ghost" disabled={!canReserve(a)} onClick={() => rest(a.id)} title={canReserve(a) ? '讓節點休眠,對話會保留' : '執行中、等你處理或終端機模式時不能休眠'}>休眠</button>
               </div>
             </article>
           );
@@ -171,18 +171,18 @@ export function Echelon({ agents, chiefId, order, meetings, avatarsOn, onSelect,
         {!shown.length && filter !== 'all' && <p className="ech-empty">沒有符合的節點。</p>}
         {filter === 'all' && (
           <div className="op-card op-new need-full">
-            <button className="op-add" onClick={onAdd}><b aria-hidden>+</b>編入新節點</button>
+            <button className="op-add" onClick={onAdd}><b aria-hidden>+</b>新增節點</button>
             <button className="op-old" onClick={onOld} title="接回終止過的節點,或三家 CLI 留在這台電腦上的舊對話">開啟舊 session</button>
           </div>
         )}
       </div>
-      <section className={`ech-bank ${over === 'bank' ? 'drop' : ''} ${dragged && !fromBank && canReserve(dragged) ? 'can-drop' : ''}`} aria-label="編組庫"
+      <section className={`ech-bank ${over === 'bank' ? 'drop' : ''} ${dragged && !fromBank && canReserve(dragged) ? 'can-drop' : ''}`} aria-label="休眠中的節點"
         onDragOver={e => { if (isNode(e) && dragged && canReserve(dragged)) { e.preventDefault(); if (over !== 'bank') setOver('bank'); } }}
         onDrop={e => { if (!isNode(e)) return; e.preventDefault(); const a = agents.find(x => x.id === e.dataTransfer.getData(MIME)); end(); if (a && canReserve(a)) rest(a.id); }}>
-        <header><b>編組庫</b><span>{bank.length}</span><em>{canOperate ? '休眠中的節點。點一下或拖到上方就編入編隊;把待命的卡片拖下來就收回。' : '休眠中的節點。'}</em></header>
+        <header><b>休眠中</b><span>{bank.length}</span><em>{canOperate ? '點一下或拖到上方就喚醒;把待命的卡片拖下來就休眠。' : ''}</em></header>
         <div className="rs-list">
           {bank.map(a => <Reserve key={a.id} a={a} avatarsOn={avatarsOn} chief={a.id === chiefId} onDeploy={() => wake(a.id)} onOpen={() => onSelect(a.id)} onDrag={id => { startDrag(id); if (!id) setOver(null); }} />)}
-          {!bank.length && <p className="ech-empty">編組庫是空的,所有節點都在編隊裡。</p>}
+          {!bank.length && <p className="ech-empty">沒有休眠中的節點。</p>}
         </div>
       </section>
     </div>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 作戰地圖與統一面板的驗收:假資料模式執行 tests/map.e2e.js。
+# 地圖與統一面板的驗收:假資料模式執行 tests/map.e2e.js。
 # 用法:先 npm run build,再在 app 資料夾執行 bash tests/map.sh。不碰正式資料,也不消耗額度。
 set -u
 cd "$(dirname "$0")/.."

@@ -37,7 +37,7 @@ export function chime(kind: 'ask' | 'fault'): void {
   } catch { /* 沒有音訊裝置時略過 */ }
 }
 
-// 介面音效:使用者自己操作時的短促回饋(切換頁面、進出對話、送出、編入、驗收)。預設關閉,和提示音分開設定。
+// 介面音效:使用者自己操作時的短促回饋(切換頁面、進出對話、送出、喚醒、驗收)。預設關閉,和提示音分開設定。
 // 全部即時合成,沒有音檔;音量比提示音小,不會蓋過待授權的提醒。節點之間的派工與自動送出不出聲。
 const UI_KEY = 'nexus.uiSound';
 export type UiSound = 'nav' | 'open' | 'back' | 'send' | 'deploy' | 'clear';

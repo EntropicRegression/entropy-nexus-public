@@ -508,7 +508,7 @@ export function Dialog({ agent: a, cap, parentName, reviewTaskId, onReview, onHi
           </div>
         )}
 
-        {isSub ? <div className="dlg-readonly">子代理由上層節點指揮,這裡只能觀看它的進度。要下指令請到 {parentName || '上層節點'}。</div> : (
+        {isSub ? <div className="dlg-readonly">子代理由上層節點管理,這裡只能觀看它的進度。要下指令請到 {parentName || '上層節點'}。</div> : (
         <div className="dlg-inputwrap">
         {a.quotaHold && (
           <div className="queue-paused quota-hold">
@@ -637,7 +637,7 @@ export function MeetingDialog({ meeting: m, agents, ended, onClose }: { meeting:
       </div>
       <div className="dlg-main">
         <header className="dlg-id">
-          <span className="tag-meeting" title="會議室:進行中的會議,不是節點,只能旁聽"><i className="live-dot" />{ended ? 'MEETING · 已結束' : 'MEETING · LIVE'}</span>
+          <span className="tag-meeting" title="會議室:進行中的會議,不是節點,只能旁聽"><i className="live-dot" />{ended ? '會議 · 已結束' : '會議 · 進行中'}</span>
           <b title={m.topic}>會議室 · {m.topic.replace(/\s+/g, ' ')}</b>
           <span className="muted meeting-who" title={[m.hostName, ...m.participants.map(p => p.name)].join('、')}>主持 {m.hostName} · 與會 {m.participants.map(p => p.name).join('、')}</span>
           <span className="spacer" />

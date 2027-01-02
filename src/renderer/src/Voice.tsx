@@ -442,7 +442,7 @@ export function VoiceQuick({ onClose, onFull }: { onClose: () => void; onFull: (
   };
   return (
     <div className="topbar-pop quick-pop voice voice-quick" role="dialog" aria-label="語音快速控制">
-      <PanelHead code="COMMS" title="語音" onClose={onClose} />
+      <PanelHead code="VOICE" title="語音" onClose={onClose} />
       <div className="quick-body">
         <div className="quick-row">
           <span className="quick-label">語音播報(朗讀)<Help title="語音播報念什麼">{SPEAK_HELP}</Help></span>

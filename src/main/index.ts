@@ -324,6 +324,7 @@ function apiMethods(c: Core, source: SpeechSource): Methods {
     // 協作流程只附在桌面畫面的快照(遠端的方法表不給,M4 再決定遠端要看到什麼)
     snapshot: () => { const s = { ...c.snapshot(), observed: observedList(), ...(source === 'desktop' && flows ? { flows: flows.views() } : {}) }; if (source !== 'desktop') delete s.companion; return s; },
     history: (id: string) => c.history(id),
+    report: (id: string) => c.report(id),
     create: (input: CreateAgentInput) => c.createAgent(input),
     remove: (id: string) => c.removeAgent(id),
     // 長期記憶階段 4:刪除節點時歸檔、新增節點時接回封存;沒有列在 access.ts 的方法表,所以只有完整角色呼叫得到

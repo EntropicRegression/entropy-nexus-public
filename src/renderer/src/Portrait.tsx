@@ -173,7 +173,7 @@ export function Portrait({ backend, state, character, place = 'dialog', agentId 
   return <Silhouette backend={backend} state={state} mood={mood} />;
 }
 
-/** 這次打開主控台已經播過上線動畫的秘書官(離開基地再回來不重播)。 */
+/** 這次打開主控台已經播過上線動畫的首頁秘書(離開首頁再回來不重播)。 */
 const greeted = new Set<string>();
 
 /** 沒有自訂立繪時的預設圖:[REDACTED] 字樣,上方保留隨狀態切換的指示(平常、思考、忙碌、詢問、困擾)。 */

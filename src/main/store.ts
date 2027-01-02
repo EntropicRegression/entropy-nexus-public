@@ -4,6 +4,7 @@ import type { DispatchEntry, MemoryEntry } from '../shared/types';
 import type { QuotaBaseline, SpendRow } from '../shared/dashboard';
 import type { BoardItem } from '../shared/board';
 import type { ScheduleItem } from '../shared/schedule';
+import type { NodeReport } from '../shared/report-line';
 
 /** 一段經歷結束的原因(docs/統計檔v2格式.md)。 */
 export type SegmentEndReason = '換對話' | '搬資料夾' | '換後台' | '封存' | '修復';
@@ -380,6 +381,15 @@ export class Store {
       agentId: r.agent_id as string,
       ts: Number(r.ts),
     }));
+  }
+
+  /** 節點最近一次有內容的回覆(太長的只留開頭)。 */
+  lastReply(agentId: string): NodeReport | null {
+    const rows = this.db.prepare("SELECT seq, ts, payload FROM events WHERE agent_id = ? AND type = 'message' ORDER BY seq DESC LIMIT 20").all(agentId) as Array<{ seq: number; ts: number; payload: string }>;
+    for (const r of rows) {
+      try { const p = JSON.parse(r.payload); if (p.role === 'agent' && String(p.text).trim()) return { seq: Number(r.seq), ts: Number(r.ts), text: String(p.text).slice(0, 20000) }; } catch { /* 略過壞掉的紀錄 */ }
+    }
+    return null;
   }
 
   agentEvents(agentId: string, limit: number): NexusEvent[] {

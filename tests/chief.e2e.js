@@ -9,7 +9,7 @@
   const shot = async name => { document.title = `SHOT:${name}`; await wait(600); };
   const click = async (x, y) => { document.title = `INPUT:${Date.now()}|${JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) })}`; await wait(400); };
   try {
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     // 假資料節點偶爾會要求授權(每次詢問模式):測試期間一律允許,回合才不會卡住

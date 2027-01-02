@@ -47,11 +47,11 @@
     for (const [name, character] of [...(has ? [['Sample', SAMPLE]] : []), ['Plain', 'plain'], ['Broken', 'broken'], ['BadModel', 'badmodel'], ['PosterOnly', 'posteronly']]) {
       await window.nexus.createAgent({ name, character, model: '', backend: 'claude', cwd, permissionMode: 'ask' });
     }
-    // 剛打開時停在基地,第一個節點就是秘書官
+    // 剛打開時停在首頁,第一個節點就是首頁秘書
     if (has && gl) {
-      await until('秘書官播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 20000);
+      await until('首頁秘書播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 20000);
       await until('上線動畫', () => window.__nexusL2d.act(), 2000).catch(() => null);
-      expect('秘書官第一次出現播上線動畫', window.__nexusL2d.act() === 'online', String(window.__nexusL2d.act()));
+      expect('首頁秘書第一次出現播上線動畫', window.__nexusL2d.act() === 'online', String(window.__nexusL2d.act()));
       await shot('l2d-5-online');
       await until('上線動畫播完', () => !window.__nexusL2d.act(), 10000);
     }
@@ -169,7 +169,7 @@
       expect('沒有 WebGL 時退回靜態圖', s1 === 'failed' && frame().querySelector('img')?.naturalWidth > 0, s1);
     }
 
-    // ---- 基地的秘書官:點了有反應,離開再回來不重播上線動畫
+    // ---- 首頁秘書:點了有反應,離開再回來不重播上線動畫
     if (gl && has) {
       const sample = (await window.nexus.getSnapshot()).agents.find(x => x.name === 'Sample');
       localStorage.setItem('nexus.adjutant', sample.id);
@@ -177,19 +177,19 @@
         document.querySelector('.rail [data-nav="echelon"]')?.click();
         await wait(700);
         document.querySelector('.rail [data-nav="base"]')?.click();
-        await until('秘書官播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 15000);
+        await until('首頁秘書播放動畫', () => document.querySelector('.hq-portrait .portrait-frame')?.dataset.l2d === 'live', 15000);
       };
       await goBase();
       await wait(300);
       const f = document.querySelector('.hq-portrait .portrait-frame'), r = f.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height * 0.3, el = document.elementFromPoint(x, y);
       if (f.contains(el)) el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
-      expect('點秘書官有反應', window.__nexusL2d.act() === 'head', `${window.__nexusL2d.act()} ${el?.className}`);
+      expect('點首頁秘書有反應', window.__nexusL2d.act() === 'head', `${window.__nexusL2d.act()} ${el?.className}`);
       await wait(500);
       await shot('l2d-6-base-tap');
       await goBase();
       await wait(200);
-      expect('離開基地再回來不重播', window.__nexusL2d.act() === null, String(window.__nexusL2d.act()));
+      expect('離開首頁再回來不重播', window.__nexusL2d.act() === null, String(window.__nexusL2d.act()));
     }
 
     // ---- 沒有 L2D 或壞掉的角色:靜態圖,不佔名額

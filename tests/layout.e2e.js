@@ -13,7 +13,7 @@
   try {
     // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
     localStorage.setItem('nexus.dlgHalf', '1');
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
@@ -77,7 +77,7 @@
     await window.nexus.setMaxActive(32);
     for (let i = 14; i < 36; i++) ids.push((await window.nexus.createAgent({ name: `節點${String(i + 1).padStart(2, '0')}`, character: '', model: '', backend: backends[i % 3], cwd, permissionMode: 'ask' })).id);
     await wait(2500);
-    // 8 個節點停在「等你回答」,4 個休眠(收進編組庫)
+    // 8 個節點停在「等你回答」,4 個休眠(休眠)
     const asking = ids.slice(14, 22);
     for (const id of asking) await window.nexus.send(id, '提問');
     for (const id of ids.slice(22, 26)) await window.nexus.sleep(id);

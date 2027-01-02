@@ -25,7 +25,7 @@ t('讀回清單:略過不在的、重複的與壞掉的資料', () => {
 t('還沒有清單(剛升級)時用資料庫留下的狀態', () => {
   assert.deepEqual(lastOpen(null, [a('1'), a('2', { state: 'idle' }), a('3', { state: 'working' })]), ['2', '3']);
 });
-t('秘書官先醒,其餘照面板順序,不重複', () => {
+t('首頁秘書先醒,其餘照面板順序,不重複', () => {
   const list = [a('1'), a('2'), a('3'), a('4')];
   assert.deepEqual(startupPlan(list, new Set(['3', '1']), '3', ON), ['3', '1']);
   assert.deepEqual(startupPlan(list, new Set(['3', '1']), '4', ON), ['4', '1', '3']);
@@ -38,7 +38,7 @@ t('兩個開關各自獨立', () => {
   assert.deepEqual(startupPlan(list, new Set(['2']), '2', { team: true, adjutant: false }), ['2']);
   assert.deepEqual(startupPlan(list, new Set(['1']), '2', { team: false, adjutant: false }), []);
 });
-t('鎖定休眠:只擋原本在休眠的秘書官,上次開著的照常接回', () => {
+t('鎖定休眠:只擋原本在休眠的首頁秘書,上次開著的照常接回', () => {
   const list = [a('1', { sleepLock: true }), a('2')];
   assert.deepEqual(startupPlan(list, new Set(), '1', ON), []);
   assert.deepEqual(startupPlan(list, new Set(['1']), '1', ON), ['1']);

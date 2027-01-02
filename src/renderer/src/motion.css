@@ -1,6 +1,6 @@
 /*
  * 動態效果。原則:
- * - 由事件觸發(換頁、新出現、狀態改變、數字變動),0.35 秒內結束(基地的菱形框 0.6 秒);持續在動的只有「執行中」與「等你處理」。
+ * - 由事件觸發(換頁、新出現、狀態改變、數字變動),0.35 秒內結束(首頁的菱形框 0.6 秒);持續在動的只有「執行中」與「等你處理」。
  * - 進場從半透明開始、只移動幾個像素:視窗在背景被系統降頻、停在第一格時,內容仍看得到也點得到。
  * - 轉場(切換頁面、進出對話、開機)只在「動態效果:完整」時播,遮片不擋點擊,新頁面在底下已經可以操作。
  * - 「動態效果:關」或系統設定「減少動態」時全部不播。地圖裡的動態在 board.ts(同樣看這兩個設定)。
@@ -35,7 +35,7 @@
   /* 導覽:選取的色條由中間長出來 */
   .rail button.on::before { animation: m-bar 0.18s var(--ease); }
 
-  /* 基地:秘書官由左側進場,各功能入口依序出現 */
+  /* 首頁:秘書由左側進場,各功能入口依序出現 */
   .hq-portrait { animation: m-from-left 0.32s var(--ease); }
   .hq-ring { animation: m-ring 0.6s var(--ease); }
   .hq-tiles > * { animation: m-rise 0.22s var(--ease) backwards; }
@@ -46,7 +46,7 @@
   .hq-tiles > :nth-child(n + 6) { animation-delay: 0.12s; }
   .hq-tile > strong { animation: m-count 0.22s var(--ease); }
 
-  /* 編隊:卡片依序出現;剛編入的節點也用同一個動作 */
+  /* 節點:卡片依序出現;剛喚醒的節點也用同一個動作 */
   .ech-team > * { animation: m-rise 0.22s var(--ease) backwards; }
   .ech-team > :nth-child(2) { animation-delay: 0.025s; }
   .ech-team > :nth-child(3) { animation-delay: 0.05s; }
@@ -59,7 +59,7 @@
   .st.s-awaiting { --flash: var(--warn); }
   .st.ping { animation: m-state 0.35s ease-out; }
 
-  /* 地圖的簡報與連線、右側抽屜、底部最新一筆紀錄 */
+  /* 地圖的詳情與連線、右側抽屜、底部最新一筆紀錄 */
   .mp-card, .mp-link { animation: m-rise 0.2s var(--ease); }
   .sidebar { animation: m-from-right 0.18s var(--ease); }
   .commbar .log > .log-line { animation: m-rise 0.16s var(--ease); }
@@ -76,7 +76,7 @@
   /* 新的待授權:卡片外圍連跳兩下;頂部的待處理按鈕從沒有變成有的時候也跳 */
   .op-card.s-awaiting:has(.st.ping), .need-you.warn { animation: m-alarm 0.7s ease-out; }
 
-  /* 編入:剛從編組庫上來(或剛新增)的節點,外框亮一下再落定 */
+  /* 喚醒:剛從休眠中上來(或剛新增)的節點,外框亮一下再落定 */
   .ech-team > .deployed { animation: m-deploy 0.36s var(--ease); }
 
   /* 下了指令、回覆了授權:通訊列亮一下 */
@@ -96,10 +96,10 @@
   .wipe > i { position: absolute; inset: 0; opacity: 0; background: var(--void); animation: w-out 0.26s cubic-bezier(0.5, 0, 0.3, 1); }
   .wipe > em { position: absolute; right: 20px; bottom: 18px; padding: 0 12px; font: 600 15px/30px var(--mono); font-style: normal; letter-spacing: 3px; color: var(--head); border-left: 3px solid var(--accent); background: var(--void); opacity: 0; animation: w-code 0.46s var(--ease); }
 
-  /* 基地:上下兩片由中央打開,接縫是琥珀線 */
+  /* 首頁:上下兩片由中央打開,接縫是琥珀線 */
   .w-base > i:first-child { bottom: 50%; border-bottom: 2px solid var(--accent); --y: -100%; }
   .w-base > i:nth-child(2) { top: 50%; border-top: 2px solid var(--accent); --y: 100%; }
-  /* 編隊:兩道斜片由左往右掃過,像點名 */
+  /* 節點:兩道斜片由左往右掃過 */
   .w-echelon > i { left: -12%; right: -12%; border-left: 3px solid var(--head); --x: 108%; --k: -12deg; }
   .w-echelon > i:nth-child(2) { border-left-color: var(--accent); background: none; animation-duration: 0.34s; }
   /* 地圖:準星與外框由中央撐開 */

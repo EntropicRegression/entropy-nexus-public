@@ -13,6 +13,7 @@ import { Base } from './Base';
 import { warningText } from '../../shared/dashboard';
 import { compactWindows, Dashboard, DashboardFull, leftPct, usedLevel, useWarnings, winTitle } from './Dashboard';
 import { Echelon } from './Echelon';
+import { dropReport, markSeen, noteReport } from './reports';
 import { adjutantOf, loadAdjutant, needsYou, useClock, type Page } from './pages';
 import { VoiceQuick } from './Voice';
 import { OldSessions } from './OldSessions';
@@ -146,7 +147,7 @@ export function App() {
   useEffect(() => { if (sched.panel) { setFront('schedule'); setTopPop(null); } }, [sched.panel, sched.held]);
   const board = useBoard(Object.values(agents).filter(a => !a.parentId).map(a => `${a.id}|${a.cwd}`).sort().join(','));
   const [sideTab, setSideTab] = useState<'tasks' | 'board'>('tasks');
-  // 中央的頁面(白板 #279):基地、編隊、地圖、白板。白板記得是從哪一頁打開的,收合時回到那一頁
+  // 中央的頁面(白板 #279):首頁、節點、地圖、白板。白板記得是從哪一頁打開的,收合時回到那一頁
   const [page, setPage] = useState<Page>('base');
   const boardFrom = useRef<Page>('base');
   const boardFull = page === 'board';
@@ -159,6 +160,9 @@ export function App() {
   // 語音播報播之前要用最新的節點狀態確認:授權或提問還在等、故障還沒恢復
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  useEffect(() => { if (selectedId) markSeen(selectedId); }, [selectedId]);
   // 已經處理掉的授權與提問。播報通知可能比節點狀態的更新先到,所以用「是否已處理」判斷,不看畫面上的狀態
   const resolvedRef = useRef(new Set<string>());
 
@@ -212,12 +216,16 @@ export function App() {
       if (u.agent) { const a = u.agent; setAgents(prev => ({ ...prev, [a.id]: a })); }
       if (u.removedId) {
         const id = u.removedId;
+        dropReport(id);
         setAgents(prev => { const next = { ...prev }; delete next[id]; return next; });
         setSelectedId(cur => (cur === id ? null : cur));
       }
       if (u.event) {
         const e = u.event;
         eventsRef.current = [...eventsRef.current, e].slice(-MAX_EVENTS);
+        noteReport(e);
+        // 對話開著時回報就在眼前,不另外標成新的
+        if (e.type === 'message' && e.agentId === selectedRef.current) markSeen(e.agentId);
         if (logOnRef.current) setEvents(eventsRef.current);
         if (e.type === 'approval_resolved' || e.type === 'question_resolved') {
           resolvedRef.current.add(e.requestId);
@@ -410,9 +418,9 @@ export function App() {
         <Clock />
         {/* 左側指令軌:主要入口。放在頂部列裡(同一組導覽),位置由 CSS 貼到左側 */}
         <nav className="rail" aria-label="主要功能">
-          <button className={page === 'base' ? 'on' : ''} data-nav="base" aria-current={at('base') ? 'page' : undefined} onClick={() => goPage('base')} title="基地:秘書官、待處理事項與各功能的入口"><Icon name="base" />基地</button>
-          <button className={page === 'echelon' ? 'on' : ''} data-nav="echelon" aria-current={at('echelon') ? 'page' : undefined} onClick={() => goPage('echelon')} title="編隊:所有節點與編組庫"><Icon name="echelon" />編隊</button>
-          <button className={page === 'map' ? 'on' : ''} data-nav="map" aria-current={at('map') ? 'page' : undefined} onClick={() => goPage('map')} title="地圖:編隊裡的節點、進行中的派工與會議"><Icon name="map" />地圖</button>
+          <button className={page === 'base' ? 'on' : ''} data-nav="base" aria-current={at('base') ? 'page' : undefined} onClick={() => goPage('base')} title="首頁:秘書、待處理事項與各功能的入口"><Icon name="base" />首頁</button>
+          <button className={page === 'echelon' ? 'on' : ''} data-nav="echelon" aria-current={at('echelon') ? 'page' : undefined} onClick={() => goPage('echelon')} title="節點:所有節點,包括休眠中的"><Icon name="echelon" />節點</button>
+          <button className={page === 'map' ? 'on' : ''} data-nav="map" aria-current={at('map') ? 'page' : undefined} onClick={() => goPage('map')} title="地圖:醒著的節點、最近的回報、進行中的派工與會議"><Icon name="map" />地圖</button>
           {boardAvailable && <button className={`bd-top ${page === 'board' ? 'on' : ''}`} data-nav="board" aria-current={at('board') ? 'page' : undefined} onClick={() => (at('board') ? setBoardFull(false) : goPage('board'))} title={board.pending ? `總任務白板:${board.pending} 項等你處理(待驗收、卡住);再按一下回到上一頁` : '總任務白板;再按一下回到上一頁'}><Icon name="board" />白板{board.pending ? <b className="bd-badge">{board.pending}</b> : null}</button>}
           {scheduleAvailable && <button className={`need-full sc-top ${sched.panel ? 'on' : ''}`} onClick={() => (!sched.panel ? sched.open() : settingsTab && front === 'settings' ? setFront('schedule') : sched.close())} title={sched.pending ? `排程喚醒:${sched.pending} 筆沒有觸發或錯過,等你處理` : '排程喚醒:設定時間,到時喚醒節點並送出提示'}><Icon name="schedule" />排程{sched.pending ? <b className="bd-badge">{sched.pending}</b> : null}</button>}
           <button className={`need-full ${topPop === 'voice' ? 'on' : ''}`} data-top-toggle onClick={() => togglePop('voice')} title="語音:朗讀(語音播報)、語音模式等常用開關;完整設定在「設定」"><Icon name="voice" />語音</button>
@@ -496,9 +504,9 @@ export function App() {
         )}
         {logOn ? (
           <button className={`log ${logOpen ? 'on' : ''}`} aria-expanded={logOpen} onClick={() => setLogOpen(v => !v)} title={logOpen ? '收起紀錄' : '展開完整紀錄'}>
-            <strong>COMM</strong>
+            <strong>紀錄</strong>
             {lastEvent ? <LogLine key={lastEvent.seq} e={lastEvent} name={agents[lastEvent.agentId]?.name} /> : <span className="log-line">還沒有紀錄</span>}
-            <em>{logOpen ? '收起 ▼' : '紀錄 ▲'}</em>
+            <em>{logOpen ? '收起 ▼' : '展開 ▲'}</em>
           </button>
         ) : <span className="spacer" />}
         <div className="add-row">

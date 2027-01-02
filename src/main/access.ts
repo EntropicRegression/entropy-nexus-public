@@ -53,6 +53,7 @@ const ADMIN_QUIET: Rule = { level: 'admin', log: false };
 const RPC: Record<string, Rule> = {
   snapshot: read(),
   history: read('agent'),
+  report: read('agent'),
   worktreeStatus: read('agent'),
   taskChanges: read('task'),
   // 驗收:操作以上的角色、只限看得到的節點(依任務 id 找節點)

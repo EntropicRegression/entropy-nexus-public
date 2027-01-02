@@ -1,4 +1,4 @@
-// 驗收:作戰地圖的版面計算(純函式):節點不重疊、不超出面板、數量對得上;拖過的節點留在原位;排不下時依重要性收進「另外 N 個」。
+// 驗收:地圖的版面計算(純函式):節點不重疊、不超出面板、數量對得上;拖過的節點留在原位;排不下時依重要性收進「另外 N 個」。
 // 用法:在 app 資料夾執行 node tests/board-layout.test.mjs(Node 22.18 以上可直接載入 .ts)
 import assert from 'node:assert/strict';
 import { planMap, MIN_ZOOM, NODE_HALF_W, NODE_TOP, NODE_BOTTOM } from '../src/renderer/src/board-layout.ts';

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AgentInfo, AgentState } from '../../shared/types';
 
-/** 中央畫面的四個頁面。沒有網址路由,只是畫面的狀態;打開主控台一律從基地開始。 */
+/** 中央畫面的四個頁面。沒有網址路由,只是畫面的狀態;打開主控台一律從首頁開始。 */
 export type Page = 'base' | 'echelon' | 'map' | 'board';
 
 export const isBusy = (s: AgentState): boolean => s === 'planning' || s === 'working' || s === 'awaiting';
@@ -9,7 +9,7 @@ export const isFault = (s: AgentState): boolean => s === 'error' || s === 'lost'
 /** 需要使用者處理:等授權或回答,以及出錯、失聯。 */
 export const needsYou = (a: AgentInfo): boolean => a.state === 'awaiting' || isFault(a.state);
 
-/** 在編隊裡:醒著的,以及正在用終端機模式的(主行程把它記成休眠,但其實正在使用)。 */
+/** 在面板上:醒著的,以及正在用終端機模式的(主行程把它記成休眠,但其實正在使用)。 */
 export const inTeam = (a: AgentInfo): boolean => a.state !== 'sleeping' || a.terminal;
 
 /** 節點目前在等什麼(一句話)。 */
@@ -37,7 +37,7 @@ export const saveAdjutant = (id: string): void => { if (id) localStorage.setItem
 const FALLBACK_KEY = 'nexus.adjutantAuto';
 let fallbackId = localStorage.getItem(FALLBACK_KEY) ?? '';
 /**
- * 秘書官是哪個節點:使用者指定的 → 總管 → 最近活動的節點。
+ * 首頁秘書是哪個節點:使用者指定的 → 總管 → 最近活動的節點。
  * 最近活動的節點選定後就固定,直到它從面板移除(不自動輪換)。
  */
 export function adjutantOf(tops: AgentInfo[], picked: string, chiefId: string | null): AgentInfo | null {

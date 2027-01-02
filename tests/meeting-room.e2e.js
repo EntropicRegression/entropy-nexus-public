@@ -10,7 +10,7 @@
   try {
     // 對話視窗預設是全畫面;這裡要同時看面板,先縮成下半部
     localStorage.setItem('nexus.dlgHalf', '1');
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;

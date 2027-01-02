@@ -1,5 +1,5 @@
-// 驗收:打開主控台時自動接回編隊與喚醒秘書官(假資料模式,由 tests/startup.sh 用同一個資料夾啟動四次)。
-// 第幾次啟動記在 localStorage。1 建立節點後關閉;2 接回開著的、秘書官也醒、佇列暫停、找不到資料夾的略過;
+// 驗收:打開主控台時自動接回節點與喚醒首頁秘書(假資料模式,由 tests/startup.sh 用同一個資料夾啟動四次)。
+// 第幾次啟動記在 localStorage。1 建立節點後關閉;2 接回開著的、首頁秘書也醒、佇列暫停、找不到資料夾的略過;
 // 3 使用者收回的不再接回、資料夾回來的補接回;4 兩個開關都關掉後全部維持休眠。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
@@ -37,7 +37,7 @@
       ok((await byName('Open')).id === open.id && (await byName('Open')).state === 'idle', '關閉前有節點開著');
     } else if (run === 2) {
       await until('開著的節點接回', async () => { const s = await states(); return s.Open === 'idle' && s.Queued === 'idle' && s.Adjutant === 'idle'; });
-      ok(true, '上次開著的節點與秘書官自動喚醒');
+      ok(true, '上次開著的節點與首頁秘書自動喚醒');
       await wait(1500);
       const s = await states();
       ok(s.Asleep === 'sleeping', '上次休眠的節點維持休眠', JSON.stringify(s));

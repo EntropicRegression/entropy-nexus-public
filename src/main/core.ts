@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { backendLabel, NEEDS_KEEP_PROFILES, NEEDS_RELOCATE, NEEDS_RESTORE, usageWindowsFor, type MeetingView, type MemoryEntry, type SpeechNotice, type SpeechSource, type UsageWindow } from '../shared/types';
 import { summarizeForSpeech } from '../shared/speech-summary';
+import type { NodeReport } from '../shared/report-line';
 import { budgetStatus, budgetWindow, countTasks, FAULT_WARN_MS, localDate, nextBaseline, normalizeBudget, shiftDate, weekStart, type DashboardData, type SpendRow } from '../shared/dashboard';
 import { sameLinks, trimDispatches, DISPATCH_KEEP_MS, DISPATCH_MAX } from '../shared/collab';
 import type {
@@ -354,7 +355,7 @@ export class Core {
     const now = Date.now();
     for (const a of loaded) {
       a.state = 'sleeping';
-      // 上次還開著的算比較近期:沒指定秘書官也沒有總管時,才不會選到使用者原本就收起來的節點
+      // 上次還開著的算比較近期:沒指定首頁秘書也沒有總管時,才不會選到使用者原本就收起來的節點
       a.stateSince = this.toRestore.has(a.id) ? now : now - 1;
       a.detail = '';
       a.simulated = this.isSimulated(a.backend);
@@ -651,6 +652,11 @@ export class Core {
 
   history(id: string): NexusEvent[] {
     return this.store.agentEvents(id, 2000);
+  }
+
+  /** 節點最近一次的回覆;不讀整份紀錄,地圖可以一次問好幾個節點。 */
+  report(id: string): NodeReport | null {
+    return this.store.lastReply(id);
   }
 
   /** 節點底下(含多層)還有執行中的子節點(背景子代理);白板 #219 的等回報檢查用。 */
@@ -2216,7 +2222,7 @@ ${text}
   }
 
   /**
-   * 桌面畫面載入後呼叫一次(重新整理不會再做):喚醒秘書官與上次關閉時還開著的節點。秘書官由畫面決定,所以從那裡傳進來。
+   * 桌面畫面載入後呼叫一次(重新整理不會再做):喚醒首頁秘書與上次關閉時還開著的節點。首頁秘書由畫面決定,所以從那裡傳進來。
    * 只接回對話,不送任何指令:佇列裡還有指令的先暫停,由使用者按「繼續」。一個一個隔開啟動,避免同時開太多行程。
    */
   async startupWake(adjutantId: string | null): Promise<void> {

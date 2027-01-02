@@ -41,11 +41,6 @@ export const STATE_COLOR: Record<AgentState, number> = {
   lost: COLOR.bad,
 };
 
-/** 節點卡片上的狀態代號(等寬短碼)。完整的狀態文字在名稱下方的讀數與資訊卡裡,代號只是輔助辨識。 */
-export const STATE_CODE: Record<AgentState, string> = {
-  idle: 'STBY', sleeping: 'SLP', planning: 'PLAN', working: 'RUN', awaiting: 'WAIT', error: 'ERR', lost: 'LOST',
-};
-
 /** 會議室虛擬節點(任務清單 2-7):暗金外框、鋼青內框、直播綠燈,和一般節點一眼分得開;member 用在開會中的參與者。 */
 export const MEETING_COLOR = {
   gold: 0xc9a45c,

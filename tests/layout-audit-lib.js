@@ -71,7 +71,7 @@ window.__layoutAudit = function layoutAudit() {
   return [...new Set(issues)];
 };
 
-// 作戰地圖的節點:整張卡片要在面板裡、彼此不重疊、在畫面上沒被其他東西蓋住;
+// 地圖的節點:整張卡片要在面板裡、彼此不重疊、在畫面上沒被其他東西蓋住;
 // 排不下時的「另外 N 個」標記也一樣,而且「畫出來的節點 + 收起來的節點」要等於全部節點(沒有節點憑空消失)。
 window.__boardIssues = function boardIssues() {
   const b = window.__nexusBoard;
@@ -105,7 +105,7 @@ window.__layoutScene = async function layoutScene(name) {
   const btn = (text, root = document) => root && [...root.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   // 面板在「地圖」頁
   if ((name === 'board' || name === 'dialog') && !document.querySelector('.board')) { window.__nexusPage('map'); await wait(900); }
-  // 基地、編隊與全畫面對話:檢查完回到地圖頁
+  // 首頁、節點與全畫面對話:檢查完回到地圖頁
   if (name === 'page-base' || name === 'page-echelon') { window.__nexusPage(name.slice(5)); await wait(900); return window.__layoutAudit(); }
   if (name === 'dialog-full') {
     window.__nexusSelect('節點01');
@@ -255,5 +255,5 @@ window.__layoutClose = async function layoutClose() {
   if (help) { help.click(); await wait(200); }
 };
 
-window.__LAYOUT_SCENES = [['board', '作戰地圖(14 個節點)'], ['dash', '總覽儀表(精簡版)'], ['dash-full', '總覽儀表(展開)'], ['dialog', '對話視窗'], ['addnode', '新增節點(選了角色)'], ['語音', '頂部「語音」快速面板'], ['遠端', '頂部「遠端」快速面板'],
-  ['settings-display', '「⚙ 設定」顯示與提示'], ['settings-exec', '「⚙ 設定」執行與額度'], ['settings-voice', '「⚙ 設定」語音服務與播報'], ['settings-remote', '「⚙ 設定」遠端與觀察'], ['settings-integ', '「⚙ 設定」整合與後台'], ['keys', '快捷鍵表(從設定打開)'], ['dialog-more', '對話視窗的「⋯ 更多」選單'], ['schedule', '排程面板(新增表單)'], ['help', '頂部「?」說明'], ['page-base', '基地首頁'], ['page-echelon', '節點編隊與編組庫'], ['dialog-full', '全畫面對話']];
+window.__LAYOUT_SCENES = [['board', '地圖(14 個節點)'], ['dash', '總覽儀表(精簡版)'], ['dash-full', '總覽儀表(展開)'], ['dialog', '對話視窗'], ['addnode', '新增節點(選了角色)'], ['語音', '頂部「語音」快速面板'], ['遠端', '頂部「遠端」快速面板'],
+  ['settings-display', '「⚙ 設定」顯示與提示'], ['settings-exec', '「⚙ 設定」執行與額度'], ['settings-voice', '「⚙ 設定」語音服務與播報'], ['settings-remote', '「⚙ 設定」遠端與觀察'], ['settings-integ', '「⚙ 設定」整合與後台'], ['keys', '快捷鍵表(從設定打開)'], ['dialog-more', '對話視窗的「⋯ 更多」選單'], ['schedule', '排程面板(新增表單)'], ['help', '頂部「?」說明'], ['page-base', '首頁'], ['page-echelon', '節點編隊與編組庫'], ['dialog-full', '全畫面對話']];

@@ -258,7 +258,7 @@ export function RemoteQuick({ onClose, onFull }: { onClose: () => void; onFull: 
   const test = () => { setMsg(''); window.nexus.ringTest().then(r => setMsg(r.message)).catch(e => setMsg(clean(e))); };
   return (
     <div className="topbar-pop quick-pop remote-quick" role="dialog" aria-label="遠端快速控制">
-      <PanelHead code="LINK" title="遠端與來電" onClose={onClose} />
+      <PanelHead code="REMOTE" title="遠端與來電" onClose={onClose} />
       <div className="quick-body">
         {!st ? <div className="empty">讀取中…</div> : <>
           <div className="quick-row">

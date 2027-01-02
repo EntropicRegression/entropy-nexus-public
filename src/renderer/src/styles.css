@@ -1,4 +1,4 @@
-/* 設計語言:戰術指揮終端(GFL1 格里芬風格)。
+/* 設計語言:深色終端(GFL1 格里芬風格),用詞保持平常。
    - 深碳灰基底、硬邊直角、四角 L 型角標、等寬數字;不用圓角、光暈、毛玻璃。
    - 琥珀(--accent)只給主要動作與選取中;--warn 是需要你處理、--bad 是故障、--run 是執行中與連結、--ok 是通過。
    - 有功能的文字不小於 12px;--mute 只給裝飾性的微標籤。 */
@@ -55,7 +55,7 @@ body {
   user-select: none;
 }
 
-/* 外殼:上方狀態列、左側指令軌、中央戰況區、右側情報欄、下方通訊紀錄 */
+/* 外殼:上方狀態列、左側導覽、中央頁面、右側抽屜、下方紀錄 */
 .shell {
   position: relative;
   display: grid;
@@ -318,6 +318,11 @@ button.mute { font-size: 12px; }
 .hc-head b { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hc-head span { font: 600 12px var(--mono); color: var(--dim); }
 .hc-sub { margin: 1px 0 8px; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-report { margin: 0 0 9px; padding: 6px 8px; border-left: 2px solid var(--line); background: var(--void); }
+.hc-report.fresh { border-left-color: var(--ok); }
+.hc-report div { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); }
+.hc-report div b { font-weight: 600; color: var(--text); }
+.hc-report p { margin: 3px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .hc-group { margin: -4px 0 6px; font-size: 12px; color: var(--run); letter-spacing: .04em; }
 .hc-none { font-size: 12px; line-height: 1.5; color: var(--dim); }
 .hc-foot { margin-top: 6px; font-size: 12px; color: var(--dim); }
@@ -849,7 +854,7 @@ i.active-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px;
 
 /* 頂部列與外殼:視窗窄的時候逐步精簡,維持一列、不撐出整頁的水平捲動。
    1. 1180 以下:後台標籤不顯示狀態(模擬、版本);1000 以下縮成色塊(名稱與狀態看提示文字)
-   2. 1000 以下:指令軌與情報欄變窄,空間留給戰況區
+   2. 1000 以下:導覽與抽屜變窄,空間留給中央頁面
    3. 860 以下:縮小間距與品牌字距 */
 .topbar { min-width: 0; }
 /* 還是放不下時(例如版本字串很長)由後台標籤讓位,不把右邊的按鈕擠出畫面 */

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 編隊與編組庫的驗收:假資料模式執行 tests/echelon.e2e.js。
+# 節點頁的驗收:假資料模式執行 tests/echelon.e2e.js。
 # 用法:先 npm run build,再在 app 資料夾執行 bash tests/echelon.sh。不碰正式資料,也不消耗額度。
 set -u
 cd "$(dirname "$0")/.."

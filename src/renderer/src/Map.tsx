@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { backendLabel, STATE_LABEL, type AgentInfo, type Backend, type BackendUsage, type LinkInfo, type MeetingView, type TaskInfo } from '../../shared/types';
 import { BoardScene, type BoardMore, type MapPins } from './board';
 import { useAvatar } from './Echelon';
-import { HoverCard } from './Hover';
+import { ago, HoverCard } from './Hover';
+import { Markdown } from './Markdown';
+import { markSeen, useReports, type ReportView } from './reports';
 import { StateTag } from './StateTag';
 import { askText, folderOf, inTeam, needsYou, useClock } from './pages';
 import { backendColorNum, hex } from './theme';
@@ -23,18 +25,25 @@ const since = (now: number, ts: number): string => {
   return m < 1 ? '不到 1 分鐘' : m < 60 ? `${m} 分鐘` : `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
 };
 
-/** 選取節點的簡報卡。 */
-function Brief({ a, chief, parent, task, now, avatarsOn, pinned, onOpen, onUnpin }: { a: AgentInfo; chief: boolean; parent: string; task: TaskInfo | null; now: number; avatarsOn: boolean; pinned: boolean; onOpen: () => void; onUnpin: () => void }) {
+/** 選取節點的詳情卡:狀態、最近一次回報的全文與基本資料。 */
+function Brief({ a, report, chief, parent, task, now, avatarsOn, pinned, onOpen, onUnpin }: { a: AgentInfo; report: ReportView | null; chief: boolean; parent: string; task: TaskInfo | null; now: number; avatarsOn: boolean; pinned: boolean; onOpen: () => void; onUnpin: () => void }) {
   const url = useAvatar(a.character, avatarsOn);
   const ctx = a.context && a.context.max > 0 ? Math.min(100, Math.round((a.context.used / a.context.max) * 100)) : null;
+  const ask = askText(a);
   return (
-    <article className={`mp-card s-${a.state}`} data-node={a.id}>
+    <article className={`mp-card s-${a.state}`} data-node={a.id} onPointerEnter={() => markSeen(a.id)}>
       <div className="mp-top"><StateTag state={a.state} terminal={a.terminal} />{chief && <em className="op-chief">總管</em>}{a.stateSince ? <time title="維持目前狀態的時間">{since(now, a.stateSince)}</time> : null}</div>
       <div className="mp-id">
         <span className="rs-pic" style={{ borderColor: hex(backendColorNum(a.backend)) }}>{url ? <img src={url} alt="" /> : a.name.slice(0, 1)}</span>
         <span><b>{a.name}</b><small>{a.parentId ? `子代理${parent ? ` · ${parent}` : ''}` : backendLabel(a.backend)}{a.model ? ` · ${a.model}` : ''}</small></span>
       </div>
-      <p className="mp-now">{askText(a) || STATE_LABEL[a.state]}</p>
+      {(ask || !report) && <p className="mp-now">{ask || STATE_LABEL[a.state]}</p>}
+      {report && (
+        <section className={`mp-report ${report.fresh ? 'fresh' : ''}`} aria-label="最近一次回報">
+          <header><b>{a.state === 'idle' ? '最近回報' : '最近說的話'}</b>{report.fresh && <em>新</em>}<time>{ago(report.ts)}</time></header>
+          <div className="md" tabIndex={0}><Markdown text={report.text} agentId={a.id} /></div>
+        </section>
+      )}
       <dl>
         {task && <><dt>任務</dt><dd>{task.title}</dd></>}
         <dt>專案</dt><dd title={a.cwd}>{folderOf(a.cwd)}</dd>
@@ -49,8 +58,8 @@ function Brief({ a, chief, parent, task, now, avatarsOn, pinned, onOpen, onUnpin
 }
 
 /**
- * 作戰地圖:編隊裡的節點(休眠的在編組庫),可以拖到任何位置;右側是選取節點的簡報卡與進行中的連線。
- * 點一下選取、再點一下打開對話;簡報收起來或對話已經開著時,點一下就直接打開。
+ * 地圖:醒著的節點,可以拖到任何位置;右側是還沒看的回報、選取節點的詳情與進行中的連線。
+ * 點一下選取、再點一下打開對話;詳情收起來或對話已經開著時,點一下就直接打開。
  */
 export function MapPage({ agents, tasks, usage, selectedId, avatarsOn, chiefId, order, canReorder, links, meetings, roomId, onRoom, onSelect, onEchelon, onAddChief }: {
   agents: AgentInfo[]; tasks: TaskInfo[]; usage: Partial<Record<Backend, BackendUsage>>; selectedId: string | null; avatarsOn: boolean; chiefId: string | null; order: string[]; canReorder: boolean;
@@ -64,41 +73,64 @@ export function MapPage({ agents, tasks, usage, selectedId, avatarsOn, chiefId, 
   const [brief, setBrief] = useState(() => { const v = localStorage.getItem(BRIEF_KEY); return v ? v === '1' : window.innerWidth >= 1100; });
   useEffect(() => { if (selectedId) setFocusId(selectedId); }, [selectedId]);
   const team = useMemo(() => agents.filter(inTeam), [agents]);
+  const reports = useReports(team);
+  const news = team.filter(a => reports[a.id]?.fresh).sort((x, y) => reports[y.id].ts - reports[x.id].ts);
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? '已移除';
   const covered = !!selectedId || !!roomId;
   const focus = team.find(a => a.id === focusId) ?? null;
   const asks = links.filter(l => l.kind === 'ask' && l.active);
   const savePins = (next: MapPins) => { setPins(next); localStorage.setItem(PINS_KEY, JSON.stringify(next)); };
-  // 存的時候順便清掉已經移除的節點(休眠的留著,編回來時還在原位)
+  // 存的時候順便清掉已經移除的節點(休眠的留著,喚醒後還在原位)
   const pin = (id: string, at: { x: number; y: number }) => savePins({ ...Object.fromEntries(Object.entries(pins).filter(([k]) => agents.some(a => a.id === k))), [id]: { ...at, at: Date.now() } });
   const unpin = (id: string) => { const next = { ...pins }; delete next[id]; savePins(next); };
   const pick = (id: string | null) => {
+    if (id) markSeen(id);
     if (id && !covered && brief && focus?.id !== id) { setFocusId(id); return; }
     setFocusId(id);
     onSelect(id);
   };
   const toggleBrief = () => { localStorage.setItem(BRIEF_KEY, brief ? '0' : '1'); setBrief(!brief); };
+  // 游標停在節點上一會兒,資訊卡裡的回報就算看過
+  const hoverId = hover?.id ?? null;
+  useEffect(() => {
+    if (!hoverId) return;
+    const t = setTimeout(() => markSeen(hoverId), 1200);
+    return () => clearTimeout(t);
+  }, [hoverId]);
   const resting = agents.filter(a => !a.parentId && !inTeam(a)).length;
   const hovered = hover ? team.find(a => a.id === hover.id) ?? null : null;
   return (
     <div className={`page map ${brief && !covered ? 'with-brief' : ''}`} data-page="map">
       <div className="map-field">
-        <Board agents={team} selectedId={selectedId ?? focusId} avatars={avatarsOn} chiefId={chiefId} order={order} pins={pins} canReorder={canReorder} links={links} meetings={meetings} roomId={roomId} onRoom={onRoom} onSelect={pick} onHover={setHover} onAddChief={onAddChief} onPin={pin} />
-        {hovered && hover && <HoverCard agent={hovered} usage={usage[hovered.backend]} x={hover.x} y={hover.y} />}
+        <Board agents={team} reports={reports} selectedId={selectedId ?? focusId} avatars={avatarsOn} chiefId={chiefId} order={order} pins={pins} canReorder={canReorder} links={links} meetings={meetings} roomId={roomId} onRoom={onRoom} onSelect={pick} onHover={setHover} onAddChief={onAddChief} onPin={pin} />
+        {hovered && hover && <HoverCard agent={hovered} report={reports[hovered.id] ?? null} usage={usage[hovered.backend]} x={hover.x} y={hover.y} />}
       </div>
       {!covered && (
         <div className="map-bar">
-          <button onClick={onEchelon} title="休眠中的節點在編組庫;到「編隊」編入或收回">編組庫 <b>{resting}</b></button>
+          <button onClick={onEchelon} title="休眠中的節點不顯示在地圖上;按一下到「節點」喚醒">休眠中 <b>{resting}</b></button>
           <span className="spacer" />
           {team.some(a => pins[a.id]) && <button className="map-reset" onClick={() => savePins({})} title="拿掉所有拖放過的位置">恢復自動排列</button>}
-          <button className="map-toggle" aria-expanded={brief} onClick={toggleBrief} title={brief ? '收起簡報與連線;收起時點節點會直接打開對話' : '顯示選取節點的簡報與進行中的連線'}>{brief ? '收起簡報' : `簡報${asks.length + meetings.length ? ` · 連線 ${asks.length + meetings.length}` : ''}`}</button>
+          <button className="map-toggle" aria-expanded={brief} onClick={toggleBrief} title={brief ? '收起詳情與連線;收起時點節點會直接打開對話' : '顯示新回報、選取節點的詳情與進行中的連線'}>{brief ? '收起詳情' : ['詳情', news.length && `新回報 ${news.length}`, asks.length + meetings.length && `連線 ${asks.length + meetings.length}`].filter(Boolean).join(' · ')}</button>
         </div>
       )}
       {brief && !covered && (
-        <aside className="map-brief" aria-label="簡報與連線">
+        <aside className="map-brief" aria-label="回報、詳情與連線">
+          {news.length > 0 && (
+            <>
+              <h3>新回報 <b>{news.length}</b></h3>
+              <div className="mp-links">
+                {news.map(a => (
+                  <button key={a.id} className="mp-link news" data-report={a.id} onClick={() => { setFocusId(a.id); markSeen(a.id); }} title={`看「${a.name}」的回報全文`}>
+                    <span><b>{a.name}</b><em>{ago(reports[a.id].ts)}</em></span>
+                    <small>{reports[a.id].line}</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <h3>選取的節點</h3>
-          {focus ? <Brief key={focus.id} a={focus} chief={focus.id === chiefId} parent={focus.parentId ? nameOf(focus.parentId) : ''} task={tasks.filter(t => t.agentId === focus.id && t.endedAt === null).sort((x, y) => y.startedAt - x.startedAt)[0] ?? null} now={now} avatarsOn={avatarsOn} pinned={!!pins[focus.id]} onOpen={() => onSelect(focus.id)} onUnpin={() => unpin(focus.id)} />
-            : <p className="mp-none">點節點看簡報,再點一下打開對話。節點可以拖到任何位置(子代理除外)。</p>}
+          {focus ? <Brief key={focus.id} a={focus} report={reports[focus.id] ?? null} chief={focus.id === chiefId} parent={focus.parentId ? nameOf(focus.parentId) : ''} task={tasks.filter(t => t.agentId === focus.id && t.endedAt === null).sort((x, y) => y.startedAt - x.startedAt)[0] ?? null} now={now} avatarsOn={avatarsOn} pinned={!!pins[focus.id]} onOpen={() => onSelect(focus.id)} onUnpin={() => unpin(focus.id)} />
+            : <p className="mp-none">點節點看最近的回報與詳情,再點一下打開對話。節點可以拖到任何位置(子代理除外)。</p>}
           <h3>進行中的連線 <b>{asks.length + meetings.length}</b></h3>
           <div className="mp-links">
             {asks.map(l => (
@@ -127,7 +159,7 @@ function saveOrder(ids: string[], revert?: () => void): void {
 }
 
 /** PixiJS 場景的 React 外殼。 */
-function Board({ agents, selectedId, avatars, chiefId, order, pins, canReorder, links, meetings, roomId, onRoom, onSelect, onHover, onAddChief, onPin }: { pins: MapPins; onPin: (id: string, at: { x: number; y: number }) => void; agents: AgentInfo[]; selectedId: string | null; avatars: boolean; chiefId: string | null; order: string[]; canReorder: boolean; links: LinkInfo[]; meetings: MeetingView[]; roomId: string | null; onRoom: (meetingId: string) => void; onSelect: (id: string | null) => void; onHover: (h: { id: string; x: number; y: number } | null) => void; onAddChief: () => void }) {
+function Board({ agents, reports, selectedId, avatars, chiefId, order, pins, canReorder, links, meetings, roomId, onRoom, onSelect, onHover, onAddChief, onPin }: { reports: Record<string, ReportView>; pins: MapPins; onPin: (id: string, at: { x: number; y: number }) => void; agents: AgentInfo[]; selectedId: string | null; avatars: boolean; chiefId: string | null; order: string[]; canReorder: boolean; links: LinkInfo[]; meetings: MeetingView[]; roomId: string | null; onRoom: (meetingId: string) => void; onSelect: (id: string | null) => void; onHover: (h: { id: string; x: number; y: number } | null) => void; onAddChief: () => void }) {
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const pinRef = useRef(onPin);
@@ -145,6 +177,8 @@ function Board({ agents, selectedId, avatars, chiefId, order, pins, canReorder, 
   const latest = useRef({ agents, selectedId, avatars, chiefId });
   const latestOrder = useRef({ order, pins });
   latestOrder.current = { order, pins };
+  const latestReports = useRef(reports);
+  latestReports.current = reports;
   const latestLinks = useRef(links);
   latestLinks.current = links;
   latest.current = { agents, selectedId, avatars, chiefId };
@@ -172,12 +206,15 @@ function Board({ agents, selectedId, avatars, chiefId, order, pins, canReorder, 
       s.setPins(latestOrder.current.pins);
       s.setAvatars(latest.current.avatars);
       s.setLinks(latestLinks.current);
+      s.setReports(latestReports.current);
       s.setMeetings(latestRooms.current.meetings, latestRooms.current.roomId);
       s.sync(latest.current.agents, latest.current.selectedId, latest.current.chiefId);
     });
     return () => { dead = true; scene.current?.destroy(); scene.current = null; };
   }, []);
 
+  // 要在 sync 之前:節點剛做完時,場景才知道有新回報
+  useEffect(() => { scene.current?.setReports(reports); }, [reports]);
   useEffect(() => { scene.current?.sync(agents, selectedId, chiefId); }, [agents, selectedId, chiefId]);
   useEffect(() => { scene.current?.setAvatars(avatars); }, [avatars]);
   useEffect(() => { scene.current?.setOrder(order); }, [order]);

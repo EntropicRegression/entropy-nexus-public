@@ -1,5 +1,5 @@
-// 作戰地圖與統一面板的驗收(假資料模式,由 tests/map.sh 啟動):休眠節點不在地圖上、名稱完整、點選簡報與開啟對話、
-// 拖到任意位置並記住、恢復自動排列、簡報收起時直接開對話;排程與設定面板的疊放、Esc 順序與填到一半的表單。
+// 地圖與統一面板的驗收(假資料模式,由 tests/map.sh 啟動):休眠節點不在地圖上、名稱完整、點選詳情與開啟對話、
+// 拖到任意位置並記住、恢復自動排列、詳情收起時直接開對話、各狀態的動作與快速看回報;排程與設定面板的疊放、Esc 順序與填到一半的表單。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -21,14 +21,14 @@
     await until(() => B()?.positions().length === 4 && B().settled());
     const pos = name => B().positions().find(p => p.id === ids[name]);
     const at = name => { const p = pos(name), c = $('.board canvas').getBoundingClientRect(); return { x: Math.round(c.left + p.x), y: Math.round(c.top + p.y) }; };
-    // 簡報欄出現或收起後,畫布要到下一次繪製才換成新的寬度(視窗被蓋住時會晚很多);尺寸跟上了才能拖
+    // 詳情欄出現或收起後,畫布要到下一次繪製才換成新的寬度(視窗被蓋住時會晚很多);尺寸跟上了才能拖
     const fitted = () => { const h = $('.board canvas').parentElement; return Math.abs(B().size().w - h.clientWidth) < 2 && Math.abs(B().size().h - h.clientHeight) < 2; };
     const close = async () => { $('.dialog button[aria-label="關閉"]').click(); await until(() => $('.map-bar') && fitted() && B().settled(), 15000); };
-    ok(!pos('Omega') && B().total() === 4 && $('.map-bar button b').textContent === '1', '休眠的節點不在地圖上,算在編組庫', B().positions().length);
+    ok(!pos('Omega') && B().total() === 4 && $('.map-bar button b').textContent === '1', '休眠的節點不在地圖上,算在休眠中', B().positions().length);
     ok(pos('Administrator Echo')?.name === 'Administrator Echo', '長名稱完整顯示', B().positions().map(p => p.name));
 
     await click(at('Beta'));
-    ok($('.mp-card')?.dataset.node === ids.Beta && !$('.dialog'), '點一下:顯示簡報,不開對話');
+    ok($('.mp-card')?.dataset.node === ids.Beta && !$('.dialog'), '點一下:顯示詳情,不開對話');
     await shot('1-brief');
     await click(at('Beta'));
     ok($('.dialog')?.textContent.includes('Beta'), '再點一下:打開對話');
@@ -71,8 +71,27 @@
     ok(near(pos('Gamma'), before.Gamma.x, before.Gamma.y) && !$('.map-reset'), '恢復自動排列', pos('Gamma'));
     $('.map-toggle').click(); await wait(400); await until(() => fitted() && B().settled(), 15000);
     await click(at('Gamma'));
-    ok($('.dialog')?.textContent.includes('Gamma'), '簡報收起時,點一下直接打開對話');
+    ok($('.dialog')?.textContent.includes('Gamma'), '詳情收起時,點一下直接打開對話');
     await close(); $('.map-toggle').click(); await wait(300);
+
+    // 各狀態的動作與快速看回報:做事時在動;做完後卡片直接顯示重點並標成新的,點一下看全文就算看過
+    const act = name => B().motion().find(m => m.id === ids[name]);
+    const moves = async name => { const seen = new Set(); for (let i = 0; i < 12; i++) { seen.add(JSON.stringify(act(name).pose)); await wait(70); } return seen.size > 1; };
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    ok(act('Delta').act === 'idle' && !act('Delta').fresh && !$('.mp-link.news'), '沒有回報時不標新的', act('Delta'));
+    await window.nexus.send(ids.Delta, '〔測試執行:3000〕');
+    ok(!!await until(() => act('Delta').act === 'working') && (still || await moves('Delta')) && !act('Delta').fresh, '執行中的角色在動,而且還不算有新回報', act('Delta'));
+    await window.nexus.send(ids.Beta, '提問:要哪種顏色?');
+    ok(!!await until(() => act('Beta').act === 'awaiting'), '等你回答是另一種動作', act('Beta'));
+    await shot('3-states');
+    ok(!!await until(() => act('Delta').act === 'report', 9000) && act('Delta').fresh && act('Delta').label === '完成。', '做完後卡片直接顯示回報的重點,並標成新回報', act('Delta'));
+    ok($(`.mp-link[data-report="${ids.Delta}"]`)?.textContent.includes('完成。'), '右側列出新回報', $('.map-brief')?.textContent);
+    await shot('4-report');
+    $(`.mp-link[data-report="${ids.Delta}"]`).click();
+    ok(!!await until(() => $('.mp-card')?.dataset.node === ids.Delta && $('.mp-report .md')?.textContent.includes('完成。') && !$('.mp-link.news')) && !act('Delta').fresh && !$('.dialog'), '點新回報:看到全文、不開對話,之後不再標成新的', act('Delta'));
+    const beta = (await window.nexus.getSnapshot()).agents.find(a => a.id === ids.Beta);
+    if (beta.pendingQuestion) await window.nexus.interrupt(ids.Beta);
+    await until(() => act('Beta').act !== 'awaiting');
 
     // 排程與設定:同一個位置,後開的在上面;Esc 先關上面的;填到一半的排程不因換頁而消失
     const esc = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(250); };
@@ -131,7 +150,7 @@
     await window.nexus.sleep(ids.Delta); await until(() => $(`.rs-card[data-node="${ids.Delta}"]`)); window.__nexusUiSounds = [];
     $(`.rs-card[data-node="${ids.Delta}"] .rs-main`).click(); await until(() => window.__nexusUiSounds.length, 5000);
     await window.nexus.send(ids.Beta, '別處送來的指令'); await wait(300);
-    ok(window.__nexusUiSounds.join() === 'deploy', '編入有音效;不是自己在對話裡送出的不出聲', window.__nexusUiSounds);
+    ok(window.__nexusUiSounds.join() === 'deploy', '喚醒有音效;不是自己在對話裡送出的不出聲', window.__nexusUiSounds);
     await until(() => !$('.wipe'));
 
     // 轉場:遮片不擋點擊、會自己移除;離開對話時對話立刻關掉;動態效果關掉就不播
@@ -153,7 +172,7 @@
 
     // 狀態標籤只在真的改變時亮一下:剛打開頁面不亮(看起來會像全部節點同時有動靜)
     window.__nexusPage('echelon'); await until(() => $('.op-card .st'));
-    ok(!$('.st.ping'), '剛打開編隊時,狀態標籤不亮');
+    ok(!$('.st.ping'), '剛打開節點頁時,狀態標籤不亮');
     await window.nexus.send(ids.Gamma, '提問:要哪種顏色?');
     await until(() => $(`.op-card[data-node="${ids.Gamma}"] .st.ping`));
     ok(!!$(`.op-card[data-node="${ids.Gamma}"] .st.ping`) && !$(`.op-card[data-node="${ids.Beta}"] .st.ping`), '狀態改變的節點才亮');

@@ -1,12 +1,12 @@
 // 頭像在休眠節點上的顯示(重現「頭像偶爾畫壞」的回報)。假資料模式,由 tests/avatar.sh 以第三個參數 sleep 啟動。
-// 建立四個節點(三個有頭像),讓其中幾個休眠(從地圖收進編組庫)、喚醒、再休眠,並開關對話視窗(面板會改變大小),每一步截圖。
+// 建立四個節點(三個有頭像),讓其中幾個休眠(從地圖休眠)、喚醒、再休眠,並開關對話視窗(面板會改變大小),每一步截圖。
 (async () => {
   const log = (...a) => console.log('[test]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const shot = async name => { document.title = `SHOT:${name}`; await wait(900); document.title = `SHOT:${name}-b`; await wait(900); };
   const until = async (what, fn, timeout = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { const v = await fn(); if (v) return v; await wait(200); } throw new Error(`等不到:${what}`); };
   try {
-    // 節點的面板在「地圖」頁(主控台打開時是基地首頁)
+    // 節點的面板在「地圖」頁(主控台打開時是首頁)
     window.__nexusPage('map'); await wait(900);
     await window.nexus.setAutopilot(false);
     const cwd = window.__TEST_CWD__;
