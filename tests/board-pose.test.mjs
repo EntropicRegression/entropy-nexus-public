@@ -2,7 +2,7 @@
 // 用法:在 app 資料夾執行 node tests/board-pose.test.mjs(Node 22.18 以上可直接載入 .ts)
 import assert from 'node:assert/strict';
 import { actOf, CHEER_MS, MAX_HOP, poseOf } from '../src/renderer/src/board-pose.ts';
-import { plainReport, reportLine } from '../src/shared/report-line.ts';
+import { idleDetail, isReport, plainReport, reportLine } from '../src/shared/report-line.ts';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('[ok]', name); };
@@ -46,4 +46,10 @@ test('一行重點:有摘要用摘要,太短就用第一行,不會是空的', ()
   assert.ok(reportLine('登入頁的錯誤已經修好,測試全部通過。\n\n```\nlog\n```').includes('登入頁'));
   assert.equal(reportLine(''), '');
 });
+test('中斷時補的訊息不算回報;續接與分支的說明讓位給回報', () => {
+  for (const t of ['', ' \n', '(已中斷)', '已中斷。']) assert.equal(isReport(t), false, t);
+  for (const t of ['完成。', '(已中斷)之後改用第二種做法']) assert.equal(isReport(t), true, t);
+  assert.deepEqual(['', '已續接', '已分支', '已中斷', '通話中(手機)'].map(idleDetail), [true, true, true, false, false]);
+});
+test('一行重點有長度上限', () => assert.ok(reportLine('甲'.repeat(30000)).length <= 200));
 console.log(`通過 ${passed} 項`);

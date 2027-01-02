@@ -89,6 +89,12 @@
     await shot('4-report');
     $(`.mp-link[data-report="${ids.Delta}"]`).click();
     ok(!!await until(() => $('.mp-card')?.dataset.node === ids.Delta && $('.mp-report .md')?.textContent.includes('完成。') && !$('.mp-link.news')) && !act('Delta').fresh && !$('.dialog'), '點新回報:看到全文、不開對話,之後不再標成新的', act('Delta'));
+    await window.nexus.send(ids.Delta, '〔測試執行:20000〕'); await until(() => act('Delta').act === 'working');
+    await window.nexus.interrupt(ids.Delta); await until(() => act('Delta').act !== 'working');
+    await wait(300);
+    ok(!act('Delta').fresh && act('Delta').act === 'idle' && !$('.mp-link.news') && $('.mp-report .md')?.textContent.includes('完成。'), '中斷不算新回報,原本的回報還在', [act('Delta'), $('.mp-report')?.textContent]);
+    await window.nexus.sleep(ids.Delta); await until(() => !act('Delta')); await window.nexus.wake(ids.Delta);
+    ok(!!await until(() => act('Delta')?.label === '完成。'), '休眠後再喚醒,卡片仍顯示最近一次回報', act('Delta'));
     const beta = (await window.nexus.getSnapshot()).agents.find(a => a.id === ids.Beta);
     if (beta.pendingQuestion) await window.nexus.interrupt(ids.Beta);
     await until(() => act('Beta').act !== 'awaiting');
@@ -171,6 +177,10 @@
     $('.settings-drawer button[aria-label="關閉"]')?.click(); await wait(200);
 
     // 狀態標籤只在真的改變時亮一下:剛打開頁面不亮(看起來會像全部節點同時有動靜)
+    // 先讓還在做事的節點停下來,免得剛好在換頁時改變狀態
+    const busy = async () => (await window.nexus.getSnapshot()).agents.filter(a => ['planning', 'working', 'awaiting'].includes(a.state));
+    for (const a of await busy()) await window.nexus.interrupt(a.id);
+    await until(async () => !(await busy()).length); await wait(300);
     window.__nexusPage('echelon'); await until(() => $('.op-card .st'));
     ok(!$('.st.ping'), '剛打開節點頁時,狀態標籤不亮');
     await window.nexus.send(ids.Gamma, '提問:要哪種顏色?');

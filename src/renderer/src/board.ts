@@ -3,6 +3,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Matrix, Rectangle, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { STATE_LABEL, type AgentInfo, type AgentState, type LinkInfo, type MeetingView } from '../../shared/types';
 import { backendColorNum, COLOR, MEETING_COLOR, STATE_COLOR } from './theme';
+import { idleDetail } from '../../shared/report-line';
 import { actOf, CHEER_MS, poseOf, type Act, type Pose } from './board-pose';
 import { MIN_ZOOM, planMap, type MapItem, type MapPlan, type Point, type Rect } from './board-layout';
 import { moveToFront, orderAgents, sameOrder, topOrder } from '../../shared/node-order';
@@ -228,8 +229,8 @@ class NodeView {
     if (this.seen && a.state !== this.state) this.flashLeft = FLASH_MS * (a.state === 'awaiting' ? 2 : 1);
     if (this.seen && selected && !this.selected) this.pickLeft = PICK_MS;
     const act = actOf({ state: a.state, terminal: a.terminal, meeting: this.inMeeting, report: !!report?.fresh });
-    // 剛做完而且有新回報:跳兩下。打開地圖時本來就有的回報不跳
-    if (this.seen && act === 'report' && (this.state === 'working' || this.state === 'planning' || this.state === 'awaiting')) this.cheerLeft = CHEER_MS;
+    // 剛做完而且有新回報:跳兩下。打開地圖時本來就有的回報、被中斷的回合不跳
+    if (this.seen && act === 'report' && !a.detail.startsWith('已中斷') && (this.state === 'working' || this.state === 'planning' || this.state === 'awaiting')) this.cheerLeft = CHEER_MS;
     else if (act !== 'report') this.cheerLeft = 0;
     this.act = act;
     this.seen = true;
@@ -286,8 +287,8 @@ class NodeView {
     this.subScale = a.parentId ? 0.78 : 1;
     fitName(this.name, a.parentId ? `↳ ${a.name}` : a.name);
     // 沒在做事時,這一行就是最近一次回報的重點;還沒看過的用亮色並加上標誌
-    const told = a.state === 'idle' && !a.detail ? report : null;
-    this.full = a.terminal ? '終端機模式' : a.detail || told?.line || STATE_LABEL[a.state];
+    const told = a.state === 'idle' && idleDetail(a.detail) ? report : null;
+    this.full = a.terminal ? '終端機模式' : told?.line || a.detail || STATE_LABEL[a.state];
     this.readout.style.fill = waiting ? COLOR.warnText : fault ? COLOR.bad : told?.fresh ? COLOR.text : COLOR.dim;
     this.note.visible = !!report?.fresh;
     this.note.clear();
@@ -396,7 +397,7 @@ export interface RoomMember { id: string; name: string; color: number; host: boo
 
 /**
  * 會議室虛擬節點(任務清單 2-7):一場進行中的會議。不是 agent,只能點開旁聽,不能派工、改設定或刪除。
- * 外型和一般節點分得開:暗金外框加鋼青內框的雙層卡片、右上「LIVE」與直播綠燈、
+ * 外型和一般節點分得開:暗金外框加鋼青內框的雙層卡片、右上「會議」與綠燈、
  * 右側一組與會節點的小方塊(主持人暗金、其他人後台色);名稱是會議主題,狀態文字是「第 N/M 輪 · 發言者」。
  */
 class RoomView {
@@ -405,7 +406,7 @@ class RoomView {
   private avatar = new Graphics();
   private frame = new Graphics();
   private dot = new Graphics();
-  private badge = new Text({ text: 'LIVE', style: { fontFamily: MONO, fontSize: 12, fontWeight: '700', fill: MEETING_COLOR.goldText } });
+  private badge = new Text({ text: '會議', style: { fontFamily: FONT, fontSize: 12, fontWeight: '700', fill: MEETING_COLOR.goldText } });
   private initial = new Text({ text: '', style: { fontFamily: FONT, fontSize: 24, fontWeight: '700', fill: MEETING_COLOR.gold } });
   private name = new Text({ text: '', style: { fontFamily: FONT, fontSize: 13, fontWeight: '600', fill: MEETING_COLOR.goldText } });
   private readout = new Text({ text: '', style: { fontFamily: FONT, fontSize: 12, fill: MEETING_COLOR.cyan } });

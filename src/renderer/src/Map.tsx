@@ -30,8 +30,11 @@ function Brief({ a, report, chief, parent, task, now, avatarsOn, pinned, onOpen,
   const url = useAvatar(a.character, avatarsOn);
   const ctx = a.context && a.context.max > 0 ? Math.min(100, Math.round((a.context.used / a.context.max) * 100)) : null;
   const ask = askText(a);
+  // 游標停在卡片上時進來的回報也算看過
+  const inside = useRef(false);
+  useEffect(() => { if (inside.current && report?.fresh) markSeen(a.id); }, [a.id, report?.seq, report?.fresh]);
   return (
-    <article className={`mp-card s-${a.state}`} data-node={a.id} onPointerEnter={() => markSeen(a.id)}>
+    <article className={`mp-card s-${a.state}`} data-node={a.id} onPointerEnter={() => { inside.current = true; markSeen(a.id); }} onPointerLeave={() => { inside.current = false; }}>
       <div className="mp-top"><StateTag state={a.state} terminal={a.terminal} />{chief && <em className="op-chief">總管</em>}{a.stateSince ? <time title="維持目前狀態的時間">{since(now, a.stateSince)}</time> : null}</div>
       <div className="mp-id">
         <span className="rs-pic" style={{ borderColor: hex(backendColorNum(a.backend)) }}>{url ? <img src={url} alt="" /> : a.name.slice(0, 1)}</span>
@@ -91,12 +94,12 @@ export function MapPage({ agents, tasks, usage, selectedId, avatarsOn, chiefId, 
   };
   const toggleBrief = () => { localStorage.setItem(BRIEF_KEY, brief ? '0' : '1'); setBrief(!brief); };
   // 游標停在節點上一會兒,資訊卡裡的回報就算看過
-  const hoverId = hover?.id ?? null;
+  const hoverId = hover?.id ?? null, hoverNew = !!hoverId && !!reports[hoverId]?.fresh;
   useEffect(() => {
-    if (!hoverId) return;
+    if (!hoverId || !hoverNew) return;
     const t = setTimeout(() => markSeen(hoverId), 1200);
     return () => clearTimeout(t);
-  }, [hoverId]);
+  }, [hoverId, hoverNew]);
   const resting = agents.filter(a => !a.parentId && !inTeam(a)).length;
   const hovered = hover ? team.find(a => a.id === hover.id) ?? null : null;
   return (

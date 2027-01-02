@@ -165,7 +165,7 @@ button.add:hover, button.add:active:not(:disabled) { background: repeating-linea
 
 /* 底部事件紀錄 */
 .log { position: relative; grid-area: log; border-top: 1px solid var(--line); padding: 8px 104px 8px 14px; font: 12px/1.55 var(--mono); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; background: var(--void); }
-.log::after { content: 'COMM LOG'; position: absolute; right: 10px; top: 6px; padding: 0 6px; font: 600 10px/14px var(--font); letter-spacing: 2px; color: var(--mute); background: var(--void); pointer-events: none; }
+.log::after { content: '紀錄'; position: absolute; right: 10px; top: 6px; padding: 0 6px; font: 600 10px/14px var(--font); letter-spacing: 2px; color: var(--mute); background: var(--void); pointer-events: none; }
 .log-line { display: flex; gap: 12px; white-space: nowrap; color: var(--dim); }
 .log-line time { color: var(--edge); }
 .log-line b { width: 64px; flex: none; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }

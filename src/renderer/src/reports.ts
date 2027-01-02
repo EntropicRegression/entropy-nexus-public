@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AgentInfo, NexusEvent } from '../../shared/types';
-import { reportLine, type NodeReport } from '../../shared/report-line';
+import { isReport, REPORT_MAX, reportLine, type NodeReport } from '../../shared/report-line';
 
 /**
  * 各節點最近一次的回覆與「看過了沒有」(地圖的快速看回報)。
@@ -39,7 +39,7 @@ function put(id: string, r: NodeReport): void {
 
 /** 主行程推送的事件:節點的回覆就是最新的回報。 */
 export function noteReport(e: NexusEvent): void {
-  if (e.type === 'message' && e.role === 'agent' && e.text.trim()) put(e.agentId, { seq: e.seq, ts: e.ts, text: e.text });
+  if (e.type === 'message' && e.role === 'agent' && isReport(e.text)) put(e.agentId, { seq: e.seq, ts: e.ts, text: e.text.slice(0, REPORT_MAX) });
 }
 
 /** 節點移除後不留資料。 */
